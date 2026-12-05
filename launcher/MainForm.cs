@@ -26,6 +26,7 @@ internal sealed partial class MainForm : LauncherForm
 
     private readonly SelectableStatusText state = new() { Name = "State" };
     private readonly SelectableStatusText notice = new() { Name = "Notice" };
+    private readonly ToolTip tips = new();
 
     // Drive
     private readonly ComboBox install = Combo("Install");
@@ -95,6 +96,14 @@ internal sealed partial class MainForm : LauncherForm
         var channel = TextLabel(BuildInfo.Channel + " " + BuildInfo.Version); channel.Name = "Channel"; channel.Tag = "hint";
         var help = new Button { Text = "?", Name = "HelpAbout", AccessibleName = "Help / About", Size = new Size(36, 36), Anchor = AnchorStyles.Right };
         help.Click += (_, _) => ShowAbout();
+        HelpRequested += (_, e) => { e.Handled = true; ShowAbout(); }; // F1
+        tips.SetToolTip(help, "Help / About, with updates. You can also press F1.");
+        Shown += async (_, _) =>
+        {
+            if (SelfTesting) return;
+            _ = Task.Run(() => Updates.CleanDownloads(DateTime.UtcNow, BuildInfo.Version)); // installers already installed
+            await CheckUpdatesAtStartup();
+        };
         layout.Controls.Add(new LauncherHeader(Branding.Logo(64), title, channel, new Panel { Size = Size.Empty, Margin = Padding.Empty }, help));
         state.Margin = new Padding(0, 8, 0, 16); layout.Controls.Add(state);
         Tabs = new ModernTabs { Name = "LauncherTabs", Dock = DockStyle.Fill };
@@ -677,7 +686,7 @@ internal sealed partial class MainForm : LauncherForm
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { sessionTimer.Dispose(); supervisor?.Dispose(); }
+        if (disposing) { sessionTimer.Dispose(); supervisor?.Dispose(); tips.Dispose(); }
         base.Dispose(disposing);
     }
 
@@ -687,9 +696,29 @@ internal sealed partial class MainForm : LauncherForm
         foreach (var header in sectionHeaders) header.Collapsed = collapsed.Contains(header.Title);
     }
 
-    private void ShowAbout() => MessageBox.Show(this,
-        $"{Branding.Title} {BuildInfo.Version} ({BuildInfo.Channel})\n{BuildInfo.Built}, {BuildInfo.Revision}\n\nVR for rFactor 1 (Steam build 1.255), with its car and track mods.",
-        Branding.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    // Help / About (? or F1): version, links, updates and the README (Updates.cs).
+    private void ShowAbout()
+    {
+        using var about = new AboutForm(SelectedInstall(), supervisor is not { HasExited: false } && !SelfTesting);
+        about.ShowDialog(this);
+    }
+
+    // At startup (Help / About → Check for updates at startup): a quiet check that only reports a
+    // newer release. Failures, such as no network, are not shown.
+    private async Task CheckUpdatesAtStartup()
+    {
+        try
+        {
+            var prefs = UpdatePreferences.Load();
+            if (!prefs.CheckAtStartup) return;
+            using var http = Updates.CreateClient();
+            var release = await new Updates(http).Check(prefs.Experimental, CancellationToken.None);
+            if (release is not null && !IsDisposed && supervisor is not { HasExited: false })
+                notice.Text = $"Update available: {release.Tag}. Open Help / About (? or F1) to download and install it.";
+        }
+        catch (Exception error) when (error is IOException or System.Net.Http.HttpRequestException or System.Text.Json.JsonException or TaskCanceledException
+                                          or KeyNotFoundException or InvalidOperationException or UnauthorizedAccessException) { }
+    }
 
     private void OpenFolder(string folder)
     {

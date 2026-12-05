@@ -34,6 +34,7 @@ internal static class SelfTests
             ControlsTests.Run(Directory.CreateDirectory(Path.Combine(data, "controls")).FullName, (condition, detail) => Check(condition, detail), game is null ? null : Installations.Normalize(game));
             ApplicationConfiguration.Initialize();
             Application.SetColorMode(SystemColorMode.System);
+            UpdateTests.Run(output, (condition, detail) => Check(condition, detail));
             Window(output);
             if (game is not null) Install(output, Installations.Normalize(game));
         }

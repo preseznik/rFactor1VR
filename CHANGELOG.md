@@ -1,24 +1,18 @@
 # Changelog
 
+## 0.1.4 (Experimental)
+
+- **Updates from the launcher.** The launcher now checks GitHub for a newer release when it starts and says so under the tabs. In Help / About, **Download and install…** downloads the new installer, checks it against the release's SHA-256, and updates the same rFactor folder; your settings are kept. Earlier versions cannot check for updates, so install 0.1.4 by hand once: close rFactor and the launcher, and run its Setup over your current version.
+- **Help / About window.** The **?** button and F1 open Help / About, with the version, links to GitHub and Releases, the update settings (Check for updates at startup, Include experimental releases) and the instructions.
+
 ## 0.1.3 (Experimental)
 
-- New **Controls** tab:
-  - **Recentre in VR**: a keyboard shortcut with Ctrl, Alt or Shift (Ctrl+Delete as before), and
-    a controller or wheel button, which works even when the game window is not in front.
-  - **Driving controls**: bind rFactor's controls in the launcher, without the headset on: keys,
-    wheel, pedals, shifter and button boxes. Bind one control or run the binding wizard, set an
-    axis's rest position, dead zone and sensitivity, start from one of rFactor's controller presets
-    or from the profile's bindings, and save sets of bindings. Controllers are found by name at
-    each launch, so it does not matter which one rFactor numbers JOY1. The bindings go into the
-    profile's controller file for the session only; a change you make in rFactor's own Controls
-    menu during the session is kept.
-  - **Live input** shows what each controller sends, named as rFactor names it, and tests force
-    feedback.
-  - **Steering and force feedback**: wheel rotation, speed-sensitive steering and the force
-    feedback device, effects, strength and direction, for the session.
-- The mouse pointer is shown on the screen in VR, in the menus.
-- Fixed: closing the rFactor window with its X or Alt+F4 left rFactor running in the background.
-  Now rFactor quits: from the menus as its own Exit does, on the track at once.
+- **Set up your controls in the launcher.** The new Controls → **Driving controls** binds rFactor's controls to keys, a wheel, pedals, a shifter or button boxes before you put the headset on: one control at a time or with the binding wizard, with each axis's rest position, dead zone and sensitivity. Start from one of rFactor's controller presets or from your profile's bindings, and save sets of bindings. Controllers are found by name at every launch, so it does not matter which one rFactor calls JOY1. The bindings go into your profile's controller file for the session only; a change you make in rFactor's own Controls menu during the session is kept. Not yet tried with a real wheel.
+- **See what your controllers send.** Controls → **Live input** shows each controller's axes, buttons and hats, named as rFactor names them (JOY1 X axis −, JOY2 Button 5), and tests force feedback.
+- **Wheel rotation and force feedback for the session.** Controls → **Steering and force feedback** sets the wheel rotation (match your wheel's driver software), speed-sensitive steering and the force feedback device, effects, strength and direction, and puts your profile's own values back afterwards.
+- **Recentre with your own shortcut or a wheel button.** Controls → **Recentre in VR** takes a key with Ctrl, Alt or Shift (Ctrl+Delete as before) and a controller or wheel button. The button works even when the game window is not in front.
+- **Mouse pointer in VR.** In the menus, the mouse pointer now shows on the screen in the headset while it is over the rFactor window.
+- **Closing the rFactor window quits rFactor.** Its X button and Alt+F4 did nothing, so rFactor kept running in the background. From the menus rFactor now quits as its own Exit does. On the track it quits at once, so what rFactor saves only on a proper exit, such as setup changes made in that session, is not saved.
 
 ## 0.1.2 (Experimental)
 

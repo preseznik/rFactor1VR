@@ -93,6 +93,14 @@ kept.
 Another mod's `d3d9.dll` in the game folder (a ReShade or ENB, say) cannot run alongside rFactor 1
 VR; the launcher names it and asks you to move it out first.
 
+## Updates
+
+The launcher checks GitHub for a newer release when it starts and says so under the tabs. Open
+**Help / About** (**?** in the corner, or F1) and click **Download and install…**: the launcher
+downloads the new `Setup.exe`, checks it against the release's SHA-256, closes, and the installer
+updates the same rFactor folder. Your settings are kept. Close rFactor first. **Check for updates at
+startup** and **Include experimental releases** are in the same window.
+
 ## Help
 
 Use **Open logs** in the launcher and attach the newest session folder when you report a problem.

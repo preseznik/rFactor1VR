@@ -5,6 +5,7 @@ namespace RFactor1VR;
 internal static class Branding
 {
     public const string Title = "rFactor 1 VR";
+    public const string Repository = "https://github.com/preseznik/rFactor1VR";
 
     // One icon for every launcher window, kept for the life of the process (a closing window can
     // still be asked to redraw its icon, so no window may dispose the icon it shows).
