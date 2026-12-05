@@ -6,7 +6,7 @@ internal static class Program
 {
     private const string Usage = "Usage: rFactor1VR.exe | --play REQUEST | --restore --game-dir FOLDER | --end-session --game-dir FOLDER | --self-test [OUTPUT [--game FOLDER]]" +
         " | --discover OUTPUT | (--check-install | --check-uninstall) --game FOLDER --error-log FILE" +
-        " | --list --game FOLDER [--mod RFM|quick] | --install-mod ARCHIVE --game FOLDER | --launch --game FOLDER [--profile NAME] --mod RFM|quick --car VEH --track SCN [--vr] [--dry-run] [--env RF1VR_NAME=VALUE]...";
+        " | --list --game FOLDER [--mod RFM|none] | --install-mod ARCHIVE --game FOLDER | --launch --game FOLDER [--profile NAME] --mod RFM|none --car VEH --track SCN [--start practice|race|menu] [--vr] [--dry-run] [--env RF1VR_NAME=VALUE]...";
 
     // Held by every rFactor1VR.exe that can change game files (the window, a session, an install), so
     // the installer can ask for it to be closed first (Inno Setup AppMutex in installer/rFactor1VR.iss).
@@ -111,7 +111,7 @@ internal static class Program
     private static int LaunchFromCommandLine(string[] args)
     {
         AttachConsole(-1);
-        string? game = null, profile = null, rfm = null, car = null, track = null;
+        string? game = null, profile = null, rfm = null, car = null, track = null, startMode = null;
         bool vr = false, dryRun = false;
         var environment = new Dictionary<string, string>();
         for (var i = 0; i < args.Length; ++i)
@@ -127,6 +127,10 @@ internal static class Program
                     case "--car": car = Next(); break;
                     case "--track": track = Next(); break;
                     case "--vr": vr = true; break;
+                    case "--start":
+                        startMode = Next().ToLowerInvariant();
+                        if (!StartModes.Valid(startMode)) throw new ArgumentException("--start expects practice, race or menu.");
+                        break;
                     case "--dry-run": dryRun = true; break;
                     case "--env":
                         var pair = Next().Split('=', 2);
@@ -144,16 +148,18 @@ internal static class Program
             if (Installations.Problem(game) is { } problem) { Console.Error.WriteLine(problem); return 1; }
             profile ??= Installations.Profiles(game).FirstOrDefault() ?? throw new IOException("This install has no rFactor profile yet.");
             var content = DriveContent.Load(game);
-            if (rfm.Equals("quick", StringComparison.OrdinalIgnoreCase)) rfm = DriveContent.QuickDrive;
+            rfm = DriveContent.CommandLineMod(rfm);
             if (!content.Mods.Any(m => m.File.Equals(rfm, StringComparison.OrdinalIgnoreCase)))
                 throw new IOException($"No mod {rfm} in {game}. Mods: {string.Join(", ", content.Mods.Select(m => m.File))}.");
             var vehicle = LaunchPlan.Resolve(content.Cars(rfm), car) ?? throw new IOException($"The mod {rfm} has no car {car} (or more than one by that name).");
             var scene = LaunchPlan.Resolve(content.Tracks(rfm, vehicle), track) ?? throw new IOException($"The mod {rfm} has no track {track} (or more than one by that name).");
-            var request = LaunchPlan.Request(game, profile, vr, content, rfm, vehicle, scene, LauncherSettings.Load(), ModPresets.Load(), environment);
+            var choices = LauncherSettings.Load();
+            if (startMode is not null) choices = choices with { Start = startMode };
+            var request = LaunchPlan.Request(game, profile, vr, content, rfm, vehicle, scene, choices, ModPresets.Load(), environment);
             if (GameSession.Problem(request, vr ? GameSession.ProxySource() : null) is { } refused) { Console.Error.WriteLine(refused); return 1; }
             if (dryRun)
             {
-                Console.WriteLine($"Would launch {rfm}: {vehicle} on {scene}{(vr ? " in VR" : "")}, profile {profile}.");
+                Console.WriteLine($"Would launch {rfm}: {vehicle} on {scene}{(vr ? " in VR" : "")}, profile {profile}, start {request.Start}.");
                 foreach (var (key, value) in request.Selection) Console.WriteLine($"  player file: {key}=\"{value}\"");
                 if (request.Vr) foreach (var (key, value) in GameSession.VrPlayerKeys(request)) Console.WriteLine($"  player file (put back after): {key}=\"{value}\"");
                 if (request.CareerFile is not null) Console.WriteLine($"  career file: {request.CareerFile} SinglePlayerVehicle=\"{request.CareerVehicle}\"");
@@ -187,7 +193,7 @@ internal static class Program
                 Console.WriteLine(content.LooseSummary);
                 return 0;
             }
-            if (rfm.Equals("quick", StringComparison.OrdinalIgnoreCase)) rfm = DriveContent.QuickDrive;
+            rfm = DriveContent.CommandLineMod(rfm);
             Console.WriteLine(content.Describe(rfm));
             Console.WriteLine("Cars:");
             foreach (var car in content.Cars(rfm)) Console.WriteLine($"  {car.Path}  |  {car.Label}");

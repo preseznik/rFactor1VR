@@ -2,9 +2,11 @@
 
 ## 0.1.2 (Experimental)
 
-- Launch and Launch VR go straight into the cockpit on the chosen track with the chosen car, past
-  the menus and the monitor (Drive → Start-up → Start on the track, on by default). This is the
-  game's own quick race, with the profile's race settings.
+- Launch and Launch VR can go straight into the cockpit on the chosen track with the chosen car,
+  past the menus and the monitor, through the game's own start: Drive → Start-up → Start →
+  **Practice** (alone on the track, the default) or **Race** (rFactor's quick race, with the
+  profile's opponents and laps). **Main menu** starts rFactor as before.
+- The Mod list starts with **None: any car on any track** (formerly Quick drive, listed last).
 - No intro videos (Drive → Start-up → Skip the intro videos, on by default).
 - Fixed: in some cars (such as the RF302) only the sky and part of the track were drawn in the
   headset, because the game's depth buffer was not replaced by the eye's.

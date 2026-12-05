@@ -93,7 +93,8 @@ Config LoadConfig() {
     }
     c.autoDrive = EnvNumber(L"RF1VR_AUTO_DRIVE", 0);
     c.skipIntro = EnvFlag(L"RF1VR_SKIP_INTRO");
-    c.startOnTrack = EnvFlag(L"RF1VR_START_ON_TRACK");
+    c.startMode = EnvNumber(L"RF1VR_START", 0);
+    if(c.startMode > 2) c.startMode = 0;
     c.stereoTest = EnvNumber(L"RF1VR_STEREO_TEST", 0);
     const DWORD dirLength = GetEnvironmentVariableW(L"RF1VR_LOG_DIR", c.logDir, MAX_PATH);
     if(!dirLength || dirLength >= MAX_PATH) {

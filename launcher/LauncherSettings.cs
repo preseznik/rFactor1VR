@@ -11,8 +11,8 @@ internal sealed record InstallChoice(string Folder, string? Profile = null, stri
 // RecenterKey: the virtual-key code pressed with Ctrl to recentre in VR (0x2E = Delete).
 // Mirrors: the game's Rearview setting for VR sessions (0 off, 1 centre and side, 2 centre, 3 side).
 // SkipIntro: no intro videos (the ISI logo, the mod's film, the pre-game film) for every launch.
-// StartOnTrack: rFactor starts the race weekend with the chosen car and track by itself and puts the
-// player in the car, past the menus and the monitor.
+// Start: where a launch begins (StartModes): the main menu, or straight in the car on the chosen track,
+// alone (practice) or in a quick race.
 internal sealed record Choices(
     bool ModernInterface = true,
     string Runtime = OpenXrRuntimes.Default,
@@ -27,7 +27,7 @@ internal sealed record Choices(
     bool VrComfort = true,
     bool DiagnosticLogging = false,
     bool SkipIntro = true,
-    bool StartOnTrack = true)
+    string Start = StartModes.Practice)
 {
     public const int DefaultRecenterKey = 0x2E;
     public static readonly (int Key, string Label)[] RecenterKeys =
@@ -44,7 +44,7 @@ internal sealed record Choices(
         Selections = [.. (Selections ?? []).Where(s => !s.Folder.Equals(choice.Folder, StringComparison.OrdinalIgnoreCase)), choice],
     };
 
-    [JsonIgnore] public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterKeys.Any(k => k.Key == RecenterKey) && Mirrors is >= 0 and <= 3;
+    [JsonIgnore] public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterKeys.Any(k => k.Key == RecenterKey) && Mirrors is >= 0 and <= 3 && StartModes.Valid(Start);
 }
 
 internal static class LauncherSettings
@@ -103,4 +103,19 @@ internal static class LauncherSettings
         if (!value.Valid) return;
         SafeFiles.WriteAtomically(WindowPath, JsonSerializer.Serialize(value, Options));
     }
+}
+
+// Where a launch begins. Practice and Race go from the main menu straight into the car on the chosen
+// track, through the game's own start (src/game_start.cpp): alone (the game's testing mode) or in its
+// quick race, with the profile's quick race settings (opponents, laps).
+internal static class StartModes
+{
+    public const string Menu = "menu", Practice = "practice", Race = "race";
+    public static readonly (string Value, string Label)[] All =
+        [(Practice, "Practice: alone on the track"), (Race, "Race: a quick race against the AI"), (Menu, "Main menu")];
+
+    public static bool Valid(string? value) => All.Any(m => m.Value == value);
+
+    // The renderer's RF1VR_START: the game mode it starts in (1 testing, 2 quick race), 0 for the main menu.
+    public static string RendererValue(string value) => value switch { Practice => "1", Race => "2", _ => "0" };
 }

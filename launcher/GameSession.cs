@@ -29,7 +29,7 @@ internal sealed record SessionRequest(
     bool DiagnosticLogging = false,
     Dictionary<string, string>? ProxyEnvironment = null,
     bool SkipIntro = true,
-    bool StartOnTrack = true);
+    string Start = StartModes.Practice);
 
 // The supervisor's progress for the launcher window (status.json beside the journal).
 internal sealed record SessionStatus(string State, string Message, int ProcessId, DateTime UpdatedUtc, string? LogFolder)
@@ -72,11 +72,11 @@ internal static class GameSession
     public static IReadOnlyList<(string Key, string Value)> SessionPlayerKeys(SessionRequest request) =>
         request.Vr ? VrPlayerKeys(request) : [];
 
-    // The renderer (d3d9.dll) runs for VR, and for Skip intro and Start on the track without VR.
-    public static bool UsesRenderer(SessionRequest request) => request.Vr || request.SkipIntro || request.StartOnTrack;
+    // The renderer (d3d9.dll) runs for VR, and without VR for Skip intro and a Practice or Race start.
+    public static bool UsesRenderer(SessionRequest request) => request.Vr || request.SkipIntro || request.Start != StartModes.Menu;
 
     // Without VR the renderer is optional: another mod's d3d9.dll (or a missing renderer) only costs
-    // Skip intro and Start on the track. With VR, Problem refuses both.
+    // Skip intro and the Practice or Race start. With VR, Problem refuses both.
     public static string? RendererSkipped(SessionRequest request, string? proxy)
     {
         if (request.Vr || !UsesRenderer(request)) return null;
@@ -353,11 +353,11 @@ internal static class GameSession
             }
         }
 
-        // The renderer: VR, Skip intro, Start on the track.
+        // The renderer: VR, Skip intro, Practice or Race start.
         var skipped = RendererSkipped(request, proxy);
         if (skipped is not null) note(skipped);
         var renderer = UsesRenderer(request) && proxy is not null && skipped is null;
-        if (renderer)
+        if (renderer && proxy is not null)
         {
             var bytes = File.ReadAllBytes(proxy);
             journal.Files.Add(new JournalFile(ProxyName, SafeFiles.Sha256(bytes)));
@@ -392,7 +392,7 @@ internal static class GameSession
             start.Environment["RF1VR_ACTIVE"] = "1";
             start.Environment["RF1VR_LOG_DIR"] = logFolder;
             start.Environment["RF1VR_SKIP_INTRO"] = request.SkipIntro ? "1" : "0";
-            start.Environment["RF1VR_START_ON_TRACK"] = request.StartOnTrack ? "1" : "0";
+            start.Environment["RF1VR_START"] = StartModes.RendererValue(request.Start);
             if (request.Vr)
             {
                 start.Environment["RF1VR_VR"] = "1";

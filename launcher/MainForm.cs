@@ -36,7 +36,7 @@ internal sealed partial class MainForm : LauncherForm
     private readonly ComboBox car = Combo("Car");
     private readonly ComboBox track = Combo("Track");
     private readonly CheckBox skipIntro = Check("SkipIntro", "Skip the intro videos");
-    private readonly CheckBox startOnTrack = Check("StartOnTrack", "Start on the track");
+    private readonly ComboBox start = Combo("Start");
 
     // VR
     private readonly ComboBox runtime = Combo("Runtime");
@@ -151,10 +151,10 @@ internal sealed partial class MainForm : LauncherForm
         Field(page, "Track", track);
         page.Controls.Add(Hint("Your choice stays in the profile, as if picked in the game."));
         Section(page, "Start-up");
-        page.Controls.Add(startOnTrack);
-        page.Controls.Add(Hint("rFactor loads the track with your car and puts you in the cockpit, past the menus and the monitor. The session follows your profile's race settings. Untick to start on the main menu."));
+        Field(page, "Start", start);
+        page.Controls.Add(Hint("Practice and Race load the track with your car and put you in the cockpit, past the menus and the monitor: alone, or in rFactor's quick race with your profile's opponents and laps. Main menu starts rFactor as usual."));
         page.Controls.Add(skipIntro);
-        page.Controls.Add(Hint("No ISI logo or pre-game film. Both options work for Launch and Launch VR, but not alongside another mod's d3d9.dll."));
+        page.Controls.Add(Hint("No ISI logo or pre-game film. Both work for Launch and Launch VR, but not alongside another mod's d3d9.dll."));
 
         install.SelectedIndexChanged += (_, _) => { if (!filling) InstallChanged(); };
         profile.SelectedIndexChanged += (_, _) => { if (!filling) RememberSelection(); };
@@ -183,6 +183,7 @@ internal sealed partial class MainForm : LauncherForm
 
         Section(page, "Mirrors and shadows");
         for (var i = 0; i < Choices.MirrorLabels.Length; ++i) mirrors.Items.Add(new Option(i.ToString(), Choices.MirrorLabels[i]));
+        foreach (var (value, label) in StartModes.All) start.Items.Add(new Option(value, label));
         Field(page, "Mirrors", mirrors);
         page.Controls.Add(Hint("Sets the game's Rearview option and its Quality preset to Custom for VR sessions (the Normal preset turns mirrors off). Both are put back afterwards."));
         page.Controls.Add(mirrorsOnce);
@@ -268,7 +269,7 @@ internal sealed partial class MainForm : LauncherForm
             mirrorsOnce.Checked = choices.MirrorsOnce;
             shadowsOnce.Checked = choices.ShadowsOnce;
             skipIntro.Checked = choices.SkipIntro;
-            startOnTrack.Checked = choices.StartOnTrack;
+            SelectValue(start, choices.Start);
         }
         finally { filling = false; }
         runtimeSummary.Text = OpenXrRuntimes.Describe(choices.Runtime);
@@ -287,7 +288,7 @@ internal sealed partial class MainForm : LauncherForm
             MirrorsOnce = mirrorsOnce.Checked,
             ShadowsOnce = shadowsOnce.Checked,
             SkipIntro = skipIntro.Checked,
-            StartOnTrack = startOnTrack.Checked,
+            Start = Selected(start) ?? StartModes.Practice,
             SelectedInstall = SelectedInstall(),
         };
         if (SelectedInstall() is { } game)

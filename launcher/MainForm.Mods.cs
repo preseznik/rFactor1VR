@@ -18,7 +18,7 @@ internal sealed partial class MainForm
         Section(page, "Mods in this install");
         page.Controls.Add(modList);
         page.Controls.Add(looseSummary);
-        page.Controls.Add(Hint("Cars and tracks that no mod lists (loose content) can be driven with the Quick drive mod on the Drive tab."));
+        page.Controls.Add(Hint("Cars and tracks that no mod lists (loose content) can be driven with Mod: None (any car on any track) on the Drive tab."));
 
         Section(page, "Install from an archive");
         page.Controls.Add(Hint("Downloaded car and track mods come as .rar, .zip or .7z files. The archive is unpacked into a temporary folder first; you see which files go where, and which existing files would be replaced, before anything changes. Programs inside archives are never run."));

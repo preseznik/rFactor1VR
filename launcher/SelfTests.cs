@@ -56,7 +56,13 @@ internal static class SelfTests
         Check(loaded.Runtime == OpenXrRuntimes.SteamVr && loaded.RecenterKey == 0x24 && loaded.Mirrors == 3 && loaded.Added.SequenceEqual([@"D:\rF copy"]),
             "settings round-trip");
         Check(new Choices().SkipIntro && loaded.SkipIntro, "Skip intro is on by default");
-        Check(new Choices().StartOnTrack && loaded.StartOnTrack, "Start on the track is on by default");
+        Check(new Choices().Start == StartModes.Practice && loaded.Start == StartModes.Practice, "launches start in practice by default");
+        LauncherSettings.Save(saved with { Start = StartModes.Race });
+        Check(LauncherSettings.Load().Start == StartModes.Race, "the start choice is kept");
+        File.WriteAllText(LauncherSettings.SettingsPath, File.ReadAllText(LauncherSettings.SettingsPath).Replace("\"race\"", "\"qualify\""));
+        Check(LauncherSettings.Load() == new Choices(), "an unknown start choice gives the defaults");
+        Check(StartModes.RendererValue(StartModes.Practice) == "1" && StartModes.RendererValue(StartModes.Race) == "2" && StartModes.RendererValue(StartModes.Menu) == "0",
+            "the renderer starts in the game's testing (1) or quick race (2) mode");
         LauncherSettings.Save(saved with { SkipIntro = false });
         Check(!LauncherSettings.Load().SkipIntro && !File.ReadAllText(LauncherSettings.SettingsPath).Contains("\"Valid\""),
             "Skip intro off is kept; the computed Valid is not written");
@@ -193,11 +199,11 @@ internal static class SelfTests
         var flat = request with { Vr = false };
         Check(GameSession.SessionPlayerKeys(flat).Count == 0, "a desktop launch sets no session keys in the player file");
         Check(GameSession.SessionPlayerKeys(request).SequenceEqual(keys), "a VR launch sets only the VR keys");
-        Check(GameSession.UsesRenderer(flat) && GameSession.UsesRenderer(flat with { SkipIntro = false }) && GameSession.UsesRenderer(flat with { StartOnTrack = false }) &&
-              !GameSession.UsesRenderer(flat with { SkipIntro = false, StartOnTrack = false }) && GameSession.UsesRenderer(request with { SkipIntro = false, StartOnTrack = false }),
+        Check(GameSession.UsesRenderer(flat) && GameSession.UsesRenderer(flat with { SkipIntro = false }) && GameSession.UsesRenderer(flat with { Start = StartModes.Menu }) &&
+              !GameSession.UsesRenderer(flat with { SkipIntro = false, Start = StartModes.Menu }) && GameSession.UsesRenderer(request with { SkipIntro = false, Start = StartModes.Menu }),
             "the renderer runs for VR, Skip intro or Start on the track");
         Check(GameSession.RendererSkipped(flat, null) is not null && GameSession.RendererSkipped(flat, "renderer") is null &&
-              GameSession.RendererSkipped(request, null) is null && GameSession.RendererSkipped(flat with { SkipIntro = false, StartOnTrack = false }, null) is null,
+              GameSession.RendererSkipped(request, null) is null && GameSession.RendererSkipped(flat with { SkipIntro = false, Start = StartModes.Menu }, null) is null,
             "without VR a missing renderer only skips the start-up options");
         File.WriteAllBytes(Path.Combine(game, GameSession.ProxyName), [1, 2, 3]);
         Check(GameSession.RendererSkipped(flat, "renderer") is { } foreign && foreign.Contains("Another d3d9.dll"), "without VR another mod's d3d9.dll is left alone and named");
@@ -269,7 +275,9 @@ internal static class SelfTests
         var profile = Installations.Profiles(game).FirstOrDefault();
         Check(profile is not null, "the install has a profile");
         var content = DriveContent.Load(game);
-        Check(content.Mods.Count() >= 2 && content.Mods.Last().File == DriveContent.QuickDrive, "the mods are listed, Quick drive last");
+        Check(content.Mods.Count() >= 2 && content.Mods.First() is { File: DriveContent.QuickDrive, Label: DriveContent.NoModLabel }, "the mods are listed after None (any car on any track)");
+        Check(DriveContent.CommandLineMod("none") == DriveContent.QuickDrive && DriveContent.CommandLineMod("QUICK") == DriveContent.QuickDrive &&
+              DriveContent.CommandLineMod("Panoz.rfm") == "Panoz.rfm", "--mod none (or quick) means no mod");
         foreach (var item in content.Mods)
         {
             var car = content.Cars(item.File).FirstOrDefault();

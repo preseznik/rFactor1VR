@@ -1,8 +1,8 @@
 namespace RFactor1VR;
 
 // What the Drive and Mods tabs show for one install, built on ModCatalog: the mods with their cars
-// and tracks, plus "Quick drive" (any drivable car on any track, through the launcher's own .rfm,
-// QuickDriveRfm.cs), which is the only way to drive loose content. Car and track values are the
+// and tracks, plus "None" (no mod's rules: any drivable car on any track, through the launcher's own
+// .rfm, QuickDriveRfm.cs), which is the only way to drive loose content. Car and track values are the
 // player-file paths the game itself stores (GAMEDATA\VEHICLES\...VEH, ...SCN), so remembered choices
 // and per-car presets mean the same thing in every install.
 internal sealed class DriveContent
@@ -39,14 +39,20 @@ internal sealed class DriveContent
         : $"Loose content (in no mod): {catalog.LooseCars.Count} car(s), {catalog.LooseTracks.Count} track(s).";
 
     public IEnumerable<ModItem> Mods =>
-        mods.Select(m => new ModItem(m.FileName, ModLabel(m))).Append(new ModItem(QuickDrive, "Quick drive: any car on any track"));
+        mods.Select(m => new ModItem(m.FileName, ModLabel(m))).Prepend(new ModItem(QuickDrive, NoModLabel));
+
+    public const string NoModLabel = "None: any car on any track";
+
+    // "none" (or the older "quick") on the command line.
+    public static string CommandLineMod(string rfm) =>
+        rfm.Equals("none", StringComparison.OrdinalIgnoreCase) || rfm.Equals("quick", StringComparison.OrdinalIgnoreCase) ? QuickDrive : rfm;
 
     public IEnumerable<ModRow> ModRows => mods.Select(m => new ModRow(ModLabel(m), m.Version, m.Cars.Count, m.Tracks.Count, m.FileName));
 
     public string Describe(string file)
     {
         if (IsQuickDrive(file))
-            return $"Every car on every track ({drivable.Count} cars, {catalog.Tracks.Count} tracks), with AI cars of the same class. " +
+            return $"No mod: every car on every track ({drivable.Count} cars, {catalog.Tracks.Count} tracks); in a race, AI cars of the same class. " +
                    "rFactor 1 VR adds its own mod file for the session and removes it afterwards.";
         if (FindMod(file) is not { } mod) return "";
         var parts = new List<string> { $"{mod.Cars.Count} car(s), {mod.Tracks.Count} track(s)" };

@@ -52,8 +52,8 @@ static void OnGameCodeReady() {
     Log("host %ls game=%d supported=%d sha256=%s image %08x-%08x text %08x-%08x", host.path, host.isGame,
         host.supported, host.sha256, unsigned(host.imageBase), unsigned(host.imageEnd), unsigned(host.textBegin),
         unsigned(host.textEnd));
-    Log("config vr=%d on12=%d skipIntro=%d startOnTrack=%d dump=%d traceFrame=%u x%u shots=%u log=%ls", config.vr, config.on12,
-        config.skipIntro, config.startOnTrack, config.dumpImage, config.traceFrame, config.traceFrames, config.shotCount, config.logDir);
+    Log("config vr=%d on12=%d skipIntro=%d start=%u dump=%d traceFrame=%u x%u shots=%u log=%ls", config.vr, config.on12,
+        config.skipIntro, config.startMode, config.dumpImage, config.traceFrame, config.traceFrames, config.shotCount, config.logDir);
     Log("config seat (%.2f %.2f %.2f) m, hud %.2f m ahead, %.2f m down, %.2f m wide; recenter key %02x, mirrors once %d, shadows once %d",
         config.seat[0], config.seat[1], config.seat[2], config.hudDistance, config.hudDrop, config.hudWidth, config.recenterKey,
         config.rearviewOnce, config.shadowsOnce);

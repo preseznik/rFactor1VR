@@ -20,11 +20,14 @@ You need:
    choose another one. The launcher goes into `<rFactor>\rFactor1VR`; no game file is changed by
    the installer.
 3. Open **rFactor 1 VR** from the Start menu. On the **Drive** tab, pick the game folder, your
-   profile, then the mod, car and track.
-4. Connect your headset and click **Launch VR**. rFactor skips its intro videos, loads your track
-   and puts you in the cockpit of your car: the game's quick race, with your profile's race
-   settings (opponents, laps). **Launch** does the same without VR. Untick **Start on the track** on
-   the Drive tab to start on the main menu instead, or **Skip the intro videos** to see them.
+   profile, then the mod (or **None** for any car on any track), car and track, and under
+   **Start-up** how to start:
+   - **Practice**: alone on the track.
+   - **Race**: rFactor's quick race against the AI, with your profile's opponents and laps.
+   - **Main menu**: rFactor's menus, as usual.
+4. Connect your headset and click **Launch VR**. rFactor skips its intro videos and, for Practice
+   and Race, loads your track and puts you in the cockpit of your car. **Launch** does the same
+   without VR. Untick **Skip the intro videos** to see them.
 5. Quit rFactor as usual. The launcher takes its files out of the game folder and puts your
    settings back. After a crash or a power cut, click **Restore original files**.
 
@@ -53,9 +56,9 @@ The portable ZIP works the same way: extract it into your rFactor folder and run
   run.
 - **Mods → Installed with rFactor 1 VR → Uninstall** removes exactly the files a mod added and puts
   back any file it replaced. Files changed since then are left alone.
-- Cars and tracks that no mod lists (loose content) can be driven with **Quick drive: any car on any
-  track** in the Drive tab's Mod list. You race cars of your car's class on the track you pick; the
-  Quick drive mod file is removed again after the session.
+- Cars and tracks that no mod lists (loose content) can be driven with **None: any car on any
+  track** in the Drive tab's Mod list. In a race you race cars of your car's class on the track you
+  pick; the mod file rFactor 1 VR adds for this is removed again after the session.
 - **Drive → Add folder…** adds another rFactor folder, for example a copy kept for one league's mods.
   Each folder keeps its own mod receipts and recovery data.
 
