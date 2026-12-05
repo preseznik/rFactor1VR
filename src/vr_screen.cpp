@@ -1,4 +1,5 @@
 #include "vr_screen.h"
+#include "seat_panel.h"
 #include <d3d12.h>
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
@@ -25,6 +26,9 @@ constexpr float kScreenWidth = 2.8f;      // metres
 // Cockpit HUD quad: GetConfig().hudDistance ahead of the recentred eyepoint, hudDrop below it,
 // hudWidth wide (metres; RF1VR_HUD_CM, default 120, 5, 120).
 constexpr UINT kMaxDimension = 4096;
+// The in-game seat panel (seat_panel.cpp): a quad 1 m ahead of where you look when it opens, level.
+constexpr UINT kPanelWidth = 768, kPanelHeight = 1024;
+constexpr float kPanelDistance = 1.0f;
 
 // One image the headset shows. The D3D9 texture lives on the game device (a stage the back
 // buffer is stretched into, or an eye target the game draws into); its D3D12 resource is copied
@@ -94,6 +98,12 @@ struct State {
     bool cursorShown{};                          // this frame, on the screen plane
     float cursorX{}, cursorY{}, cursorScale{1};  // top left and scale, in screen-plane pixels
     unsigned cursorFrames{};
+    // The seat panel's swapchain (its picture is painted on the CPU and uploaded when it changes).
+    XrSwapchain panelChain{XR_NULL_HANDLE};
+    std::vector<XrSwapchainImageD3D11KHR> panelImages;
+    unsigned panelVersion{}, panelFrames{};
+    bool panelReady{}, panelFailed{}, panelAnchored{};
+    XrPosef panelAnchor{{0, 0, 0, 1}, {0, 0, 0}};
     // Per-stage time over the current 600-frame window (QPC ticks): outside our hook (the game),
     // copy + xrEndFrame, xrWaitFrame + xrBeginFrame + locate.
     LONGLONG lastExit{}, outside{}, ending{}, waiting{};
@@ -801,6 +811,86 @@ void PollRecenterKey() {
     s.recenterHeld = held;
 }
 
+// The seat panel's picture into its swapchain, when it changed. False until it has one.
+bool UpdatePanel(const panel::View& view) {
+    if(s.panelFailed) return false;
+    if(!s.panelChain) {
+        XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        info.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+        info.format = s.format;
+        info.sampleCount = info.faceCount = info.arraySize = info.mipCount = 1;
+        info.width = kPanelWidth;
+        info.height = kPanelHeight;
+        uint32_t count = 0;
+        if(!Check(xrCreateSwapchain(s.session, &info, &s.panelChain), "create seat panel swapchain") ||
+           !Check(xrEnumerateSwapchainImages(s.panelChain, 0, &count, nullptr), "seat panel image count") || !count || count > 8) {
+            s.panelFailed = true;
+            return false;
+        }
+        s.panelImages.assign(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+        if(!Check(xrEnumerateSwapchainImages(s.panelChain, count, &count, reinterpret_cast<XrSwapchainImageBaseHeader*>(s.panelImages.data())),
+                  "seat panel images")) {
+            s.panelFailed = true;
+            return false;
+        }
+        Log("seat panel: swapchain %ux%u, %u images", kPanelWidth, kPanelHeight, count);
+    }
+    if(s.panelReady && view.version == s.panelVersion) return true;
+    std::vector<BYTE> pixels(size_t(kPanelWidth) * kPanelHeight * 4);
+    if(!panel::Paint(view, pixels.data(), kPanelWidth, kPanelHeight)) return s.panelReady;
+    uint32_t index = 0;
+    XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    if(!Check(xrAcquireSwapchainImage(s.panelChain, &acquire, &index), "acquire seat panel image")) return s.panelReady;
+    XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wait.timeout = 100'000'000;
+    bool written = false;
+    if(Check(xrWaitSwapchainImage(s.panelChain, &wait), "wait seat panel image") && index < s.panelImages.size()) {
+        s.context->UpdateSubresource(s.panelImages[index].texture, 0, nullptr, pixels.data(), kPanelWidth * 4, 0);
+        written = true;
+    }
+    XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    Check(xrReleaseSwapchainImage(s.panelChain, &release), "release seat panel image");
+    if(written) {
+        s.panelReady = true;
+        s.panelVersion = view.version;
+    }
+    return s.panelReady;
+}
+
+// The seat panel's quad while it is open: placed when it opens, 1 m ahead along your heading at eye
+// level; its HUD page smaller and to the left, so the HUD it places stays in view (as GRIDAUTOSPORTVR).
+bool PanelLayer(XrCompositionLayerQuad& quad) {
+    panel::View view{};
+    if(!panel::Shown(view) || !UpdatePanel(view)) {
+        s.panelAnchored = false;
+        return false;
+    }
+    if(!s.panelAnchored) {
+        if(!s.headValid) return false;
+        const float yaw = Yaw(s.head.orientation);
+        s.panelAnchor.orientation = {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
+        s.panelAnchor.position = {s.head.position.x - std::sin(yaw) * kPanelDistance, s.head.position.y,
+                                  s.head.position.z - std::cos(yaw) * kPanelDistance};
+        s.panelAnchored = true;
+    }
+    quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; // premultiplied
+    quad.space = s.space;
+    quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    quad.subImage.swapchain = s.panelChain;
+    quad.subImage.imageRect = {{0, 0}, {int32_t(kPanelWidth), int32_t(kPanelHeight)}};
+    quad.pose = s.panelAnchor;
+    quad.size = {0.6f, 0.8f};
+    if(view.hudPage) {
+        const float yaw = 2 * std::atan2(s.panelAnchor.orientation.y, s.panelAnchor.orientation.w);
+        quad.pose.position.x -= 0.45f * std::cos(yaw);
+        quad.pose.position.z += 0.45f * std::sin(yaw);
+        quad.pose.position.y -= 0.1f;
+        quad.size = {0.36f, 0.48f};
+    }
+    if(!s.panelFrames++) Log("seat panel: first frame shown");
+    return true;
+}
+
 void EndFrame(IDirect3DDevice9* device) {
     const bool stereo = s.stereoFrame && s.viewsValid && s.eyes[0].texture;
     s.stereoFrame = false;
@@ -808,7 +898,8 @@ void EndFrame(IDirect3DDevice9* device) {
     XrCompositionLayerProjectionView projected[2]{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
                                                   {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
     XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-    const XrCompositionLayerBaseHeader* layers[2]{};
+    XrCompositionLayerQuad panelQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    const XrCompositionLayerBaseHeader* layers[3]{};
     uint32_t layerCount = 0;
     if(s.shouldRender && stereo) {
         // The back buffer holds only the HUD, drawn over transparent black after the eye pass.
@@ -833,15 +924,17 @@ void EndFrame(IDirect3DDevice9* device) {
                 quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
                 quad.subImage.swapchain = s.hud.swapchain;
                 quad.subImage.imageRect = {{0, 0}, {int32_t(s.hud.width), int32_t(s.hud.height)}};
-                const Config& config = GetConfig();
-                const XrVector3f ahead = Rotate(s.reference.orientation, {0, -config.hudDrop, -config.hudDistance});
+                float distance{}, drop{}, width{}, right{};
+                panel::HudMetres(distance, drop, width, right); // the launcher's, or the seat panel's
+                const XrVector3f ahead = Rotate(s.reference.orientation, {right, -drop, -distance});
                 quad.pose.orientation = s.reference.orientation;
                 quad.pose.position = {s.reference.position.x + ahead.x, s.reference.position.y + ahead.y,
                                       s.reference.position.z + ahead.z};
-                quad.size = {config.hudWidth, config.hudWidth * float(s.hud.height) / float(s.hud.width)};
+                quad.size = {width, width * float(s.hud.height) / float(s.hud.width)};
                 layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
                 if(!s.hudFrames++) Log("VR: first HUD layer submitted (%ux%u)", s.hud.width, s.hud.height);
             }
+            if(PanelLayer(panelQuad)) layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
             if(!s.stereoFrames++) Log("VR: first stereo frame submitted");
             ++s.copied;
         }
@@ -890,6 +983,7 @@ void BeginFrame() {
                    (viewState.viewStateFlags & viewValid) == viewValid;
     if(!s.screenPlaced) PlaceScreen();
     PollRecenterKey();
+    panel::Poll(s.lastStereo && s.lastStereo + 1 == s.frames); // in the car in stereo up to the last frame
 }
 
 } // namespace
@@ -938,7 +1032,8 @@ bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2]) noexcept {
     s.recenterRequested = false;
     s.lastStereo = s.frames;
     const XrQuaternionf inverse = Conjugate(s.reference.orientation);
-    const float* seat = GetConfig().seat; // right, up, forward (metres) in the recentred frame
+    float seat[3]; // right, up, forward (metres) in the recentred frame: the launcher's, or the seat panel's
+    panel::SeatMetres(seat);
     for(int i = 0; i < 2; ++i) {
         const XrView& view = s.views[i];
         const XrVector3f offset{view.pose.position.x - s.reference.position.x, view.pose.position.y - s.reference.position.y,
@@ -969,6 +1064,8 @@ void Shutdown() noexcept {
         if(plane->swapchain) xrDestroySwapchain(plane->swapchain);
         plane->swapchain = XR_NULL_HANDLE;
     }
+    if(s.panelChain) xrDestroySwapchain(s.panelChain);
+    s.panelChain = XR_NULL_HANDLE;
     if(s.view) xrDestroySpace(s.view);
     if(s.space) xrDestroySpace(s.space);
     if(s.session) xrDestroySession(s.session);

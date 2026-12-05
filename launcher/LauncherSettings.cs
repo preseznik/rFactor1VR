@@ -14,6 +14,8 @@ internal sealed record InstallChoice(string Folder, string? Profile = null, stri
 // SkipIntro: no intro videos (the ISI logo, the mod's film, the pre-game film) for every launch.
 // Start: where a launch begins (StartModes): the main menu, or straight in the car on the chosen track,
 // alone (practice) or in a quick race.
+// SeatPanelKeys / SeatPanelPad / SeatPanelWheel: the in-game seat and HUD panel's keys, Xbox controller
+// buttons and wheel buttons (PanelControls.cs: PanelKeys, PanelPad, PanelWheel formats).
 internal sealed record Choices(
     bool ModernInterface = true,
     string Runtime = OpenXrRuntimes.Default,
@@ -30,7 +32,10 @@ internal sealed record Choices(
     bool SkipIntro = true,
     string Start = StartModes.Practice,
     int RecenterModifiers = RecenterShortcut.Ctrl,
-    DrivingBinding? RecenterButton = null)
+    DrivingBinding? RecenterButton = null,
+    string SeatPanelKeys = PanelKeys.Default,
+    string SeatPanelPad = PanelPad.Default,
+    string SeatPanelWheel = "")
 {
     public const int DefaultRecenterKey = 0x2E;
     public static readonly string[] MirrorLabels = ["Off", "Centre and side", "Centre only", "Side only"];
@@ -55,7 +60,9 @@ internal sealed record Choices(
         Selections = [.. (Selections ?? []).Where(s => !s.Folder.Equals(choice.Folder, StringComparison.OrdinalIgnoreCase)), choice],
     };
 
-    [JsonIgnore] public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterShortcut.Valid(RecenterKey, RecenterModifiers) && ValidButton && Mirrors is >= 0 and <= 3 && StartModes.Valid(Start);
+    [JsonIgnore] public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterShortcut.Valid(RecenterKey, RecenterModifiers) && ValidButton && Mirrors is >= 0 and <= 3 && StartModes.Valid(Start) &&
+        SeatPanelKeys is not null && PanelKeys.TryParse(SeatPanelKeys, out _) && SeatPanelPad is not null && PanelPad.TryParse(SeatPanelPad, out _) &&
+        SeatPanelWheel is not null && PanelWheel.TryParse(SeatPanelWheel, out _);
 }
 
 internal static class LauncherSettings

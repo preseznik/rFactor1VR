@@ -26,14 +26,14 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tools/generate_ex
 
 # The proxy must never import from d3d9.dll itself (it *is* d3d9.dll): no d3d9.lib.
 add_library(d3d9 SHARED src/proxy.cpp src/host.cpp src/session_file.cpp src/early_watch.cpp src/game_start.cpp src/d3dx_hooks.cpp src/d3d9_trace.cpp src/vr_screen.cpp
-    src/stereo.cpp src/window_focus.cpp src/resource_watch.cpp
+    src/stereo.cpp src/window_focus.cpp src/resource_watch.cpp src/seat_panel.cpp src/seat_panel_paint.cpp src/input_filter.cpp
   src/vtable_slots.c "${CMAKE_BINARY_DIR}/exports.def")
 target_include_directories(d3d9 PRIVATE src "${CMAKE_BINARY_DIR}")
 target_compile_definitions(d3d9 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(d3d9 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /EHsc>)
-target_link_libraries(d3d9 PRIVATE minhook bcrypt shell32 ole32 openxr_loader d3d12.lib d3d11.lib dxgi.lib dxguid.lib d3dcompiler.lib delayimp.lib)
-# Only the VR screen uses these; a pass-through or flat run never loads them.
-target_link_options(d3d9 PRIVATE /DELAYLOAD:d3d12.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:d3dcompiler_47.dll)
+target_link_libraries(d3d9 PRIVATE minhook bcrypt shell32 ole32 openxr_loader d3d12.lib d3d11.lib dxgi.lib dxguid.lib d3dcompiler.lib gdiplus.lib delayimp.lib)
+# Only VR uses these (the seat panel's picture: GDI+); a pass-through or flat run never loads them.
+target_link_options(d3d9 PRIVATE /DELAYLOAD:d3d12.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:d3dcompiler_47.dll /DELAYLOAD:gdiplus.dll)
 
 # Local development tests (tests/ is not published).
 if(EXISTS "${CMAKE_SOURCE_DIR}/tests/native")

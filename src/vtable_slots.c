@@ -25,6 +25,7 @@ const unsigned rf1vr_slot_dev_DrawIndexedPrimitive = SLOT(IDirect3DDevice9, Draw
 const unsigned rf1vr_slot_dev_DrawPrimitiveUP = SLOT(IDirect3DDevice9, DrawPrimitiveUP);
 const unsigned rf1vr_slot_dev_DrawIndexedPrimitiveUP = SLOT(IDirect3DDevice9, DrawIndexedPrimitiveUP);
 const unsigned rf1vr_slot_dev_SetClipPlane = SLOT(IDirect3DDevice9, SetClipPlane);
+const unsigned rf1vr_slot_dev_SetTexture = SLOT(IDirect3DDevice9, SetTexture);
 
 /* resource_watch.cpp */
 const unsigned rf1vr_slot_d3d9_CheckDeviceFormat = SLOT(IDirect3D9, CheckDeviceFormat);

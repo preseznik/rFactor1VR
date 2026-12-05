@@ -7,12 +7,14 @@ namespace RFactor1VR;
 // VR placement for one mod (Key = .rfm file name) or one car of it (Key = "<rfm>|<veh path>"):
 // eyepoint offset in the cockpit and HUD placement, in centimetres, plus the mirror choice.
 // A car's preset wins over its mod's; any value left null falls back to the next level and finally
-// to the launcher defaults (offset 0, HUD 120 cm ahead, 5 cm down, 120 cm wide, global mirrors).
+// to the launcher defaults (offset 0, HUD 120 cm ahead, 5 cm down, 120 cm wide, centred, global
+// mirrors). The in-game seat panel saves here too (SeatPanelTarget, PanelControls.cs).
 internal sealed record ModPreset(
     string Key,
     int? SeatRight = null, int? SeatUp = null, int? SeatForward = null,
     int? HudDistance = null, int? HudDrop = null, int? HudWidth = null,
-    int? Mirrors = null)
+    int? Mirrors = null,
+    int? HudRight = null)
 {
     public const int DefaultHudDistance = 120, DefaultHudDrop = 5, DefaultHudWidth = 120;
     public const int SeatLimit = 50;
@@ -22,7 +24,7 @@ internal sealed record ModPreset(
         Key.Length is > 0 and <= 600 &&
         new[] { SeatRight, SeatUp, SeatForward }.All(v => v is null or >= -SeatLimit and <= SeatLimit) &&
         HudDistance is null or >= 40 and <= 400 && HudDrop is null or >= -100 and <= 100 && HudWidth is null or >= 20 and <= 400 &&
-        Mirrors is null or >= 0 and <= 3;
+        HudRight is null or >= -100 and <= 100 && Mirrors is null or >= 0 and <= 3;
 
     [JsonIgnore]
     public bool Empty => this == new ModPreset(Key);
@@ -34,7 +36,7 @@ internal sealed record ModPreset(
         return new()
         {
             ["RF1VR_SEAT_CM"] = $"{N(SeatRight ?? 0)},{N(SeatUp ?? 0)},{N(SeatForward ?? 0)}",
-            ["RF1VR_HUD_CM"] = $"{N(HudDistance ?? DefaultHudDistance)},{N(HudDrop ?? DefaultHudDrop)},{N(HudWidth ?? DefaultHudWidth)}",
+            ["RF1VR_HUD_CM"] = $"{N(HudDistance ?? DefaultHudDistance)},{N(HudDrop ?? DefaultHudDrop)},{N(HudWidth ?? DefaultHudWidth)},{N(HudRight ?? 0)}",
         };
     }
 
@@ -42,7 +44,7 @@ internal sealed record ModPreset(
     public ModPreset Over(ModPreset broader) => new(Key,
         SeatRight ?? broader.SeatRight, SeatUp ?? broader.SeatUp, SeatForward ?? broader.SeatForward,
         HudDistance ?? broader.HudDistance, HudDrop ?? broader.HudDrop, HudWidth ?? broader.HudWidth,
-        Mirrors ?? broader.Mirrors);
+        Mirrors ?? broader.Mirrors, HudRight ?? broader.HudRight);
 }
 
 internal static class ModPresets

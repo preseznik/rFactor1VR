@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5 (Experimental)
+
+- **Move the seat and the HUD from the cockpit.** Press **Tab** in the car, or click the left stick on an Xbox controller, to open the seat and HUD panel in front of you: move the seat up, down, back, forward and sideways, and the HUD closer, further, up, down, sideways, narrower and wider, then save. Saved values are kept for the next launches, for the car or for all cars of its mod (as on the VR tab). The keys and buttons, including wheel buttons, are set under Controls → **In-game seat and HUD panel**. While it is open rFactor does not see the panel's keys or the Xbox controller's buttons.
+- **HUD sideways.** VR → Seat and HUD for this mod has a new **HUD right (cm)**.
+- Fixed: a grey, ringed patch like a piece of road floated in the sky and moved with your head. It was rFactor's racing groove (the darker rubbered line on the track), drawn for where the game's camera looks rather than where your head looks, so it left the road as soon as you turned or tilted your head.
+
 ## 0.1.4 (Experimental)
 
 - **Updates from the launcher.** The launcher now checks GitHub for a newer release when it starts and says so under the tabs. In Help / About, **Download and install…** downloads the new installer, checks it against the release's SHA-256, and updates the same rFactor folder; your settings are kept. Earlier versions cannot check for updates, so install 0.1.4 by hand once: close rFactor and the launcher, and run its Setup over your current version.

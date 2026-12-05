@@ -29,6 +29,7 @@ internal static class SelfTests
             Journal(data);
             SessionPlan(data);
             Presets();
+            PanelTests.Run(Directory.CreateDirectory(Path.Combine(data, "panel")).FullName, (condition, detail) => Check(condition, detail));
             ModCatalogTests.Run(Directory.CreateDirectory(Path.Combine(data, "catalog")).FullName, (condition, detail) => Check(condition, detail));
             ModArchiveTests.Run(Directory.CreateDirectory(Path.Combine(data, "archives")).FullName, (condition, detail) => Check(condition, detail));
             ControlsTests.Run(Directory.CreateDirectory(Path.Combine(data, "controls")).FullName, (condition, detail) => Check(condition, detail), game is null ? null : Installations.Normalize(game));
@@ -233,7 +234,7 @@ internal static class SelfTests
         Check(resolved is { SeatForward: -3, SeatUp: 2, HudDistance: 150, Mirrors: 2 }, "a car's preset wins over its mod's, gaps come from the mod");
         Check(ModPresets.Resolve(all, "Nordschleife.rfm", @"GameData\Vehicles\Other.veh") is { SeatForward: 5, SeatUp: null }, "another car gets the mod's preset");
         var environment = resolved.ProxyEnvironment();
-        Check(environment["RF1VR_SEAT_CM"] == "0,2,-3" && environment["RF1VR_HUD_CM"] == "150,5,120", "presets become the proxy's settings");
+        Check(environment["RF1VR_SEAT_CM"] == "0,2,-3" && environment["RF1VR_HUD_CM"] == "150,5,120,0", "presets become the proxy's settings");
         ModPresets.Save([.. all, new ModPreset("EMPTY.RFM"), mod with { SeatForward = 99 }]);
         var loaded = ModPresets.Load();
         Check(loaded.Count == 2 && loaded.Any(p => p.Key == car.Key), "empty and invalid presets are not saved");
@@ -248,7 +249,7 @@ internal static class SelfTests
             Check(form.SectionHeaders.Count >= 10, "every page has collapsible sections");
             Check(form.SectionHeaders.Select(h => h.Title).Distinct().Count() == form.SectionHeaders.Count, "section titles are unique (they key the remembered state)");
             Check(form.Tabs.TabPages.Cast<TabPage>().Select(p => p.Text).SequenceEqual(["Drive", "Mods", "VR", "Controls", "Advanced", "Logs"]) &&
-                  new[] { "Recentre in VR", "Driving controls", "Steering and force feedback" }.All(t => form.SectionHeaders.Any(h => h.Title == t)),
+                  new[] { "Recentre in VR", "In-game seat and HUD panel", "Driving controls", "Steering and force feedback" }.All(t => form.SectionHeaders.Any(h => h.Title == t)),
                 "the Controls tab follows VR, with collapsible Recentre, Driving controls and Steering sections");
             Check(form.Controls.Find("RecenterShortcut", true).FirstOrDefault() is ShortcutBox { Text: "Ctrl+Delete" } && form.Controls.Find("RecenterKey", true).Length == 0,
                 "the recentre shortcut moved to the Controls tab (Ctrl+Delete by default)");
@@ -260,6 +261,18 @@ internal static class SelfTests
                 form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
                 bitmap.Save(Path.Combine(output, $"launcher-{page.Text.ToLowerInvariant()}.png"), System.Drawing.Imaging.ImageFormat.Png);
             }
+            form.Tabs.SelectedTab = form.Tabs.TabPages.Cast<TabPage>().First(p => p.Text == "Controls");
+            Application.DoEvents();
+            var panelKey = (Button)form.Controls.Find("PanelKey1", true).Single();
+            var panelPad = (ComboBox)form.Controls.Find("PanelPad0", true).Single();
+            Check(panelKey.Text == "Up arrow" && panelPad.Items.Count == PanelPad.Buttons.Length && panelPad.SelectedItem is Option { Value: "ls" },
+                "the panel's keys and controller buttons start at the defaults");
+            panelKey.PerformClick();
+            var changed = form.CapturePanelKey(Keys.W) && panelKey.Text == "W";
+            panelKey.PerformClick();
+            form.CapturePanelKey(Keys.Return);
+            form.CapturePanelKey(Keys.Escape);
+            Check(changed && panelKey.Text == "W", "a panel key changes by clicking it and pressing the new key; Enter (the panel's save) is refused");
             var headset = form.SectionHeaders.First(h => h.Title == "Headset");
             headset.Collapsed = true;
             form.Close();
@@ -300,6 +313,10 @@ internal static class SelfTests
                 Check(plan.QuickRfm is null && plan.CareerFile == Path.Combine("UserData", profile ?? "Player", Path.GetFileNameWithoutExtension(item.File) + ".cch") && plan.CareerVehicle == car.Path,
                     $"{item.Label}: the career file gets the car");
             Console.WriteLine($"  {item.Label}: {content.Cars(item.File).Count()} cars, {content.Tracks(item.File, null).Count()} tracks");
+            var vr = LaunchPlan.Request(game, profile ?? "Player", true, content, item.File, car.Path, track.Path, new Choices(), [], driving: new DrivingControls());
+            Check(vr.ProxyEnvironment is { } panel && panel["RF1VR_PANEL_KEYS"] == PanelKeys.Default && panel["RF1VR_PANEL_WHEEL"] == "0" &&
+                  panel["RF1VR_SEAT_FOR"] == SeatPanelTarget.Text("All cars of " + item.Label) && vr.SeatPanel?.SeatKey == ModPresets.ModKey(item.File),
+                $"{item.Label}: a VR launch gives the seat panel its keys and what it saves for");
         }
 
         LauncherSettings.Save(new Choices(AddedInstalls: [game], SelectedInstall: game));

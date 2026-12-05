@@ -11,6 +11,22 @@ internal static class LaunchPlan
         var preset = ModPresets.Resolve(presets, rfm, vehicle);
         var plan = content.Plan(rfm, vehicle, track, profile);
         var environment = preset.ProxyEnvironment();
+        SeatPanelTarget? seatPanel = null;
+        DrivingBinding?[]? seatPanelWheel = null;
+        if (vr)
+        {
+            // The in-game seat and HUD panel: its controls, and what its saves apply to.
+            var modLabel = content.Mods.FirstOrDefault(m => m.File.Equals(rfm, StringComparison.OrdinalIgnoreCase))?.Label ?? rfm;
+            var carLabel = vehicle is null ? null : content.Cars(rfm).FirstOrDefault(c => c.Path.Equals(vehicle, StringComparison.OrdinalIgnoreCase))?.Label;
+            seatPanel = SeatPanelTarget.For(presets, rfm, vehicle, modLabel, carLabel);
+            var wheel = PanelWheel.Parse(choices.SeatPanelWheel);
+            seatPanelWheel = wheel.Any(b => b is not null) ? wheel : null;
+            environment["RF1VR_PANEL_KEYS"] = PanelKeys.Format(PanelKeys.Parse(choices.SeatPanelKeys));
+            environment["RF1VR_PANEL_PAD"] = PanelPad.RendererValue(choices.SeatPanelPad);
+            environment["RF1VR_PANEL_WHEEL"] = seatPanelWheel is null ? "0" : "1";
+            environment["RF1VR_SEAT_FOR"] = SeatPanelTarget.Text(seatPanel.SeatFor);
+            environment["RF1VR_HUD_FOR"] = SeatPanelTarget.Text(seatPanel.HudFor);
+        }
         foreach (var (name, value) in extraProxyEnvironment ?? new Dictionary<string, string>())
         {
             if (!name.StartsWith("RF1VR_", StringComparison.Ordinal) || name == "RF1VR_LOG_DIR") throw new ArgumentException($"Only RF1VR_ settings can be passed to the renderer, not {name}.");
@@ -19,7 +35,7 @@ internal static class LaunchPlan
         return new SessionRequest(game, profile, vr, plan.Selection, plan.CareerFile, plan.CareerVehicle, plan.QuickRfmName, plan.QuickRfm,
             preset.Mirrors ?? choices.Mirrors, choices.VrComfort, choices.MirrorsOnce, choices.ShadowsOnce, choices.DesktopMirror,
             choices.RecenterKey, choices.Runtime, choices.DiagnosticLogging, environment, choices.SkipIntro,
-            choices.Start, choices.RecenterModifiers, choices.RecenterButton, driving.AppliesTo(vr) ? driving.Copy() : null);
+            choices.Start, choices.RecenterModifiers, choices.RecenterButton, driving.AppliesTo(vr) ? driving.Copy() : null, seatPanel, seatPanelWheel);
     }
 
     // A car or track named on the command line: its player-file path, or just its file name.

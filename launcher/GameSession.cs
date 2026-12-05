@@ -13,6 +13,8 @@ namespace RFactor1VR;
 // RecenterKey / RecenterModifiers / RecenterButton: the Controls tab's recentre shortcut and button (VR).
 // Driving: the Controls tab's bindings and steering settings, when they apply to this launch: written
 // into the profile's controller file for the session only.
+// SeatPanel: where the in-game seat panel's saves go (VR); SeatPanelWheel: its wheel buttons, watched by
+// the supervisor (the keys and Xbox buttons reach the renderer in ProxyEnvironment).
 internal sealed record SessionRequest(
     string Game,
     string Profile,
@@ -35,7 +37,9 @@ internal sealed record SessionRequest(
     string Start = StartModes.Practice,
     int RecenterModifiers = RecenterShortcut.Ctrl,
     DrivingBinding? RecenterButton = null,
-    DrivingControls? Driving = null);
+    DrivingControls? Driving = null,
+    SeatPanelTarget? SeatPanel = null,
+    DrivingBinding?[]? SeatPanelWheel = null);
 
 // The supervisor's progress for the launcher window (status.json beside the journal).
 internal sealed record SessionStatus(string State, string Message, int ProcessId, DateTime UpdatedUtc, string? LogFolder)
@@ -197,6 +201,10 @@ internal static class GameSession
             using var recenterRequest = request.Vr && request.RecenterButton is not null
                 ? new EventWaitHandle(false, EventResetMode.AutoReset, DeviceRecenter.EventName(Environment.ProcessId)) : null;
             using var recenterWatch = recenterRequest is not null ? DeviceRecenter.Watch(request.RecenterButton!, recenterRequest, Note) : null;
+            // The in-game seat panel: its wheel buttons are watched here (panel-wheel.state for the renderer), and
+            // what it saves (seat-panel.txt) goes into the launcher's presets while rFactor runs and once more after.
+            using var panelWheel = request.Vr && request.SeatPanelWheel is { } wheel ? PanelWheel.Watch(logFolder, wheel, Note) : null;
+            using var panelSaves = request.Vr && request.SeatPanel is { } target ? SeatPanelSaves.Watch(logFolder, target, Note) : null;
             var runningMessage = (request.Vr ? "rFactor is running in VR." : "rFactor is running.") + (warnings.Count > 0 ? " " + string.Join(" ", warnings) : "");
             using var process = Process.Start(start) ?? throw new IOException("rFactor did not start.");
             var running = Stopwatch.StartNew();
@@ -230,10 +238,13 @@ internal static class GameSession
                 steamStarted.WaitForExit();
                 Note($"rFactor exited{ExitCodeText(steamStarted)}.");
             }
+            panelWheel?.Dispose();
+            panelSaves?.Dispose(); // its last look at seat-panel.txt
             Report(game, SessionStatus.Restoring, "Restoring the original files…", 0, logFolder);
             var kept = RestoreAfter(game, journal, Note);
-            Report(game, SessionStatus.Finished, kept.Count == 0 ? "Session ended; the original files are back." :
-                "Session ended. " + string.Join(" ", kept), 0, logFolder);
+            var saved = panelSaves is { Saves: > 0 } ? " Your seat and HUD changes from the in-game panel are saved." : "";
+            Report(game, SessionStatus.Finished, (kept.Count == 0 ? "Session ended; the original files are back." :
+                "Session ended. " + string.Join(" ", kept)) + saved, 0, logFolder);
             return 0;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException or ArgumentException)

@@ -6,6 +6,7 @@
 #include <d3d9on12.h>
 #include <intrin.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <iterator>
 #include <cstdio>
@@ -17,7 +18,7 @@ extern const unsigned rf1vr_slot_d3d9_CreateDevice, rf1vr_slot_dev_Reset, rf1vr_
     rf1vr_slot_dev_SetViewport, rf1vr_slot_dev_SetRenderTarget, rf1vr_slot_dev_SetDepthStencilSurface,
     rf1vr_slot_dev_SetVertexShader, rf1vr_slot_dev_SetVertexShaderConstantF, rf1vr_slot_dev_SetPixelShader,
     rf1vr_slot_dev_DrawPrimitive, rf1vr_slot_dev_DrawIndexedPrimitive, rf1vr_slot_dev_DrawPrimitiveUP,
-    rf1vr_slot_dev_DrawIndexedPrimitiveUP, rf1vr_slot_dev_SetClipPlane;
+    rf1vr_slot_dev_DrawIndexedPrimitiveUP, rf1vr_slot_dev_SetClipPlane, rf1vr_slot_dev_SetTexture;
 }
 
 // D3D9 observer. It records device creation, frame timing and, for the frames named by
@@ -227,6 +228,7 @@ using DrawIndexedFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMITIV
 using DrawUPFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT);
 using DrawIndexedUPFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT);
 using SetClipPlaneFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, const float*);
+using SetTextureFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*);
 
 CreateDeviceFn realCreateDevice{};
 ResetFn realReset{};
@@ -245,6 +247,7 @@ DrawIndexedFn realDrawIndexed{};
 DrawUPFn realDrawUP{};
 DrawIndexedUPFn realDrawIndexedUP{};
 SetClipPlaneFn realSetClipPlane{};
+SetTextureFn realSetTexture{};
 bool on12Requested = false;
 
 #define STACK static_cast<void* const*>(_AddressOfReturnAddress())
@@ -294,6 +297,11 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
         const double interval = 1000.0 * double(after.QuadPart - lastPresent.QuadPart) / double(frequency.QuadPart);
         intervalSum += interval;
         intervalWorst = (std::max)(intervalWorst, interval);
+        static unsigned longFrames; // when the game stalled (the periodic report gives only the worst)
+        if(interval > 250.0 && longFrames < 100) {
+            ++longFrames;
+            Log("long frame f%u: %.0f ms since the last present", number, interval);
+        }
         presentSum += 1000.0 * double(after.QuadPart - before.QuadPart) / double(frequency.QuadPart);
         ++intervalCount;
     }
@@ -354,6 +362,10 @@ HRESULT STDMETHODCALLTYPE HookSetTransform(IDirect3DDevice9* device, D3DTRANSFOR
         char text[400];
         MatrixText(&m->_11, text, sizeof text);
         TraceLine(STACK, "SetTransform %s(%d) %s", TransformName(type), type, text);
+    } else if(tracing && m) { // world: where the object is, and its scale
+        TraceLine(STACK, "SetTransform WORLD pos (%.2f %.2f %.2f) scale %.3f %.3f %.3f", m->_41, m->_42, m->_43,
+                  std::sqrt(m->_11 * m->_11 + m->_12 * m->_12 + m->_13 * m->_13), std::sqrt(m->_21 * m->_21 + m->_22 * m->_22 + m->_23 * m->_23),
+                  std::sqrt(m->_31 * m->_31 + m->_32 * m->_32 + m->_33 * m->_33));
     }
     return realSetTransform(device, type, m);
 }
@@ -413,6 +425,27 @@ HRESULT STDMETHODCALLTYPE HookSetClipPlane(IDirect3DDevice9* device, DWORD index
     return realSetClipPlane(device, index, plane);
 }
 
+// Traced frames name each texture by its size, format and level count (which texture a draw samples).
+HRESULT STDMETHODCALLTYPE HookSetTexture(IDirect3DDevice9* device, DWORD stage, IDirect3DBaseTexture9* texture) {
+    if(tracing) {
+        char text[96] = "none";
+        if(texture) {
+            const D3DRESOURCETYPE type = texture->GetType();
+            D3DSURFACE_DESC desc{};
+            bool described = false;
+            if(type == D3DRTYPE_TEXTURE) described = SUCCEEDED(static_cast<IDirect3DTexture9*>(texture)->GetLevelDesc(0, &desc));
+            else if(type == D3DRTYPE_CUBETEXTURE) described = SUCCEEDED(static_cast<IDirect3DCubeTexture9*>(texture)->GetLevelDesc(0, &desc));
+            if(described)
+                sprintf_s(text, "%s %ux%u fmt %d levels %lu pool %d", type == D3DRTYPE_CUBETEXTURE ? "cube" : "2D", desc.Width, desc.Height,
+                          desc.Format, texture->GetLevelCount(), desc.Pool);
+            else
+                sprintf_s(text, "type %d", type);
+        }
+        TraceLine(STACK, "SetTexture %lu %p %s", stage, static_cast<void*>(texture), text);
+    }
+    return realSetTexture(device, stage, texture);
+}
+
 HRESULT STDMETHODCALLTYPE HookDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
     ++frame.draws; frame.primitives += count; ++pendingDraws; pendingPrimitives += count;
     return realDraw(device, type, start, count);
@@ -455,6 +488,7 @@ void HookDevice(IDirect3DDevice9* device) {
         {rf1vr_slot_dev_SetVertexShaderConstantF, reinterpret_cast<void*>(&HookSetVSConst), reinterpret_cast<void**>(&realSetVSConst), "SetVertexShaderConstantF"},
         {rf1vr_slot_dev_SetPixelShader, reinterpret_cast<void*>(&HookSetPS), reinterpret_cast<void**>(&realSetPS), "SetPixelShader"},
         {rf1vr_slot_dev_SetClipPlane, reinterpret_cast<void*>(&HookSetClipPlane), reinterpret_cast<void**>(&realSetClipPlane), "SetClipPlane"},
+        {rf1vr_slot_dev_SetTexture, reinterpret_cast<void*>(&HookSetTexture), reinterpret_cast<void**>(&realSetTexture), "SetTexture"},
         {rf1vr_slot_dev_DrawPrimitive, reinterpret_cast<void*>(&HookDraw), reinterpret_cast<void**>(&realDraw), "DrawPrimitive"},
         {rf1vr_slot_dev_DrawIndexedPrimitive, reinterpret_cast<void*>(&HookDrawIndexed), reinterpret_cast<void**>(&realDrawIndexed), "DrawIndexedPrimitive"},
         {rf1vr_slot_dev_DrawPrimitiveUP, reinterpret_cast<void*>(&HookDrawUP), reinterpret_cast<void**>(&realDrawUP), "DrawPrimitiveUP"},

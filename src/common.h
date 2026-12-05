@@ -36,7 +36,16 @@ struct Config {
     unsigned recenterMods{1}; // RF1VR_RECENTER_MODS: modifiers held with it, exactly: Ctrl 1, Alt 2, Shift 4 (default Ctrl)
     wchar_t recenterEvent[64]{}; // RF1VR_RECENTER_EVENT: a named event the launcher signals for its controller button
     float seat[3]{};        // RF1VR_SEAT_CM=right,up,forward: eyepoint offset in the cockpit, centimetres (launcher preset)
-    float hudDistance{1.2f}, hudDrop{0.05f}, hudWidth{1.2f}; // RF1VR_HUD_CM=distance,drop,width (centimetres)
+    float hudDistance{1.2f}, hudDrop{0.05f}, hudWidth{1.2f}, hudRight{}; // RF1VR_HUD_CM=distance,drop,width[,right] (centimetres)
+    // The in-game seat and HUD panel (seat_panel.cpp): RF1VR_PANEL_KEYS (ten virtual-key codes: open, up,
+    // down, back, forward, left, right, smaller, larger, page; 0 none for the last five), RF1VR_PANEL_PAD
+    // (thirteen hex XInput masks, one per panel action; 10000 / 20000 the triggers), RF1VR_PANEL_WHEEL=1
+    // (the launcher writes the wheel buttons held to <log dir>\panel-wheel.state), RF1VR_SEAT_FOR and
+    // RF1VR_HUD_FOR (what the saved values apply to, as the panel says it).
+    unsigned panelKeys[10]{};
+    unsigned long panelPad[13]{};
+    bool panelWheel{};
+    wchar_t seatFor[96]{}, hudFor[96]{};
     unsigned traceSecond{}; // RF1VR_TRACE_SECOND=N: trace RF1VR_TRACE_COUNT frames from the first present after N s
     wchar_t logDir[MAX_PATH]{}; // RF1VR_LOG_DIR, else %LOCALAPPDATA%\rFactor1VR\logs\proxy-<time>
 };

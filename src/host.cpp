@@ -7,6 +7,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cwchar>
+#include <iterator>
 #include <mutex>
 
 namespace rf1vr {
@@ -47,6 +48,59 @@ bool EnvFloats(const wchar_t* name, float* out, int count) {
     }
     for(int i = 0; i < count; ++i) out[i] = values[i];
     return true;
+}
+
+template<size_t N> void EnvText(const wchar_t* name, wchar_t (&out)[N]) {
+    const DWORD n = GetEnvironmentVariableW(name, out, DWORD(N));
+    if(!n || n >= N) out[0] = 0;
+}
+
+// RF1VR_PANEL_KEYS: ten virtual-key codes (open, up, down, back, forward, left, right, smaller, larger,
+// page), the first five bound, none twice and none of the panel's own Enter / Esc / Backspace or a
+// modifier; anything else keeps the defaults (Tab, the arrows, none, none, -, +, H), as GRIDAUTOSPORTVR.
+void PanelKeys(unsigned (&keys)[10]) {
+    static constexpr unsigned defaults[10] = {VK_TAB, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 0, 0, VK_OEM_MINUS, VK_OEM_PLUS, 'H'};
+    std::copy(std::begin(defaults), std::end(defaults), keys);
+    wchar_t text[96]{};
+    const DWORD n = GetEnvironmentVariableW(L"RF1VR_PANEL_KEYS", text, 96);
+    if(!n || n >= 96) return;
+    unsigned v[10]{};
+    wchar_t* cursor = text;
+    for(int i = 0; i < 10; ++i) {
+        wchar_t* end{};
+        const unsigned long value = wcstoul(cursor, &end, 10);
+        if(end == cursor || value > 254 || (i < 9 ? *end != L',' : *end != 0)) return;
+        v[i] = unsigned(value);
+        cursor = end + 1;
+    }
+    for(int i = 0; i < 10; ++i) {
+        if(!v[i]) { if(i < 5) return; continue; }
+        if(v[i] == VK_RETURN || v[i] == VK_ESCAPE || v[i] == VK_BACK || v[i] == VK_SHIFT || v[i] == VK_CONTROL || v[i] == VK_MENU ||
+           v[i] == VK_LSHIFT || v[i] == VK_RSHIFT || v[i] == VK_LWIN || v[i] == VK_RWIN)
+            return;
+        for(int j = 0; j < i; ++j)
+            if(v[j] == v[i]) return;
+    }
+    std::copy(std::begin(v), std::end(v), keys);
+}
+
+// RF1VR_PANEL_PAD: thirteen hex masks (XINPUT_GAMEPAD buttons, 10000 / 20000 the triggers, 0 none).
+void PanelPad(unsigned long (&pad)[13]) {
+    static constexpr unsigned long defaults[13] = {0x0040, 0x0001, 0x0002, 0x0004, 0x0008, 0x0100, 0x0200,
+                                                   0x10000, 0x20000, 0x4000, 0x1000, 0x2000, 0x8000};
+    std::copy(std::begin(defaults), std::end(defaults), pad);
+    wchar_t text[160]{};
+    const DWORD n = GetEnvironmentVariableW(L"RF1VR_PANEL_PAD", text, 160);
+    if(!n || n >= 160) return;
+    unsigned long v[13]{};
+    wchar_t* cursor = text;
+    for(int i = 0; i < 13; ++i) {
+        wchar_t* end{};
+        v[i] = wcstoul(cursor, &end, 16);
+        if(end == cursor || v[i] > 0x3FFFF || (i < 12 ? *end != L',' : *end != 0)) return;
+        cursor = end + 1;
+    }
+    std::copy(std::begin(v), std::end(v), pad);
 }
 
 Config LoadConfig() {
@@ -90,12 +144,18 @@ Config LoadConfig() {
     float seat[3]{};
     if(EnvFloats(L"RF1VR_SEAT_CM", seat, 3))
         for(int i = 0; i < 3; ++i) c.seat[i] = std::clamp(seat[i], -50.0f, 50.0f) / 100;
-    float hud[3]{};
-    if(EnvFloats(L"RF1VR_HUD_CM", hud, 3)) {
+    float hud[4]{};
+    if(EnvFloats(L"RF1VR_HUD_CM", hud, 4) || EnvFloats(L"RF1VR_HUD_CM", hud, 3)) {
         c.hudDistance = std::clamp(hud[0], 40.0f, 400.0f) / 100;
         c.hudDrop = std::clamp(hud[1], -100.0f, 100.0f) / 100;
         c.hudWidth = std::clamp(hud[2], 20.0f, 400.0f) / 100;
+        c.hudRight = std::clamp(hud[3], -100.0f, 100.0f) / 100;
     }
+    PanelKeys(c.panelKeys);
+    PanelPad(c.panelPad);
+    c.panelWheel = EnvFlag(L"RF1VR_PANEL_WHEEL");
+    EnvText(L"RF1VR_SEAT_FOR", c.seatFor);
+    EnvText(L"RF1VR_HUD_FOR", c.hudFor);
     c.autoDrive = EnvNumber(L"RF1VR_AUTO_DRIVE", 0);
     c.pointerCovered = EnvFlag(L"RF1VR_POINTER_COVERED");
     c.skipIntro = EnvFlag(L"RF1VR_SKIP_INTRO");

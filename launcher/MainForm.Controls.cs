@@ -4,6 +4,7 @@ namespace RFactor1VR;
 
 // The Controls tab (after the sibling mods' Controls tabs, for what rFactor can use):
 //   Recentre in VR: the keyboard shortcut (any key with Ctrl / Alt / Shift) and a controller button.
+//   In-game seat and HUD panel: its keys and buttons (MainForm.PanelControls.cs).
 //   Driving controls: launcher bindings for rFactor's controls (DrivingControlsForm), the binding
 //     wizard, live input and when they apply.
 //   Steering and force feedback: the profile's wheel range, speed-sensitive steering and force feedback
@@ -55,6 +56,8 @@ internal sealed partial class MainForm
         recenterNone.Click += (_, _) => { recenterKey.SetShortcut(0, 0); RecenterChanged(); };
         recenterBind.Click += (_, _) => BindRecenterButton();
         recenterClear.Click += (_, _) => { recenterDevice = null; RecenterChanged(); };
+
+        BuildPanelControls(page);
 
         Section(page, "Driving controls");
         page.Controls.Add(bindingsEnabled);
@@ -108,6 +111,7 @@ internal sealed partial class MainForm
         finally { loadingControls = false; }
         LoadSteeringFields();
         RecenterChanged();
+        LoadPanelControls();
     }
 
     // The profile's controller file and the connected controllers (read when the tab is shown).
@@ -132,6 +136,7 @@ internal sealed partial class MainForm
               (missing.Count > 0 ? $" Not connected now: {string.Join(", ", missing)}." : "");
         if (!loadingSteeringFields) LoadSteeringFields();
         RecenterChanged();
+        UpdatePanelConflict();
     }
 
     private bool loadingSteeringFields;

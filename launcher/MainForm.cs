@@ -55,9 +55,12 @@ internal sealed partial class MainForm : LauncherForm
     private readonly NumericUpDown hudDistance = Number("HudDistance", 40, 400);
     private readonly NumericUpDown hudDrop = Number("HudDrop", -100, 100);
     private readonly NumericUpDown hudWidth = Number("HudWidth", 20, 400);
+    private readonly NumericUpDown hudRight = Number("HudRight", -100, 100);
     private readonly ComboBox presetMirrors = Combo("PresetMirrors");
     private readonly Button resetPreset = Button("Reset to defaults", "ResetPreset");
     private bool loadingPreset;
+    private readonly HashSet<string> presetEdits = new(StringComparer.OrdinalIgnoreCase); // keys changed here since the last save
+    private DateTime presetsWritten = PresetsWriteTime();
 
     // Logs
     private readonly TextBox logText = new() { Name = "LogText", Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Height = 320, Font = new Font(FontFamily.GenericMonospace, 9) };
@@ -205,18 +208,21 @@ internal sealed partial class MainForm : LauncherForm
         Field(page, "HUD distance (cm)", hudDistance);
         Field(page, "HUD below eye level (cm)", hudDrop);
         Field(page, "HUD width (cm)", hudWidth);
+        Field(page, "HUD right (cm)", hudRight);
         presetMirrors.Items.Add(new Option("", "Same as above"));
         for (var i = 0; i < Choices.MirrorLabels.Length; ++i) presetMirrors.Items.Add(new Option(i.ToString(), Choices.MirrorLabels[i]));
         Field(page, "Mirrors", presetMirrors);
         page.Controls.Add(resetPreset);
-        page.Controls.Add(Hint("Saved for the mod picked on the Drive tab, or only for its car. A car's values win over its mod's."));
+        page.Controls.Add(Hint("Saved for the mod picked on the Drive tab, or only for its car. A car's values win over its mod's. " +
+                               "The in-game seat and HUD panel (keys on the Controls tab) changes the same values from the cockpit."));
         presetScope.SelectedIndexChanged += (_, _) => { if (!loadingPreset) LoadPreset(); };
-        foreach (var number in new[] { seatRight, seatUp, seatForward, hudDistance, hudDrop, hudWidth }) number.ValueChanged += (_, _) => StorePreset();
+        foreach (var number in new[] { seatRight, seatUp, seatForward, hudDistance, hudDrop, hudWidth, hudRight }) number.ValueChanged += (_, _) => StorePreset();
         presetMirrors.SelectedIndexChanged += (_, _) => StorePreset();
         resetPreset.Click += (_, _) =>
         {
             if (PresetKey() is not { } key) return;
             presets = ModPresets.Replace(presets, new ModPreset(key));
+            presetEdits.Add(key);
             LoadPreset();
         };
     }
@@ -292,6 +298,9 @@ internal sealed partial class MainForm : LauncherForm
             RecenterKey = recenterKey.Key,
             RecenterModifiers = recenterKey.Modifiers,
             RecenterButton = recenterDevice,
+            SeatPanelKeys = PanelKeysChoice,
+            SeatPanelPad = PanelPadChoice,
+            SeatPanelWheel = PanelWheelChoice,
             Mirrors = int.TryParse(Selected(mirrors), out var mirror) ? mirror : 1,
             VrComfort = comfort.Checked,
             DesktopMirror = desktopMirror.Checked,
@@ -312,7 +321,7 @@ internal sealed partial class MainForm : LauncherForm
         {
             choices = CurrentChoices();
             LauncherSettings.Save(choices);
-            ModPresets.Save(presets);
+            SavePresets();
             return SaveControls();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
@@ -552,6 +561,7 @@ internal sealed partial class MainForm : LauncherForm
     {
         if (sessionGame is not { } game) { sessionTimer.Stop(); return; }
         if (GameSession.ReadStatus(game) is { } status) notice.Text = status.Message;
+        if (PresetsWriteTime() != presetsWritten) ReloadPresets(); // the in-game seat panel saved
         if (supervisor is { HasExited: true })
         {
             sessionTimer.Stop();
@@ -607,9 +617,10 @@ internal sealed partial class MainForm : LauncherForm
             hudDistance.Value = preset.HudDistance ?? ModPreset.DefaultHudDistance;
             hudDrop.Value = preset.HudDrop ?? ModPreset.DefaultHudDrop;
             hudWidth.Value = preset.HudWidth ?? ModPreset.DefaultHudWidth;
+            hudRight.Value = preset.HudRight ?? 0;
             SelectValue(presetMirrors, preset.Mirrors?.ToString() ?? "");
             var enabled = key is not null;
-            foreach (Control control in new Control[] { presetScope, seatRight, seatUp, seatForward, hudDistance, hudDrop, hudWidth, presetMirrors, resetPreset }) control.Enabled = enabled;
+            foreach (Control control in new Control[] { presetScope, seatRight, seatUp, seatForward, hudDistance, hudDrop, hudWidth, hudRight, presetMirrors, resetPreset }) control.Enabled = enabled;
         }
         finally { loadingPreset = false; }
     }
@@ -620,8 +631,40 @@ internal sealed partial class MainForm : LauncherForm
         static int? Changed(NumericUpDown box, int fallback) => (int)box.Value == fallback ? null : (int)box.Value;
         var preset = new ModPreset(key, Changed(seatRight, 0), Changed(seatUp, 0), Changed(seatForward, 0),
             Changed(hudDistance, ModPreset.DefaultHudDistance), Changed(hudDrop, ModPreset.DefaultHudDrop), Changed(hudWidth, ModPreset.DefaultHudWidth),
-            int.TryParse(Selected(presetMirrors), out var mirror) ? mirror : null);
+            int.TryParse(Selected(presetMirrors), out var mirror) ? mirror : null, Changed(hudRight, 0));
         presets = ModPresets.Replace(presets, preset);
+        presetEdits.Add(key);
+    }
+
+    // presets.json is shared with the session supervisor, which saves the in-game seat panel's values
+    // there: the window writes back only the presets changed here, over what is on disk now.
+    private static DateTime PresetsWriteTime()
+    {
+        try { return File.Exists(ModPresets.PathFor) ? File.GetLastWriteTimeUtc(ModPresets.PathFor) : DateTime.MinValue; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return DateTime.MinValue; }
+    }
+
+    private List<ModPreset> MergedPresets()
+    {
+        var merged = ModPresets.Load();
+        foreach (var key in presetEdits)
+            merged = ModPresets.Replace(merged, presets.LastOrDefault(p => p.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) ?? new ModPreset(key));
+        return merged;
+    }
+
+    private void ReloadPresets()
+    {
+        presetsWritten = PresetsWriteTime();
+        presets = MergedPresets();
+        LoadPreset();
+    }
+
+    private void SavePresets()
+    {
+        presets = MergedPresets();
+        ModPresets.Save(presets);
+        presetEdits.Clear();
+        presetsWritten = PresetsWriteTime();
     }
 
     // ---- logs ----

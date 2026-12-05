@@ -17,9 +17,13 @@
 //
 // Per eye, this module changes three things, only for the main camera (the non-shadow view,
 // flag 0x8000 clear, whose viewport is the back buffer) and only inside the eye pass:
-//   - View matrix (view +0x170, floats from +0x174, row vectors): around each 0x5FCB40 update
-//     that rebuilds the camera (bit 2), V becomes V * eye.viewAdjust and is restored right after,
-//     so the derived camera matrix (+0x248), frustum planes and view-projection carry the eye.
+//   - View matrix (view +0x170, floats from +0x174, row vectors): at each 0x5FCB40 update that
+//     rebuilds the camera (bit 2), V becomes V * eye.viewAdjust, so the derived camera matrix
+//     (+0x248), frustum planes and view-projection carry the eye. V keeps the eye until that eye's
+//     Scene::Render returns: draws read it as it is, the fixed-function VIEW transform (the race
+//     groove, RACEGROOVE.TGA, 0x62A9F3), the shaders' view (c16) and camera position (c8). Restored
+//     after each update instead, they followed the game's camera, not the head: the groove floated
+//     in the view as a grey ringed "road" once the head turned or tilted.
 //   - Culling: the FOV setter 0x5FCE20 keeps six camera-space frustum planes at view +0xB0 (left,
 //     right, top, bottom, near, far; 16 bytes each, outward normals, d = 0 for the sides), which
 //     bit 2 transforms into world planes (+0x110, via D3DXPlaneTransform at 0x5F96D0). Around the
@@ -59,6 +63,10 @@ bool targetIsEye = false;
 UINT backWidth = 0, backHeight = 0;
 BYTE* savedView{};               // view whose matrix and side planes are adjusted, and their originals
 float savedMatrix[16]{};
+BYTE* keptView{};                // VR: the main camera whose V holds the eye until the eye's Scene::Render returns,
+float baseMatrix[16]{};          // the game's own V and the eye's V written in its place
+float keptMatrix[16]{};
+unsigned keptPasses = 0;
 float savedPlanes[16]{};
 struct SavedRadius { BYTE* view; float radius; };
 SavedRadius savedRadii[4]{};     // frustum sphere radii raised for the eye pass
@@ -88,6 +96,14 @@ void MultiplyRows(const float* a, const float* b, float* out) {
     for(int r = 0; r < 4; ++r)
         for(int c = 0; c < 4; ++c)
             out[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + a[r * 4 + 3] * b[12 + c];
+}
+
+// Gives the main camera its own V back after an eye (unless the game wrote another one meanwhile).
+void RestoreKeptView() {
+    if(!keptView) return;
+    auto matrix = reinterpret_cast<float*>(keptView + 0x174);
+    if(memcmp(matrix, keptMatrix, sizeof keptMatrix) == 0) memcpy(matrix, baseMatrix, sizeof baseMatrix);
+    keptView = nullptr;
 }
 
 // Scene views live in the scene's list at +0x1AC; each view has a name at +4 and child views in
@@ -139,6 +155,7 @@ void RenderVrEyes(IDirect3DDevice9* device, void* scene, void* edx, int arg) {
                     *reinterpret_cast<const unsigned*>(rearView + 0x318));
         }
         realSceneRender(scene, edx, arg);
+        RestoreKeptView();
         if(skipRear) *rearFlags |= 8;
     }
     if(rearView && ++rearFrames == 300)
@@ -326,9 +343,16 @@ void BeforeViewUpdate(BYTE* view, unsigned bits) noexcept {
     savedView = view;
     if(vrPass) {
         const vr::Eye& e = vrEyes[eye];
-        float adjusted[16];
-        MultiplyRows(savedMatrix, e.viewAdjust, adjusted);
-        memcpy(matrix, adjusted, sizeof adjusted);
+        // V may still hold this eye from an earlier update of the pass: adjust the game's own V again,
+        // not the eye's. A V the game wrote since then is its new own one.
+        if(view != keptView || memcmp(matrix, keptMatrix, sizeof keptMatrix) != 0) {
+            if(keptView && keptView != view) RestoreKeptView();
+            memcpy(baseMatrix, matrix, sizeof baseMatrix);
+            keptView = view;
+        }
+        MultiplyRows(baseMatrix, e.viewAdjust, keptMatrix);
+        memcpy(matrix, keptMatrix, sizeof keptMatrix);
+        if(++keptPasses == 1) Log("stereo: the main camera's view matrix keeps the eye for the whole eye pass (view %p)", view);
         auto planes = reinterpret_cast<float*>(view + 0xB0);
         memcpy(savedPlanes, planes, sizeof savedPlanes);
         auto plane = [&](int index, float a, float b, float c) {
@@ -355,8 +379,8 @@ void AfterViewUpdate(BYTE* view, unsigned bits) noexcept {
         Log("stereo: eye %d camera, view %p bits %x right (%.3f %.3f %.3f) pos (%.4f %.4f %.4f), cull radius %.1f", eye, view,
             bits, w[0], w[1], w[2], w[12], w[13], w[14], *reinterpret_cast<const float*>(view + 0xA0));
     }
-    memcpy(view + 0x174, savedMatrix, sizeof savedMatrix);
-    if(vrPass) memcpy(view + 0xB0, savedPlanes, sizeof savedPlanes);
+    if(vrPass) memcpy(view + 0xB0, savedPlanes, sizeof savedPlanes); // V keeps the eye (RestoreKeptView)
+    else memcpy(view + 0x174, savedMatrix, sizeof savedMatrix);
     savedView = nullptr;
 }
 

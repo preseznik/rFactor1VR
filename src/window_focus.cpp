@@ -1,5 +1,6 @@
 #include "common.h"
 #include "vr_screen.h"
+#include "seat_panel.h"
 #include <MinHook.h>
 #include <cstring>
 
@@ -24,6 +25,9 @@
 // after the main loop (0x679C16). On the track that shutdown crashes, so there the VR session is
 // ended and the process with it.
 //
+// Keys (VR sessions): the in-game seat panel's keys while it is open (seat_panel.cpp) are withheld
+// from the game's window procedure too, with the characters they make.
+//
 // Focus (VR sessions; RF1VR_KEEP_ACTIVE=0 opts out): a headset player rarely has the game window
 // focused, and test runs share the desktop, so VR sessions withhold both deactivations; every
 // activation change is logged.
@@ -38,6 +42,7 @@ HWND window{};
 WNDPROC stockProc{};
 bool unicode{};
 unsigned withheld{};
+bool swallowChar{};
 bool closeInstalled{};
 volatile LONG closeRequested{}; // 1 asked, 2 closing
 
@@ -95,6 +100,20 @@ LRESULT CALLBACK GameWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
     case WM_SYSKEYDOWN: // the stock procedure swallows it, so Alt+F4 never becomes SC_CLOSE
         if(closeInstalled && wParam == VK_F4 && (lParam & (1 << 29)) && State() != 7) {
             RequestClose("Alt+F4");
+            return 0;
+        }
+        break;
+    case WM_KEYDOWN:
+    case WM_KEYUP:
+        if(GetConfig().vr && panel::BlocksKey(unsigned(wParam))) {
+            swallowChar = message == WM_KEYDOWN;
+            return 0;
+        }
+        swallowChar = false;
+        break;
+    case WM_CHAR:
+        if(swallowChar) {
+            swallowChar = false;
             return 0;
         }
         break;

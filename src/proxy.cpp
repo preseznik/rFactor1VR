@@ -1,6 +1,7 @@
 #include "common.h"
 #include "vr_screen.h"
 #include "stereo.h"
+#include "seat_panel.h"
 #include <MinHook.h>
 #include <d3d9on12.h>
 #include <filesystem>
@@ -54,10 +55,17 @@ static void OnGameCodeReady() {
         unsigned(host.textEnd));
     Log("config vr=%d on12=%d skipIntro=%d start=%u dump=%d traceFrame=%u x%u shots=%u log=%ls", config.vr, config.on12,
         config.skipIntro, config.startMode, config.dumpImage, config.traceFrame, config.traceFrames, config.shotCount, config.logDir);
-    Log("config seat (%.2f %.2f %.2f) m, hud %.2f m ahead, %.2f m down, %.2f m wide; recenter key %02x mods %u%s, mirrors once %d, shadows once %d",
-        config.seat[0], config.seat[1], config.seat[2], config.hudDistance, config.hudDrop, config.hudWidth, config.recenterKey,
+    Log("config seat (%.2f %.2f %.2f) m, hud %.2f m ahead, %.2f m down, %.2f m wide, %.2f m right; recenter key %02x mods %u%s, mirrors once %d, shadows once %d",
+        config.seat[0], config.seat[1], config.seat[2], config.hudDistance, config.hudDrop, config.hudWidth, config.hudRight, config.recenterKey,
         config.recenterMods, config.recenterEvent[0] ? " + controller button" : "",
         config.rearviewOnce, config.shadowsOnce);
+    if(config.vr)
+        Log("config seat panel: keys %u %u %u %u %u %u %u %u %u %u, controller %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx, wheel %d; seat for '%ls', HUD for '%ls'",
+            config.panelKeys[0], config.panelKeys[1], config.panelKeys[2], config.panelKeys[3], config.panelKeys[4], config.panelKeys[5],
+            config.panelKeys[6], config.panelKeys[7], config.panelKeys[8], config.panelKeys[9], config.panelPad[0], config.panelPad[1],
+            config.panelPad[2], config.panelPad[3], config.panelPad[4], config.panelPad[5], config.panelPad[6], config.panelPad[7],
+            config.panelPad[8], config.panelPad[9], config.panelPad[10], config.panelPad[11], config.panelPad[12], config.panelWheel,
+            config.seatFor, config.hudFor);
     wchar_t command[1024]{};
     lstrcpynW(command, GetCommandLineW(), 1024);
     Log("command line: %ls", command);
@@ -82,6 +90,7 @@ static void OnGameCodeReady() {
     InstallGameClose();
     if(config.traceFrame || config.traceSecond || config.stereoTest || config.vr) InstallViewWatch();
     stereo::Install();
+    if(config.vr) panel::InstallInputFilter();
     LogFlush();
 }
 

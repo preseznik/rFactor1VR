@@ -46,6 +46,14 @@ The portable ZIP works the same way: extract it into your rFactor folder and run
   frame is faster.
 - **VR → Seat and HUD for this mod** moves your seat and the HUD for the mod picked on the Drive tab,
   or only for its car. A car's values win over its mod's.
+- **Move the seat and the HUD from the cockpit**: press **Tab** (or click the left stick on an Xbox
+  controller) in the car to open the seat and HUD panel. The arrows (D-pad) move the seat up, down,
+  back and forward; Shift with left and right (LB / RB) moves it sideways. **H** (X) switches to the
+  HUD, where back and forward bring it closer or further and **-** / **+** (LT / RT) make it narrower
+  or wider. **Enter** (A) saves and closes, **Esc** (B) cancels, **Backspace** (Y) resets the page
+  shown. What you save is kept for the next launches: for the car if it has its own seat or HUD
+  values on the VR tab, otherwise for all cars of the mod. While the panel is open rFactor sees
+  neither its keys nor the Xbox controller's buttons.
 - **VR → Headset → VR runtime** picks this PC's default 32-bit OpenXR runtime, VDXR or SteamVR.
 
 ## Controls
@@ -55,6 +63,10 @@ Set up your wheel, pedals and buttons on the **Controls** tab before you put the
 - **Recentre in VR**: click the box and press a shortcut (Ctrl, Alt or Shift with a key), and/or
   **Bind…** a controller or wheel button. The button works even when the game window is not in
   front.
+- **In-game seat and HUD panel**: the keys, Xbox controller buttons and wheel buttons of the panel
+  that moves your seat and the HUD in the cockpit (see In VR). Click a key and press the new one;
+  **Wheel D-pad to move** binds your wheel's D-pad to up, down, back and forward. Wheel buttons
+  still reach rFactor while the panel is open, so pick ones you do not use for driving.
 - **Driving controls → Use the launcher's bindings** binds rFactor's controls from the launcher,
   for Launch VR or for both Launch VR and Launch:
   - **Binding wizard…** asks for the essentials one by one (steering, pedals, gears), then the
