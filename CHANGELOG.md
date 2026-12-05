@@ -1,0 +1,24 @@
+# Changelog
+
+## 0.1.0 (Experimental)
+
+First release.
+
+- Stereo VR in the cockpit with head tracking, for rFactor from Steam (build 1.255). The game's
+  Direct3D 9 runs through Windows' D3D9On12 into a 32-bit OpenXR runtime with Direct3D 12.
+- Menus and loading screens on a screen in front of you; the HUD on its own panel in the car.
+- Recentre with Ctrl+Delete (or another key), and automatically on getting into the car.
+- Mirrors work in VR; mirrors and shadows can be drawn once per frame for speed.
+- Head movement, look-ahead and vibration are turned off for VR sessions and put back afterwards.
+- Launcher: pick the rFactor folder, profile, mod, car and track; Launch or Launch VR.
+- Several rFactor folders, each with its own mods and recovery data.
+- Install car and track mods from `.rar`, `.zip` and `.7z` archives, with a preview of every file
+  and of anything replaced. Uninstall puts back exactly what was there.
+- Quick drive: any car, including loose cars and tracks that no mod lists, on any track.
+- Seat and HUD placement saved per mod or per car.
+- Every game file a session changes is recorded before it changes and restored when rFactor
+  closes, after a crash, or with Restore original files.
+
+Known issues:
+- Only tested with a simulated headset so far.
+- Another mod's `d3d9.dll` (ReShade, ENB) cannot run alongside rFactor 1 VR.

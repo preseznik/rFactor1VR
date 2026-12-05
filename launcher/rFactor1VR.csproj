@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>RFactor1VR</RootNamespace>
+    <AssemblyName>rFactor1VR</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>assets\logo.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <ReleaseChannel Condition="'$(ReleaseChannel)' == ''">Experimental</ReleaseChannel>
+    <BuildUtc Condition="'$(BuildUtc)' == ''">Development build</BuildUtc>
+    <BuildRevision Condition="'$(BuildRevision)' == ''">local</BuildRevision>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishTrimmed>false</PublishTrimmed>
+    <!-- The native build's output folder; tools/package.ps1 passes its Release build. -->
+    <NativeBin Condition="'$(NativeBin)' == ''">..\build\native\bin</NativeBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- RAR (4 and 5), 7z and zip mod archives (MIT; its license text ships in licenses\SharpCompress). -->
+    <PackageReference Include="SharpCompress" Version="0.48.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="ReleaseChannel" Value="$(ReleaseChannel)" />
+    <AssemblyMetadata Include="BuildUtc" Value="$(BuildUtc)" />
+    <AssemblyMetadata Include="BuildRevision" Value="$(BuildRevision)" />
+    <EmbeddedResource Include="assets\logo-display.png" LogicalName="RFactor1VR.logo-display.png" />
+    <EmbeddedResource Include="assets\logo.ico" LogicalName="RFactor1VR.logo.ico" />
+    <!-- The d3d9.dll proxy (native build, tools/build.ps1), staged into the game folder per session. -->
+    <Content Condition="Exists('$(NativeBin)\d3d9.dll')" Include="$(NativeBin)\d3d9.dll" Link="renderer\d3d9.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,101 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace RFactor1VR;
+
+// What the player picked for one install: profile, mod (.rfm file name, or QuickDrive), car (.veh
+// path relative to the game folder) and track (.gdb path, relative).
+internal sealed record InstallChoice(string Folder, string? Profile = null, string? Mod = null, string? Car = null, string? Track = null);
+
+// Launcher choices, saved by Save settings or a launch (settings.json in the data folder).
+// RecenterKey: the virtual-key code pressed with Ctrl to recentre in VR (0x2E = Delete).
+// Mirrors: the game's Rearview setting for VR sessions (0 off, 1 centre and side, 2 centre, 3 side).
+internal sealed record Choices(
+    bool ModernInterface = true,
+    string Runtime = OpenXrRuntimes.Default,
+    string? SelectedInstall = null,
+    string[]? AddedInstalls = null,
+    InstallChoice[]? Selections = null,
+    int RecenterKey = Choices.DefaultRecenterKey,
+    int Mirrors = 1,
+    bool MirrorsOnce = true,
+    bool ShadowsOnce = true,
+    bool DesktopMirror = true,
+    bool VrComfort = true,
+    bool DiagnosticLogging = false)
+{
+    public const int DefaultRecenterKey = 0x2E;
+    public static readonly (int Key, string Label)[] RecenterKeys =
+        [(0x2E, "Ctrl+Delete"), (0x24, "Ctrl+Home"), (0x23, "Ctrl+End"), (0x2D, "Ctrl+Insert"), (0x79, "Ctrl+F10"), (0, "None")];
+    public static readonly string[] MirrorLabels = ["Off", "Centre and side", "Centre only", "Side only"];
+
+    [JsonIgnore] public IReadOnlyList<string> Added => AddedInstalls ?? [];
+
+    public InstallChoice For(string folder) =>
+        Selections?.FirstOrDefault(s => s.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)) ?? new InstallChoice(folder);
+
+    public Choices With(InstallChoice choice) => this with
+    {
+        Selections = [.. (Selections ?? []).Where(s => !s.Folder.Equals(choice.Folder, StringComparison.OrdinalIgnoreCase)), choice],
+    };
+
+    public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterKeys.Any(k => k.Key == RecenterKey) && Mirrors is >= 0 and <= 3;
+}
+
+internal static class LauncherSettings
+{
+    private static string? dataOverride;
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+
+    // %LOCALAPPDATA%\rFactor1VR (the proxy logs there too when no log folder is given).
+    public static string DataDirectory
+    {
+        get
+        {
+            if (dataOverride is not null) return dataOverride;
+            var userData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (string.IsNullOrWhiteSpace(userData)) userData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(userData, "rFactor1VR");
+        }
+    }
+
+    // Self-tests point every file at a temporary folder.
+    internal static void UseDataDirectory(string? folder) => dataOverride = folder;
+
+    public static string SettingsPath => Path.Combine(DataDirectory, "settings.json");
+    public static string WindowPath => Path.Combine(DataDirectory, "launcher-window.json");
+
+    public static Choices Load()
+    {
+        try
+        {
+            if (!File.Exists(SettingsPath) || new FileInfo(SettingsPath).Length > 1 << 20) return new();
+            var choices = JsonSerializer.Deserialize<Choices>(File.ReadAllText(SettingsPath), Options);
+            return choices is { Valid: true } ? choices : new();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return new(); }
+    }
+
+    public static void Save(Choices choices)
+    {
+        if (!choices.Valid) throw new ArgumentException("Unsupported launcher setting.");
+        SafeFiles.WriteAtomically(SettingsPath, JsonSerializer.Serialize(choices, Options) + Environment.NewLine);
+    }
+
+    public static LauncherWindow LoadWindow()
+    {
+        try
+        {
+            if (!File.Exists(WindowPath) || new FileInfo(WindowPath).Length > 4096) return new();
+            var value = JsonSerializer.Deserialize<LauncherWindow>(File.ReadAllText(WindowPath));
+            return value is { Valid: true } ? value : new();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return new(); }
+    }
+
+    public static void SaveWindow(LauncherWindow value)
+    {
+        if (!value.Valid) return;
+        SafeFiles.WriteAtomically(WindowPath, JsonSerializer.Serialize(value, Options));
+    }
+}

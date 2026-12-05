@@ -1,0 +1,443 @@
+#include "stereo.h"
+#include "vr_screen.h"
+#include <MinHook.h>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <algorithm>
+#include <iterator>
+#include <vector>
+
+// rFactor draws the 3D world once per frame through Scene::Render (0x61C850, __thiscall on the
+// main scene [0x77A990], one int argument, ret 4), called from Render::Frame (0x49AAD0). Inside,
+// each camera of the scene goes through 0x61C430: view update (0x5FCB40), shadow-caster views,
+// then the main pass (sky 1..10000, world 0.075..1500 in the cockpit). The HUD follows in its own
+// BeginScene/EndScene after Scene::Render returns. Calling Scene::Render twice per frame gives
+// identical images (Gate 4).
+//
+// Per eye, this module changes three things, only for the main camera (the non-shadow view,
+// flag 0x8000 clear, whose viewport is the back buffer) and only inside the eye pass:
+//   - View matrix (view +0x170, floats from +0x174, row vectors): around each 0x5FCB40 update
+//     that rebuilds the camera (bit 2), V becomes V * eye.viewAdjust and is restored right after,
+//     so the derived camera matrix (+0x248), frustum planes and view-projection carry the eye.
+//   - Culling: the FOV setter 0x5FCE20 keeps six camera-space frustum planes at view +0xB0 (left,
+//     right, top, bottom, near, far; 16 bytes each, outward normals, d = 0 for the sides), which
+//     bit 2 transforms into world planes (+0x110, via D3DXPlaneTransform at 0x5F96D0). Around the
+//     same updates the four side planes become the eye's own asymmetric ones. Before the planes,
+//     culls (0x604A60, 0x60C750) test a bounding sphere of the frustum: centre +0x4C (camera space,
+//     placed in the world at +0x58 by bit 2), radius +0xA0, read at cull time. The radius is raised
+//     to cover the eye's frustum for the whole eye pass and restored after it.
+//   - Projection (0x5FA0A0 output): the x/y terms (_11, _22, _31, _32) come from the eye's field
+//     of view, the depth terms stay the game's (near/far, and the sky's flag 0x800 rewrite).
+//   - Shadows (RF1VR_SHADOWS_ONCE, default on): 0x61C430 draws the shadow maps (0x606760 per caster)
+//     between the camera's 0x5FCB40 updates with bits 6 and 0x118, when view flag 0x40 is set. In
+//     the second eye that flag is cleared over that span, so the first eye's shadow maps are reused.
+//   - Rear-view mirror (RF1VR_REARVIEW_ONCE, default on): the cockpit mirrors sample one texture,
+//     MIRROR.BMP, drawn by the scene view "REARVIEW" from the game's own head position. 0x61C430
+//     skips a view (its callback and passes, not its children) while flag 0x8 is clear, so that
+//     flag is cleared for the second eye's Scene::Render and the second eye reuses the texture.
+//   - Render target, depth buffer and viewport: when the game sets its back buffer or main depth
+//     buffer, the eye's target and depth go in instead, and viewports are scaled to the eye size.
+// VR runs only in the cockpit: state 5 ([0x779A0C]) with the monitor page closed ([0x855E40]).
+// The back buffer then receives only the HUD; it is cleared to transparent first.
+namespace rf1vr::stereo {
+namespace {
+
+using SceneRenderFn = void(__fastcall*)(void*, void*, int);
+SceneRenderFn realSceneRender{};
+
+constexpr float kIpd = 0.064f;   // harness mode 2
+
+int eye = -1;                    // eye being drawn, -1 outside the eye pass
+bool vrPass = false;             // eyes from OpenXR (otherwise the harness)
+vr::Eye vrEyes[2];
+IDirect3DSurface9* passBack{};   // the game's back buffer and main depth buffer during the pass (not referenced)
+IDirect3DSurface9* passDepth{};
+bool targetIsEye = false;
+UINT backWidth = 0, backHeight = 0;
+BYTE* savedView{};               // view whose matrix and side planes are adjusted, and their originals
+float savedMatrix[16]{};
+float savedPlanes[16]{};
+struct SavedRadius { BYTE* view; float radius; };
+SavedRadius savedRadii[4]{};     // frustum sphere radii raised for the eye pass
+int savedRadiusCount = 0;
+BYTE* shadowView{};              // main camera whose shadow pass is skipped in the second eye
+unsigned skippedShadowPasses = 0;
+BYTE* rearView{};                // the game's REARVIEW view during the eye pass, if enabled
+unsigned rearUpdates[2]{}, rearFrames = 0, skippedRearPasses = 0;
+unsigned stereoFrames = 0, adjustedUpdates = 0, adjustedProjections = 0;
+
+// Harness.
+IDirect3DSurface9* testEyes[2]{};
+unsigned doubledFrames = 0;
+
+bool IsMainCamera(const BYTE* view) {
+    const unsigned flags = *reinterpret_cast<const unsigned*>(view);
+    const int width = *reinterpret_cast<const int*>(view + 0x7C);
+    const int height = *reinterpret_cast<const int*>(view + 0x80);
+    return !(flags & 0x8000) && unsigned(width) == backWidth && unsigned(height) == backHeight;
+}
+
+bool InCockpit() {
+    return *reinterpret_cast<const int*>(0x779A0C) == 5 && *reinterpret_cast<const BYTE*>(0x855E40) == 0;
+}
+
+void MultiplyRows(const float* a, const float* b, float* out) {
+    for(int r = 0; r < 4; ++r)
+        for(int c = 0; c < 4; ++c)
+            out[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + a[r * 4 + 3] * b[12 + c];
+}
+
+// Scene views live in the scene's list at +0x1AC; each view has a name at +4 and child views in
+// the list at +0x338. A list starts with its first node, a node is {view, next}. The game's own
+// FindView (0x5FD730) moves the lists' iteration cursors (+8), so they are walked read-only here.
+BYTE* FindView(const BYTE* list, const char* name, int depth = 0) {
+    struct Node { BYTE* view; const Node* next; };
+    unsigned count = 0;
+    for(auto node = *reinterpret_cast<const Node* const*>(list); node && count < 256; node = node->next, ++count) {
+        BYTE* view = node->view;
+        if(!view) continue;
+        if(_strnicmp(reinterpret_cast<const char*>(view + 4), name, 32) == 0) return view;
+        if(depth < 4)
+            if(BYTE* child = FindView(view + 0x338, name, depth + 1)) return child;
+    }
+    return nullptr;
+}
+
+// ---- VR eye pass ----
+void RenderVrEyes(IDirect3DDevice9* device, void* scene, void* edx, int arg) {
+    IDirect3DSurface9 *back{}, *target{}, *depth{};
+    device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
+    device->GetRenderTarget(0, &target);
+    device->GetDepthStencilSurface(&depth);
+    D3DVIEWPORT9 viewport{};
+    device->GetViewport(&viewport);
+    D3DSURFACE_DESC desc{};
+    if(back) back->GetDesc(&desc);
+    backWidth = desc.Width;
+    backHeight = desc.Height;
+    passBack = back;
+    passDepth = depth;
+    vrPass = true;
+    rearView = FindView(static_cast<const BYTE*>(scene) + 0x1AC, "REARVIEW");
+    auto rearFlags = rearView ? reinterpret_cast<unsigned*>(rearView) : nullptr;
+    if(rearFlags && !(*rearFlags & 8)) { // mirrors off
+        rearView = nullptr;
+        rearFlags = nullptr;
+    }
+    for(int index = 0; index < 2; ++index) {
+        eye = index;
+        device->SetRenderTarget(0, vrEyes[index].target);
+        device->SetDepthStencilSurface(vrEyes[index].depth);
+        const bool skipRear = index == 1 && rearFlags && GetConfig().rearviewOnce;
+        if(skipRear) {
+            *rearFlags &= ~8u;
+            if(++skippedRearPasses == 1)
+                Log("stereo: second eye reuses the first eye's rear-view mirror (view %p, target %08x)", rearView,
+                    *reinterpret_cast<const unsigned*>(rearView + 0x318));
+        }
+        realSceneRender(scene, edx, arg);
+        if(skipRear) *rearFlags |= 8;
+    }
+    if(rearView && ++rearFrames == 300)
+        Log("stereo: rear-view camera updates over 300 VR frames: left eye %u, right eye %u", rearUpdates[0], rearUpdates[1]);
+    rearView = nullptr;
+    eye = -1;
+    vrPass = false;
+    targetIsEye = false;
+    passBack = passDepth = nullptr;
+    for(int i = 0; i < savedRadiusCount; ++i)
+        *reinterpret_cast<float*>(savedRadii[i].view + 0xA0) = savedRadii[i].radius;
+    savedRadiusCount = 0;
+    if(shadowView) { // the game skipped its bits-0x118 update (should not happen)
+        *reinterpret_cast<unsigned*>(shadowView) |= 0x40;
+        shadowView = nullptr;
+    }
+    // The HUD is drawn into the back buffer next; the skipped mono pass would have cleared it.
+    device->SetRenderTarget(0, back);
+    device->SetDepthStencilSurface(depth);
+    device->Clear(0, nullptr, D3DCLEAR_TARGET | (depth ? D3DCLEAR_ZBUFFER : 0), 0, 1.0f, 0);
+    device->SetRenderTarget(0, target);
+    device->SetViewport(&viewport);
+    for(IDirect3DSurface9* surface : {back, target, depth})
+        if(surface) surface->Release();
+    vr::MarkStereoFrame();
+    if(++stereoFrames == 1)
+        Log("stereo: first VR eye pass (%ux%u eyes, fov tan L %.3f R %.3f U %.3f D %.3f; back buffer %ux%u)", vrEyes[0].width,
+            vrEyes[0].height, vrEyes[0].tanLeft, vrEyes[0].tanRight, vrEyes[0].tanUp, vrEyes[0].tanDown, backWidth, backHeight);
+}
+
+// ---- Gates 4-5 harness ----
+bool EnsureTestEyes(IDirect3DDevice9* device, IDirect3DSurface9* back) {
+    D3DSURFACE_DESC desc{};
+    back->GetDesc(&desc);
+    if(testEyes[0] && desc.Width == backWidth && desc.Height == backHeight) return true;
+    for(auto*& surface : testEyes)
+        if(surface) { surface->Release(); surface = nullptr; }
+    backWidth = desc.Width;
+    backHeight = desc.Height;
+    for(auto*& surface : testEyes)
+        if(FAILED(device->CreateRenderTarget(desc.Width, desc.Height, desc.Format, D3DMULTISAMPLE_NONE, 0, FALSE, &surface,
+                                             nullptr))) {
+            Log("stereo test: could not create %ux%u eye targets", desc.Width, desc.Height);
+            return false;
+        }
+    Log("stereo test: mode %u, eye targets %ux%u fmt %d", GetConfig().stereoTest, desc.Width, desc.Height, desc.Format);
+    return true;
+}
+
+void CopyBack(IDirect3DDevice9* device, int index) {
+    IDirect3DSurface9* back = nullptr;
+    if(FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) return;
+    if(EnsureTestEyes(device, back)) device->StretchRect(back, nullptr, testEyes[index], nullptr, D3DTEXF_NONE);
+    back->Release();
+}
+
+void RenderTestEyes(IDirect3DDevice9* device, void* scene, void* edx, int arg) {
+    IDirect3DSurface9* back = nullptr;
+    if(SUCCEEDED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) {
+        EnsureTestEyes(device, back);
+        back->Release();
+    }
+    for(int index = 0; index < 2; ++index) {
+        eye = index;
+        realSceneRender(scene, edx, arg);
+        eye = -1;
+        CopyBack(device, index);
+    }
+    if(++doubledFrames == 1) Log("stereo test: first doubled scene render");
+}
+
+void __fastcall HookSceneRender(void* scene, void* edx, int arg) {
+    IDirect3DDevice9* device = ObservedDevice();
+    if(eye >= 0 || !device || scene != *reinterpret_cast<void* const*>(0x77A990)) {
+        realSceneRender(scene, edx, arg);
+        return;
+    }
+    if(GetConfig().vr && InCockpit() && vr::GetStereoEyes(device, vrEyes)) {
+        RenderVrEyes(device, scene, edx, arg);
+    } else if(GetConfig().stereoTest) {
+        RenderTestEyes(device, scene, edx, arg);
+    } else {
+        realSceneRender(scene, edx, arg);
+    }
+}
+
+bool ReadSurface(IDirect3DDevice9* device, IDirect3DSurface9* surface, std::vector<uint32_t>& pixels) {
+    IDirect3DSurface9* copy = nullptr;
+    bool ok = SUCCEEDED(device->CreateOffscreenPlainSurface(backWidth, backHeight, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &copy,
+                                                            nullptr)) &&
+              SUCCEEDED(device->GetRenderTargetData(surface, copy));
+    D3DLOCKED_RECT locked{};
+    if(ok && SUCCEEDED(copy->LockRect(&locked, nullptr, D3DLOCK_READONLY))) {
+        pixels.resize(size_t(backWidth) * backHeight);
+        for(UINT y = 0; y < backHeight; ++y)
+            memcpy(&pixels[size_t(y) * backWidth], static_cast<const BYTE*>(locked.pBits) + size_t(y) * locked.Pitch,
+                   backWidth * 4);
+        copy->UnlockRect();
+    } else {
+        ok = false;
+    }
+    if(copy) copy->Release();
+    return ok;
+}
+
+bool WriteBmp(const wchar_t* path, const std::vector<uint32_t>& pixels) {
+    BITMAPFILEHEADER file{};
+    BITMAPINFOHEADER info{};
+    info.biSize = sizeof info;
+    info.biWidth = LONG(backWidth);
+    info.biHeight = -LONG(backHeight);
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    info.biCompression = BI_RGB;
+    file.bfType = 0x4D42;
+    file.bfOffBits = sizeof file + sizeof info;
+    file.bfSize = file.bfOffBits + DWORD(pixels.size() * 4);
+    HANDLE handle = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if(handle == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    const bool ok = WriteFile(handle, &file, sizeof file, &written, nullptr) &&
+                    WriteFile(handle, &info, sizeof info, &written, nullptr) &&
+                    WriteFile(handle, pixels.data(), DWORD(pixels.size() * 4), &written, nullptr);
+    CloseHandle(handle);
+    return ok;
+}
+
+// Frustum sphere radius (view +0xA0) large enough for the eye: the farthest frustum corner from
+// the sphere's centre, never below the game's own radius.
+void RaiseRadius(BYTE* view, const vr::Eye& e) {
+    auto radius = reinterpret_cast<float*>(view + 0xA0);
+    int slot = 0;
+    while(slot < savedRadiusCount && savedRadii[slot].view != view) ++slot;
+    if(slot == savedRadiusCount) {
+        if(slot == int(std::size(savedRadii))) return;
+        savedRadii[slot] = {view, *radius};
+        ++savedRadiusCount;
+    }
+    const auto centre = reinterpret_cast<const float*>(view + 0x4C);
+    const float depths[2] = {*reinterpret_cast<const float*>(view + 0x24), *reinterpret_cast<const float*>(view + 0x28)};
+    float farthest = 0;
+    for(float d : depths)
+        for(float x : {e.tanLeft * d, e.tanRight * d})
+            for(float y : {e.tanDown * d, e.tanUp * d}) {
+                const float dx = x - centre[0], dy = y - centre[1], dz = d - centre[2];
+                farthest = (std::max)(farthest, dx * dx + dy * dy + dz * dz);
+            }
+    *radius = (std::max)(savedRadii[slot].radius, std::sqrt(farthest));
+}
+
+bool AdjustsView(const BYTE* view, unsigned bits) {
+    return eye >= 0 && (bits & 2) && (vrPass || GetConfig().stereoTest == 2) && IsMainCamera(view);
+}
+
+} // namespace
+
+void Install() noexcept {
+    if(!GetHost().supported || (!GetConfig().stereoTest && !GetConfig().vr)) return;
+    static const BYTE prologue[] = {0x53, 0x55, 0x56, 0x8B, 0xF1, 0x8B, 0x0D, 0x78, 0x1C, 0xB7, 0x00};
+    const auto target = reinterpret_cast<void*>(0x61C850);
+    MH_STATUS status = memcmp(target, prologue, sizeof prologue) == 0
+                           ? MH_CreateHook(target, reinterpret_cast<void*>(&HookSceneRender),
+                                           reinterpret_cast<void**>(&realSceneRender))
+                           : MH_ERROR_UNSUPPORTED_FUNCTION;
+    if(status == MH_OK) status = MH_EnableHook(target);
+    Log("stereo: Scene::Render hook at 0061c850: %s", status == MH_OK ? "ok" : MH_StatusToString(status));
+}
+
+void BeforeViewUpdate(BYTE* view, unsigned bits) noexcept {
+    if(vrPass && view == rearView && (bits & 2) && eye >= 0) ++rearUpdates[eye];
+    if(vrPass && eye == 1 && GetConfig().shadowsOnce) {
+        auto flags = reinterpret_cast<unsigned*>(view);
+        if(bits == 6 && !shadowView && (*flags & 0x40) && IsMainCamera(view)) {
+            *flags &= ~0x40u;
+            shadowView = view;
+            if(++skippedShadowPasses == 1) Log("stereo: second eye reuses the first eye's shadow maps (view %p)", view);
+        } else if(bits == 0x118 && view == shadowView) {
+            *flags |= 0x40;
+            shadowView = nullptr;
+        }
+    }
+    if(!AdjustsView(view, bits)) return;
+    auto matrix = reinterpret_cast<float*>(view + 0x174);
+    memcpy(savedMatrix, matrix, sizeof savedMatrix);
+    savedView = view;
+    if(vrPass) {
+        const vr::Eye& e = vrEyes[eye];
+        float adjusted[16];
+        MultiplyRows(savedMatrix, e.viewAdjust, adjusted);
+        memcpy(matrix, adjusted, sizeof adjusted);
+        auto planes = reinterpret_cast<float*>(view + 0xB0);
+        memcpy(savedPlanes, planes, sizeof savedPlanes);
+        auto plane = [&](int index, float a, float b, float c) {
+            const float length = std::sqrt(a * a + b * b + c * c);
+            planes[index * 4] = a / length;
+            planes[index * 4 + 1] = b / length;
+            planes[index * 4 + 2] = c / length;
+            planes[index * 4 + 3] = 0;
+        };
+        plane(0, -1, 0, e.tanLeft);   // left: contains (tanLeft, 0, 1), inside where a*x + c*z <= 0
+        plane(1, 1, 0, -e.tanRight);  // right
+        plane(2, 0, 1, -e.tanUp);     // top
+        plane(3, 0, -1, e.tanDown);   // bottom
+        RaiseRadius(view, e);
+    } else {
+        matrix[12] -= (eye == 0 ? -0.5f : 0.5f) * kIpd; // camera moves +/- IPD/2 along its right vector
+    }
+}
+
+void AfterViewUpdate(BYTE* view, unsigned bits) noexcept {
+    if(!savedView || savedView != view) return;
+    if(++adjustedUpdates <= 2) { // camera position of each eye, from the rebuilt camera matrix
+        const auto w = reinterpret_cast<const float*>(view + 0x24C);
+        Log("stereo: eye %d camera, view %p bits %x right (%.3f %.3f %.3f) pos (%.4f %.4f %.4f), cull radius %.1f", eye, view,
+            bits, w[0], w[1], w[2], w[12], w[13], w[14], *reinterpret_cast<const float*>(view + 0xA0));
+    }
+    memcpy(view + 0x174, savedMatrix, sizeof savedMatrix);
+    if(vrPass) memcpy(view + 0xB0, savedPlanes, sizeof savedPlanes);
+    savedView = nullptr;
+}
+
+void AfterBuildProjection(BYTE* view, float* m) noexcept {
+    if(eye < 0 || !vrPass || !m || !IsMainCamera(view)) return;
+    const vr::Eye& e = vrEyes[eye];
+    if(++adjustedProjections <= 2)
+        Log("stereo: eye %d projection, view %p flags %08x game m00 %.4f m11 %.4f m20 %.4f m21 %.4f m22 %.4f m32 %.4f", eye, view,
+            *reinterpret_cast<const unsigned*>(view), m[0], m[5], m[8], m[9], m[10], m[14]);
+    m[0] = 2 / (e.tanRight - e.tanLeft);
+    m[5] = 2 / (e.tanUp - e.tanDown);
+    m[8] = (e.tanLeft + e.tanRight) / (e.tanLeft - e.tanRight);
+    m[9] = (e.tanUp + e.tanDown) / (e.tanDown - e.tanUp);
+}
+
+IDirect3DSurface9* FilterRenderTarget(DWORD index, IDirect3DSurface9* surface) noexcept {
+    if(index != 0 || eye < 0 || !vrPass) return surface;
+    if(surface && surface == passBack) surface = vrEyes[eye].target;
+    targetIsEye = surface && surface == vrEyes[eye].target;
+    return surface;
+}
+
+IDirect3DSurface9* FilterDepth(IDirect3DSurface9* surface) noexcept {
+    if(eye < 0 || !vrPass || !surface || surface != passDepth) return surface;
+    return vrEyes[eye].depth;
+}
+
+const D3DVIEWPORT9* FilterViewport(const D3DVIEWPORT9* viewport, D3DVIEWPORT9& scratch) noexcept {
+    if(eye < 0 || !vrPass || !targetIsEye || !viewport || !backWidth || !backHeight) return viewport;
+    const vr::Eye& e = vrEyes[eye];
+    scratch = *viewport;
+    scratch.X = DWORD(std::lround(double(viewport->X) * e.width / backWidth));
+    scratch.Y = DWORD(std::lround(double(viewport->Y) * e.height / backHeight));
+    scratch.Width = (std::min)(DWORD(std::lround(double(viewport->Width) * e.width / backWidth)), e.width - scratch.X);
+    scratch.Height = (std::min)(DWORD(std::lround(double(viewport->Height) * e.height / backHeight)), e.height - scratch.Y);
+    return &scratch;
+}
+
+// The world pass clears its viewport rectangle (back buffer coordinates); scaled like viewports.
+const D3DRECT* FilterClearRects(DWORD count, const D3DRECT* rects, D3DRECT (&scratch)[8]) noexcept {
+    if(eye < 0 || !vrPass || !targetIsEye || !rects || !count || !backWidth || !backHeight) return rects;
+    if(count > std::size(scratch)) return nullptr; // clear the whole eye rather than a corner
+    const vr::Eye& e = vrEyes[eye];
+    auto scale = [](LONG value, UINT to, UINT from) { return LONG(std::lround(double(value) * to / from)); };
+    for(DWORD i = 0; i < count; ++i)
+        scratch[i] = {scale(rects[i].x1, e.width, backWidth), scale(rects[i].y1, e.height, backHeight),
+                      scale(rects[i].x2, e.width, backWidth), scale(rects[i].y2, e.height, backHeight)};
+    return scratch;
+}
+
+void OnReset() noexcept {
+    for(auto*& surface : testEyes)
+        if(surface) { surface->Release(); surface = nullptr; }
+    backWidth = backHeight = 0;
+}
+
+void OnTimedShot(IDirect3DDevice9* device, unsigned frameNumber) noexcept {
+    if(!GetConfig().stereoTest || !testEyes[0] || !testEyes[1]) return;
+    std::vector<uint32_t> left, right;
+    if(!ReadSurface(device, testEyes[0], left) || !ReadSurface(device, testEyes[1], right)) {
+        Log("stereo test: could not read the eye targets");
+        return;
+    }
+    size_t differing = 0;
+    int worst = 0;
+    double sum = 0;
+    for(size_t i = 0; i < left.size(); ++i) {
+        if((left[i] & 0xFFFFFF) == (right[i] & 0xFFFFFF)) continue;
+        ++differing;
+        for(int shift = 0; shift < 24; shift += 8) {
+            const int d = std::abs(int((left[i] >> shift) & 0xFF) - int((right[i] >> shift) & 0xFF));
+            worst = (std::max)(worst, d);
+            sum += d;
+        }
+    }
+    wchar_t path[2][MAX_PATH]{};
+    swprintf_s(path[0], L"%s\\eye-f%05u-left.bmp", GetConfig().logDir, frameNumber);
+    swprintf_s(path[1], L"%s\\eye-f%05u-right.bmp", GetConfig().logDir, frameNumber);
+    const bool saved = WriteBmp(path[0], left) && WriteBmp(path[1], right);
+    Log("stereo test f%u (mode %u, %u doubled frames): eyes differ in %zu of %zu pixels (%.3f%%), worst channel %d, "
+        "mean |d| %.2f; images %s",
+        frameNumber, GetConfig().stereoTest, doubledFrames, differing, left.size(), 100.0 * differing / left.size(), worst,
+        differing ? sum / (3.0 * differing) : 0.0, saved ? "saved" : "NOT saved");
+}
+
+} // namespace rf1vr::stereo

@@ -1,0 +1,103 @@
+#pragma once
+#include <windows.h>
+#include <d3d9.h>
+#include <cstdint>
+
+// Shared declarations for the rFactor1VR d3d9.dll proxy.
+//
+// Phase 0 (go/no-go spike): the proxy only observes. It changes nothing in the game unless
+// RF1VR_ACTIVE=1, and even then it only logs, optionally swaps the D3D9 runtime for D3D9On12
+// (RF1VR_D3D9ON12=1) and saves screenshots.
+
+namespace rf1vr {
+
+struct Config {
+    bool active{};          // RF1VR_ACTIVE=1: the proxy does anything at all
+    bool on12{};            // RF1VR_D3D9ON12=1: create the D3D9 object through Direct3DCreate9On12
+    bool vr{};              // RF1VR_VR=1: OpenXR virtual screen (Gate 3); implies on12
+    bool dumpImage{};       // RF1VR_DUMP_IMAGE=1: local analysis builds only; no effect otherwise
+    unsigned traceFrame{};  // RF1VR_TRACE_FRAME=N: log every D3D9 call of frame N (0 = off)
+    unsigned traceFrames{1};// RF1VR_TRACE_COUNT=N: number of consecutive frames to trace
+    unsigned shotFrames[8]{};// RF1VR_SHOT_FRAMES=a,b,...: save the back buffer before these presents
+    unsigned shotCount{};
+    unsigned shotSeconds[8]{};// RF1VR_SHOT_SECONDS=a,b,...: also save at the first present after these seconds
+    unsigned shotSecondCount{};
+    unsigned stereoTest{};  // RF1VR_STEREO_TEST=1|2: Gates 4-5 harness (render the scene twice: same / separated eyes)
+    unsigned autoDrive{};   // RF1VR_AUTO_DRIVE=N: N s after the first present, once at the track, press Race (dev tests)
+    bool raceWatch{};       // RF1VR_RACE_WATCH=1: log AIW loads and failed game file opens (Steam 1.255)
+    bool keepActive{};      // RF1VR_KEEP_ACTIVE (default: on with RF1VR_VR): withhold window focus loss
+    bool shadowsOnce{true}; // RF1VR_SHADOWS_ONCE (default 1): stereo draws the shadow maps in the first eye only
+    bool rearviewOnce{true}; // RF1VR_REARVIEW_ONCE (default 1): stereo draws the rear-view mirror in the first eye only
+    bool mirror{true};      // RF1VR_MIRROR (default 1): the game window shows the left eye in the cockpit
+    unsigned recenterKey{}; // RF1VR_RECENTER_KEY: virtual-key code pressed with Ctrl to recentre (default VK_DELETE, 0 = none)
+    float seat[3]{};        // RF1VR_SEAT_CM=right,up,forward: eyepoint offset in the cockpit, centimetres (launcher preset)
+    float hudDistance{1.2f}, hudDrop{0.05f}, hudWidth{1.2f}; // RF1VR_HUD_CM=distance,drop,width (centimetres)
+    unsigned traceSecond{}; // RF1VR_TRACE_SECOND=N: trace RF1VR_TRACE_COUNT frames from the first present after N s
+    wchar_t logDir[MAX_PATH]{}; // RF1VR_LOG_DIR, else %LOCALAPPDATA%\rFactor1VR\logs\proxy-<time>
+};
+const Config& GetConfig() noexcept;
+
+void Log(const char* format, ...) noexcept;
+void LogFlush() noexcept;
+
+// The process this DLL was loaded into.
+struct Host {
+    bool isGame{};          // main module is named rFactor.exe
+    bool supported{};       // its SHA-256 is a build listed in game_build.h
+    char sha256[65]{};
+    uintptr_t imageBase{}, imageEnd{};
+    uintptr_t textBegin{}, textEnd{};
+    wchar_t path[MAX_PATH]{};
+};
+const Host& GetHost() noexcept;
+bool InGameText(uintptr_t address) noexcept;
+// Heuristic call chain: scans the stack from `from` for values that point just after a CALL
+// instruction inside the game's .text. Works without frame pointers. Returns the count.
+unsigned ScanCallers(void* const* from, uintptr_t* out, unsigned max) noexcept;
+void FormatChain(const uintptr_t* chain, unsigned count, char* out, size_t size) noexcept;
+
+#ifdef RF1VR_IMAGE_DUMP
+void DumpGameImage() noexcept;          // local analysis builds only (writes once per process)
+#else
+inline void DumpGameImage() noexcept {} // published builds write no image of the game
+#endif
+void StartEarlyWatch() noexcept;        // early_watch.cpp (from DllMain)
+void InstallViewWatch() noexcept;       // early_watch.cpp (Gate 4: views in traced frames)
+void AutoDriveTick(double secondsSinceFirstPresent) noexcept; // early_watch.cpp (render thread)
+void MirrorWatchTick(unsigned frame) noexcept;                 // early_watch.cpp (render thread, raceWatch only)
+void InstallAutoDrive() noexcept;       // early_watch.cpp (menu idle ignores input, RF1VR_AUTO_DRIVE)
+void InstallRaceWatch() noexcept;       // early_watch.cpp (auto-race diagnostics, RF1VR_RACE_WATCH=1)
+void InstallD3DXHooks() noexcept;       // d3dx_hooks.cpp
+void KeepWindowActive(HWND window) noexcept; // window_focus.cpp (subclass the game window, keepActive only)
+void WatchDirect3D(IDirect3D9* d3d) noexcept;            // resource_watch.cpp: CheckDeviceFormat answers
+void WatchDeviceResources(IDirect3DDevice9* device) noexcept; // resource_watch.cpp: failed Create* calls
+void WatchD3DXTextures() noexcept;                       // resource_watch.cpp: failed D3DX texture loads
+void ReportResources(const char* reason) noexcept;
+void ReportD3DX(const char* reason) noexcept;
+IDirect3D9* ObserveDirect3D(IDirect3D9* d3d, bool on12) noexcept; // d3d9_trace.cpp
+IDirect3DDevice9* ObservedDevice() noexcept;  // d3d9_trace.cpp: the game's device (render thread)
+bool FrameTracing() noexcept;            // d3d9_trace.cpp: inside a traced frame (render thread)
+
+struct Counters {
+    volatile LONG direct3dCreates;
+    volatile LONG deviceCreates;
+    volatile LONG presents;
+    volatile LONG resets;
+    volatile LONG on12Active;
+};
+Counters& GetCounters() noexcept;
+
+} // namespace rf1vr
+
+// Versioned status for local diagnostics (exported as RF1VRGetStatus).
+struct RF1VRStatus {
+    uint32_t size = sizeof(RF1VRStatus);
+    uint32_t version = 1;
+    uint32_t active{};
+    uint32_t supportedHost{};
+    uint32_t on12{};
+    uint32_t direct3dCreates{};
+    uint32_t deviceCreates{};
+    uint32_t presents{};
+    uint32_t resets{};
+};

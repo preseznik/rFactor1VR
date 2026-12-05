@@ -1,0 +1,359 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+
+namespace RFactor1VR;
+
+// One launch, prepared by the window from its choices and the mod catalog. Selection holds the
+// player-file keys that pick the mod, car and track (they stay after the session, as if picked in
+// the game's menus); CareerFile/CareerVehicle the per-mod career file's vehicle (same).
+// QuickRfmName/QuickRfm: a launcher-owned mod file for loose content, removed after the session
+// together with the selection that points at it (put back as it was).
+internal sealed record SessionRequest(
+    string Game,
+    string Profile,
+    bool Vr,
+    Dictionary<string, string> Selection,
+    string? CareerFile = null,
+    string? CareerVehicle = null,
+    string? QuickRfmName = null,
+    byte[]? QuickRfm = null,
+    int Mirrors = 1,
+    bool VrComfort = true,
+    bool MirrorsOnce = true,
+    bool ShadowsOnce = true,
+    bool DesktopMirror = true,
+    int RecenterKey = Choices.DefaultRecenterKey,
+    string Runtime = OpenXrRuntimes.Default,
+    bool DiagnosticLogging = false,
+    Dictionary<string, string>? ProxyEnvironment = null);
+
+// The supervisor's progress for the launcher window (status.json beside the journal).
+internal sealed record SessionStatus(string State, string Message, int ProcessId, DateTime UpdatedUtc, string? LogFolder)
+{
+    public const string Preparing = "preparing", Running = "running", Restoring = "restoring", Finished = "finished", Failed = "failed";
+}
+
+// The session supervisor (rFactor1VR.exe --play REQUEST): checks, stages, starts rFactor, waits for
+// it to exit and restores everything (SessionJournal). It is its own process so that closing the
+// launcher window never leaves the game folder changed.
+internal static class GameSession
+{
+    public const string ProxyName = "d3d9.dll";
+    public const string SessionConfigName = "RF1VR_Session.ini";
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+
+    // Player-file values for VR (comfort): head movement, look-ahead and vibration all come from
+    // the headset instead. Mirrors: Rearview plus Basic Display = 0 (Custom), without which the
+    // game re-applies its Quality preset at session load and Normal turns the mirrors off.
+    public static IReadOnlyList<(string Key, string Value)> VrPlayerKeys(SessionRequest request)
+    {
+        var keys = new List<(string, string)>();
+        if (request.VrComfort)
+            keys.AddRange([("Head Physics", "0.00000"), ("Head Rotation", "0.00000"), ("Exaggerate Yaw", "0.00000"),
+                ("Cockpit Vibration Mult1", "0.00000"), ("Cockpit Vibration Mult2", "0.00000"),
+                ("Lookahead Angle", "0.00000"), ("Leanahead Angle", "0.00000")]);
+        keys.Add(("Rearview", request.Mirrors.ToString(CultureInfo.InvariantCulture)));
+        keys.Add(("Basic Display", "0"));
+        return keys;
+    }
+
+    public static string RequestPath(string game) => Path.Combine(Installations.DataFolder(game), "request.json");
+    public static string StatusPath(string game) => Path.Combine(Installations.DataFolder(game), "status.json");
+
+    public static void WriteRequest(SessionRequest request) =>
+        SafeFiles.WriteAtomically(RequestPath(request.Game), JsonSerializer.Serialize(request, Options));
+
+    public static SessionRequest ReadRequest(string path) =>
+        JsonSerializer.Deserialize<SessionRequest>(File.ReadAllText(path), Options) ?? throw new IOException("The session request is empty.");
+
+    public static SessionStatus? ReadStatus(string game)
+    {
+        try
+        {
+            var path = StatusPath(game);
+            return File.Exists(path) ? JsonSerializer.Deserialize<SessionStatus>(File.ReadAllText(path), Options) : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    private static void Report(string game, string state, string message, int processId = 0, string? logFolder = null)
+    {
+        try { SafeFiles.WriteAtomically(StatusPath(game), JsonSerializer.Serialize(new SessionStatus(state, message, processId, DateTime.UtcNow, logFolder), Options)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    // The proxy shipped next to the launcher.
+    public static string? ProxySource(string? baseDirectory = null)
+    {
+        var path = Path.Combine(baseDirectory ?? AppContext.BaseDirectory, "renderer", ProxyName);
+        return File.Exists(path) ? path : null;
+    }
+
+    // Why a session cannot start now, or null.
+    public static string? Problem(SessionRequest request, string? proxy)
+    {
+        if (Installations.Problem(request.Game) is { } install) return install;
+        if (Installations.IsRunning(request.Game)) return "rFactor is already running from this folder. Close it first.";
+        if (!Installations.ValidProfile(request.Profile) || !File.Exists(Installations.PlayerFilePath(request.Game, request.Profile)))
+            return $"The profile \"{request.Profile}\" was not found. Start rFactor once and create a profile, then choose it here.";
+        if (!Installations.SteamRunning()) return "Start Steam and sign in first: rFactor needs it running.";
+        if (request.QuickRfmName is { } quick && (quick.Length > 19 || quick.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !quick.EndsWith(".rfm", StringComparison.OrdinalIgnoreCase)))
+            return "The quick drive mod file name is not valid.";
+        if (request.Vr)
+        {
+            if (proxy is null) return "The VR renderer (renderer\\d3d9.dll) is missing next to rFactor1VR.exe. Reinstall rFactor 1 VR.";
+            var staged = Path.Combine(request.Game, ProxyName);
+            if (File.Exists(staged))
+                return $"Another d3d9.dll is in the game folder ({staged}), probably from another mod. rFactor 1 VR cannot run alongside it: move it out of the folder, then launch again.";
+            if (OpenXrRuntimes.Problem(request.Runtime) is { } runtime) return runtime;
+        }
+        return null;
+    }
+
+    // Puts back what an earlier session left (crash, killed supervisor). False when nothing was pending.
+    public static bool Recover(string game, out IReadOnlyList<string> kept)
+    {
+        kept = [];
+        var journal = SessionJournal.Load(game);
+        if (journal is null) return false;
+        if (Installations.IsRunning(game)) throw new IOException("rFactor is still running from this folder. Close it, then restore the original files.");
+        kept = journal.Restore();
+        SessionJournal.Delete(game);
+        return true;
+    }
+
+    public static bool Pending(string game) => File.Exists(SessionJournal.PathFor(game));
+
+    // The supervisor's main.
+    public static int Run(SessionRequest request)
+    {
+        var game = Installations.Normalize(request.Game);
+        request = request with { Game = game };
+        // One supervisor per install: a second Launch while a session runs must not touch its files.
+        using var exclusive = new Mutex(false, "Local\\rFactor1VR-session-" + Path.GetFileName(Installations.DataFolder(game)));
+        bool owned;
+        try { owned = exclusive.WaitOne(0); }
+        catch (AbandonedMutexException) { owned = true; } // a supervisor that died: its journal is recovered below
+        if (!owned)
+        {
+            Report(game, SessionStatus.Failed, "A session is already running for this rFactor folder.");
+            return 2;
+        }
+        var logFolder = Path.Combine(Installations.LogDirectory, $"{DateTime.Now:yyyyMMdd-HHmmss}-{(request.Vr ? "vr" : "flat")}");
+        Directory.CreateDirectory(logFolder);
+        using var log = new StreamWriter(Path.Combine(logFolder, "launcher.log"), false, new UTF8Encoding(false)) { AutoFlush = true };
+        void Note(string text) => log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {text}");
+        Note($"rFactor 1 VR {BuildInfo.Version} ({BuildInfo.Channel}), session for {game}, profile {request.Profile}, {(request.Vr ? "VR" : "desktop")}");
+        try
+        {
+            Report(game, SessionStatus.Preparing, "Preparing the game folder…", 0, logFolder);
+            if (Recover(game, out var leftovers))
+            {
+                Note("Restored the files of an earlier session first.");
+                foreach (var line in leftovers) Note("  " + line);
+            }
+            var proxy = request.Vr ? ProxySource() : null;
+            if (Problem(request, proxy) is { } problem) throw new IOException(problem);
+            var journal = new SessionJournal(SessionJournal.CurrentVersion, game, DateTime.UtcNow, request.Vr, request.Profile,
+                SessionJournal.Staging, 0, logFolder, [], [], []);
+            journal.Save();
+            var start = Stage(request, journal, proxy, logFolder, Note);
+            using var process = Process.Start(start) ?? throw new IOException("rFactor did not start.");
+            journal = journal with { State = SessionJournal.Running, ProcessId = process.Id };
+            journal.Save();
+            Note($"Started {start.FileName} {string.Join(' ', start.ArgumentList)} as process {process.Id}.");
+            Report(game, SessionStatus.Running, request.Vr ? "rFactor is running in VR." : "rFactor is running.", process.Id, logFolder);
+            process.WaitForExit();
+            Note($"rFactor exited with code {process.ExitCode}.");
+            Report(game, SessionStatus.Restoring, "Restoring the original files…", 0, logFolder);
+            // The game's own processes may linger a moment after the main one exits.
+            for (var wait = 0; wait < 50 && Installations.IsRunning(game); ++wait) Thread.Sleep(200);
+            journal = journal with { State = SessionJournal.Restoring };
+            journal.Save();
+            var kept = journal.Restore();
+            SessionJournal.Delete(game);
+            foreach (var line in kept) Note("Kept: " + line);
+            Note("Restored the original files.");
+            Report(game, SessionStatus.Finished, kept.Count == 0 ? "Session ended; the original files are back." :
+                "Session ended. " + string.Join(" ", kept), 0, logFolder);
+            return 0;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException or ArgumentException)
+        {
+            Note("Failed: " + error);
+            var message = error.Message;
+            try
+            {
+                // Undo whatever was staged before the failure (nothing runs from the folder then).
+                if (Pending(game) && !Installations.IsRunning(game) && Recover(game, out var kept) && kept.Count > 0) message += " " + string.Join(" ", kept);
+            }
+            catch (Exception restore) when (restore is IOException or UnauthorizedAccessException or JsonException)
+            {
+                Note("Restore after the failure failed: " + restore);
+                message += " The original files could not be restored yet: " + restore.Message + " Use Restore original files.";
+            }
+            Report(game, SessionStatus.Failed, message, 0, logFolder);
+            return 1;
+        }
+    }
+
+    private static ProcessStartInfo Stage(SessionRequest request, SessionJournal journal, string? proxy, string logFolder, Action<string> note)
+    {
+        var game = request.Game;
+        var playerRelative = Path.Combine("UserData", request.Profile, request.Profile + ".PLR");
+        var playerPath = Path.Combine(game, playerRelative);
+        var player = GameTextFile.Load(playerPath);
+
+        // Quick drive: our own mod file, recorded before it is written.
+        if (request.QuickRfmName is { } quickName && request.QuickRfm is { } quickBytes)
+        {
+            var relative = Path.Combine("rFm", quickName);
+            var path = SessionJournal.CheckRelative(game, relative);
+            if (File.Exists(path)) throw new IOException($"{relative} already exists in the game folder and was not written by this session. Use Restore original files, or remove it.");
+            journal.Files.Add(new JournalFile(relative, SafeFiles.Sha256(quickBytes)));
+            journal.Save();
+            SafeFiles.WriteAtomically(path, quickBytes);
+            note($"Wrote {relative} ({quickBytes.Length} bytes).");
+        }
+
+        // rFactor "brings up" a mod missing from UserData\KnownRFMs.ini in place of the one in the player file
+        // (seen with freshly installed mods), so every mod is listed first, as the game itself does once it has
+        // seen them. Only the quick-drive mod's line is taken out again.
+        const string knownRelative = @"UserData\KnownRFMs.ini";
+        var knownPath = SessionJournal.CheckRelative(game, knownRelative);
+        var knownLines = File.Exists(knownPath) ? File.ReadAllLines(knownPath, CodePages.Windows1252).ToList()
+            : ["// Known RFMs so we can detect new mods and automatically bring them up after they are installed"];
+        var listed = knownLines.Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith("//", StringComparison.Ordinal)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var missing = Directory.EnumerateFiles(Path.Combine(game, "rFm"), "*.rfm").Select(Path.GetFileName).OfType<string>()
+            .Where(name => !listed.Contains(name)).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
+        if (missing.Count > 0)
+        {
+            var temporary = missing.Where(name => name.Equals(request.QuickRfmName, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (temporary.Count > 0)
+            {
+                journal.Lines!.AddRange(temporary.Select(name => new JournalLine(knownRelative, name)));
+                journal.Save();
+            }
+            SafeFiles.WriteAtomically(knownPath, CodePages.Windows1252.GetBytes(string.Concat(knownLines.Concat(missing).Select(l => l + "\r\n"))));
+            note($"Listed {string.Join(", ", missing)} in {knownRelative}, so rFactor keeps the chosen mod.");
+        }
+
+        // Player file: the selection stays (except a quick drive's, which is put back); VR keys are put back.
+        var journaled = new List<(string Key, string Value)>();
+        var persistent = new List<(string Key, string Value)>();
+        foreach (var (key, value) in request.Selection)
+        {
+            // A quick drive's mod file is gone afterwards, so its car and track go back with the mod.
+            if (request.QuickRfmName is not null) journaled.Add((key, value));
+            else persistent.Add((key, value));
+        }
+        if (request.Vr) journaled.AddRange(VrPlayerKeys(request));
+        foreach (var (key, value) in journaled)
+        {
+            var original = player.Get(key);
+            if (original is null) { note($"The player file has no {key}; left alone."); continue; }
+            journal.Keys.Add(new JournalKey(playerRelative, key, original, value));
+        }
+        journal.Save();
+        foreach (var (key, value) in persistent.Concat(journaled))
+            if (!player.Set(key, value)) note($"The player file has no {key}; not set.");
+        SafeFiles.WriteAtomically(playerPath, player.ToBytes());
+        note($"Player file: {string.Join(", ", persistent.Concat(journaled).Select(p => $"{p.Key}=\"{p.Value}\""))}.");
+
+        // The mod's career file remembers the player's car too; the game creates it on first use.
+        if (request.CareerFile is { } careerRelative && request.CareerVehicle is { } vehicle)
+        {
+            var career = SessionJournal.CheckRelative(game, careerRelative);
+            if (File.Exists(career))
+            {
+                var file = GameTextFile.Load(career);
+                if (file.Set("SinglePlayerVehicle", vehicle)) { SafeFiles.WriteAtomically(career, file.ToBytes()); note($"{careerRelative}: SinglePlayerVehicle=\"{vehicle}\"."); }
+            }
+        }
+
+        // The VR renderer.
+        if (request.Vr && proxy is not null)
+        {
+            var bytes = File.ReadAllBytes(proxy);
+            journal.Files.Add(new JournalFile(ProxyName, SafeFiles.Sha256(bytes)));
+            journal.Save();
+            SafeFiles.WriteAtomically(Path.Combine(game, ProxyName), bytes);
+            note($"Staged {ProxyName} ({bytes.Length} bytes, SHA-256 {SafeFiles.Sha256(bytes)[..12]}).");
+        }
+
+        var start = new ProcessStartInfo(Path.Combine(game, Installations.GameExe)) { WorkingDirectory = game, UseShellExecute = false };
+        start.ArgumentList.Add("+profile");
+        start.ArgumentList.Add(request.Profile);
+
+        // VR needs a window: a copy of Config.ini with WindowedMode=1 when the player's runs full screen.
+        if (request.Vr && SessionConfig(game) is { } config)
+        {
+            journal.Files.Add(new JournalFile(SessionConfigName, SafeFiles.Sha256(config)));
+            journal.Save();
+            SafeFiles.WriteAtomically(Path.Combine(game, SessionConfigName), config);
+            start.ArgumentList.Add("config=" + SessionConfigName);
+            note($"Wrote {SessionConfigName} (windowed mode for VR).");
+        }
+
+        foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("RF1VR_", StringComparison.OrdinalIgnoreCase)).ToList()) start.Environment.Remove(name);
+        start.Environment["SteamAppId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
+        start.Environment["SteamGameId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
+        if (request.Vr)
+        {
+            start.Environment["RF1VR_ACTIVE"] = "1";
+            start.Environment["RF1VR_VR"] = "1";
+            start.Environment["RF1VR_D3D9ON12"] = "1";
+            start.Environment["RF1VR_LOG_DIR"] = logFolder;
+            start.Environment["RF1VR_RECENTER_KEY"] = request.RecenterKey.ToString(CultureInfo.InvariantCulture);
+            start.Environment["RF1VR_MIRROR"] = request.DesktopMirror ? "1" : "0";
+            start.Environment["RF1VR_SHADOWS_ONCE"] = request.ShadowsOnce ? "1" : "0";
+            start.Environment["RF1VR_REARVIEW_ONCE"] = request.MirrorsOnce ? "1" : "0";
+            foreach (var (name, value) in request.ProxyEnvironment ?? [])
+                if (name.StartsWith("RF1VR_", StringComparison.Ordinal) && name != "RF1VR_LOG_DIR") start.Environment[name] = value;
+            OpenXrRuntimes.Apply(start, request.Runtime);
+        }
+        return start;
+    }
+
+    // Config.ini with WindowedMode=1, or null when it already is (or cannot be read).
+    internal static byte[]? SessionConfig(string game)
+    {
+        var path = Path.Combine(game, "Config.ini");
+        if (!File.Exists(path)) return null;
+        var text = CodePages.Windows1252.GetString(File.ReadAllBytes(path));
+        var lines = text.Split('\n');
+        var found = false;
+        for (var i = 0; i < lines.Length; ++i)
+        {
+            var line = lines[i].TrimEnd('\r');
+            if (!line.StartsWith("WindowedMode=", StringComparison.OrdinalIgnoreCase)) continue;
+            found = true;
+            if (line.Equals("WindowedMode=1", StringComparison.OrdinalIgnoreCase)) return null;
+            lines[i] = "WindowedMode=1" + (lines[i].EndsWith('\r') ? "\r" : "");
+        }
+        return found ? CodePages.Windows1252.GetBytes(string.Join('\n', lines)) : null;
+    }
+
+    // End session (launcher button): asks the game started by this folder's session to close, and
+    // ends it after the grace period. Only the process the session started is ever ended.
+    public static bool EndSession(string game, TimeSpan grace)
+    {
+        SessionJournal? journal;
+        try { journal = SessionJournal.Load(game); }
+        catch (Exception error) when (error is IOException or JsonException) { return false; }
+        if (journal is not { ProcessId: > 0 }) return false;
+        Process process;
+        try { process = Process.GetProcessById(journal.ProcessId); }
+        catch (ArgumentException) { return false; }
+        using (process)
+        {
+            var exe = Path.Combine(journal.Game, Installations.GameExe);
+            if (Installations.ImagePath(process) is not { } image || !image.Equals(exe, StringComparison.OrdinalIgnoreCase)) return false;
+            process.CloseMainWindow();
+            if (!process.WaitForExit(grace)) process.Kill();
+            return true;
+        }
+    }
+}

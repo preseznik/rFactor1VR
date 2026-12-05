@@ -1,0 +1,18 @@
+.deps/
+build/
+artifacts/
+**/bin/
+**/obj/
+__pycache__/
+*.user
+*.log
+
+# Same publishing rule as DIRT3VR: only what builds the mod and its installer is published.
+# Development notes, tests and research or diagnostic tools stay in the local checkout.
+/docs/
+/tests/
+/tools/*
+!/tools/bootstrap.ps1
+!/tools/build.ps1
+!/tools/package.ps1
+!/tools/generate_exports.py

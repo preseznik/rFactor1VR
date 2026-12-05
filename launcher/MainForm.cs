@@ -1,0 +1,731 @@
+using System.Diagnostics;
+
+namespace RFactor1VR;
+
+// A choice in a combo box: the stored value and what the player sees.
+internal sealed record Option(string Value, string Label)
+{
+    public override string ToString() => Label;
+}
+
+// The launcher window. Tabs: Drive (install, profile, mod, car, track), Mods (library, archives),
+// VR (headset, cockpit, mirrors, per-mod seat and HUD), Advanced, Logs. Every section heading is
+// collapsible and remembered (launcher-window.json). Launch and Launch VR start the session
+// supervisor (rFactor1VR.exe --play, GameSession.cs) and follow its status file.
+internal sealed partial class MainForm : LauncherForm
+{
+    internal static bool SelfTesting { get; set; }
+
+    private LauncherWindow window = new();
+    private bool windowLoaded;
+    private readonly List<SectionHeader> sectionHeaders = [];
+    private Choices choices = LauncherSettings.Load();
+    private List<ModPreset> presets = ModPresets.Load();
+    private readonly string? steamFolder = SelfTesting ? null : Installations.FindSteam();
+
+    private readonly SelectableStatusText state = new() { Name = "State" };
+    private readonly SelectableStatusText notice = new() { Name = "Notice" };
+
+    // Drive
+    private readonly ComboBox install = Combo("Install");
+    private readonly Button addInstall = Button("Add folder…", "AddInstall");
+    private readonly Button removeInstall = Button("Remove", "RemoveInstall");
+    private readonly ComboBox profile = Combo("Profile");
+    private readonly ComboBox mod = Combo("Mod");
+    private readonly Label modSummary = TextLabel("");
+    private readonly ComboBox car = Combo("Car");
+    private readonly ComboBox track = Combo("Track");
+
+    // VR
+    private readonly ComboBox runtime = Combo("Runtime");
+    private readonly Label runtimeSummary = TextLabel("");
+    private readonly ComboBox recenter = Combo("RecenterKey");
+    private readonly CheckBox comfort = Check("VrComfort", "Turn off head movement, look-ahead and vibration (recommended)");
+    private readonly CheckBox desktopMirror = Check("DesktopMirror", "Show the left eye in the game window");
+    private readonly ComboBox mirrors = Combo("Mirrors");
+    private readonly CheckBox mirrorsOnce = Check("MirrorsOnce", "Draw the mirrors once per frame (faster; no depth between the eyes)");
+    private readonly CheckBox shadowsOnce = Check("ShadowsOnce", "Draw the shadows once per frame (faster)");
+    private readonly ComboBox presetScope = Combo("PresetScope");
+    private readonly NumericUpDown seatRight = Number("SeatRight", -ModPreset.SeatLimit, ModPreset.SeatLimit);
+    private readonly NumericUpDown seatUp = Number("SeatUp", -ModPreset.SeatLimit, ModPreset.SeatLimit);
+    private readonly NumericUpDown seatForward = Number("SeatForward", -ModPreset.SeatLimit, ModPreset.SeatLimit);
+    private readonly NumericUpDown hudDistance = Number("HudDistance", 40, 400);
+    private readonly NumericUpDown hudDrop = Number("HudDrop", -100, 100);
+    private readonly NumericUpDown hudWidth = Number("HudWidth", 20, 400);
+    private readonly ComboBox presetMirrors = Combo("PresetMirrors");
+    private readonly Button resetPreset = Button("Reset to defaults", "ResetPreset");
+    private bool loadingPreset;
+
+    // Logs
+    private readonly TextBox logText = new() { Name = "LogText", Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Height = 320, Font = new Font(FontFamily.GenericMonospace, 9) };
+
+    // Footer
+    private readonly Button launchDesktop = Button("Launch", "Launch");
+    private readonly Button launchVr = Button("Launch VR", "LaunchVR");
+    private readonly Button save = Button("Save settings", "SaveSettings");
+    private readonly Button restore = Button("Restore original files", "RestoreFiles");
+    private readonly Button openLogs = Button("Open logs", "OpenLogs");
+    private readonly Button endSession = Button("End session", "EndSession");
+
+    private readonly System.Windows.Forms.Timer sessionTimer = new() { Interval = 500 };
+    private Process? supervisor;
+    private string? sessionGame;
+    private DriveContent? content;
+    private int contentVersion;
+    private bool filling;
+
+    internal ModernTabs Tabs { get; }
+    internal IReadOnlyList<SectionHeader> SectionHeaders => sectionHeaders;
+    internal LauncherWindow WindowPreferences => window;
+
+    public MainForm()
+    {
+        Text = Branding.Title + " — " + BuildInfo.Channel; Font = new Font("Segoe UI", 10);
+        KeyPreview = true; AutoScaleMode = AutoScaleMode.Dpi; MinimumSize = new Size(560, 540);
+        ClientSize = new Size(900, 720); StartPosition = FormStartPosition.CenterScreen;
+        LauncherAppearance.Modern = choices.ModernInterface;
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 1, RowCount = 5 };
+        layout.ColumnStyles.Add(new(SizeType.Percent, 100));
+        foreach (var size in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize })
+            layout.RowStyles.Add(new(size, size == SizeType.Percent ? 100 : 0));
+        var title = TextLabel(Branding.Title); title.Font = new Font(Font.FontFamily, 20, FontStyle.Bold);
+        var channel = TextLabel(BuildInfo.Channel + " " + BuildInfo.Version); channel.Name = "Channel"; channel.Tag = "hint";
+        var help = new Button { Text = "?", Name = "HelpAbout", AccessibleName = "Help / About", Size = new Size(36, 36), Anchor = AnchorStyles.Right };
+        help.Click += (_, _) => ShowAbout();
+        layout.Controls.Add(new LauncherHeader(Branding.Logo(64), title, channel, new Panel { Size = Size.Empty, Margin = Padding.Empty }, help));
+        state.Margin = new Padding(0, 8, 0, 16); layout.Controls.Add(state);
+        Tabs = new ModernTabs { Name = "LauncherTabs", Dock = DockStyle.Fill };
+        layout.Controls.Add(Tabs);
+
+        BuildDrivePage();
+        BuildModsPage();
+        BuildVrPage();
+        BuildAdvancedPage();
+        BuildLogsPage();
+
+        notice.Margin = new Padding(0, 10, 0, 8); layout.Controls.Add(notice);
+        endSession.Visible = false;
+        layout.Controls.Add(new LauncherFooter(launchDesktop, launchVr, save, restore, openLogs, endSession));
+        Controls.Add(layout);
+        void FitStatusLabels()
+        {
+            var width = Math.Max(1, layout.ClientSize.Width - layout.Padding.Horizontal);
+            state.FitWidth(width); notice.FitWidth(width);
+        }
+        layout.SizeChanged += (_, _) => FitStatusLabels(); FitStatusLabels();
+
+        launchDesktop.Click += (_, _) => Launch(false);
+        launchVr.Click += (_, _) => Launch(true);
+        save.Click += (_, _) => { if (SaveChoices()) notice.Text = "Settings saved."; };
+        restore.Click += (_, _) => RestoreFiles();
+        openLogs.Click += (_, _) => OpenFolder(Installations.LogDirectory);
+        endSession.Click += async (_, _) =>
+        {
+            if (sessionGame is not { } game) return;
+            endSession.Enabled = false;
+            notice.Text = "Asking rFactor to close…";
+            var closed = await Task.Run(() => GameSession.EndSession(game, TimeSpan.FromSeconds(10)));
+            if (!closed) notice.Text = "No rFactor started by rFactor 1 VR is running from that folder.";
+        };
+        sessionTimer.Tick += (_, _) => PollSession();
+        LoadChoices();
+    }
+
+    // ---- pages ----
+    private void BuildDrivePage()
+    {
+        var page = Page(Tabs, "Drive");
+        Section(page, "rFactor install");
+        var installButtons = Row(addInstall, removeInstall);
+        Field(page, "Game folder", install);
+        page.Controls.Add(installButtons);
+        Field(page, "Profile", profile);
+        page.Controls.Add(Hint("Your rFactor driver profile (UserData folder). The game uses its settings, controls and career."));
+        Section(page, "Mod, car and track");
+        Field(page, "Mod", mod);
+        page.Controls.Add(modSummary);
+        Field(page, "Car", car);
+        Field(page, "Track", track);
+        page.Controls.Add(Hint("rFactor opens on its main menu with these picked; choose Race or Testing there. Your choice stays in the profile, as if picked in the game."));
+
+        install.SelectedIndexChanged += (_, _) => { if (!filling) InstallChanged(); };
+        profile.SelectedIndexChanged += (_, _) => { if (!filling) RememberSelection(); };
+        mod.SelectedIndexChanged += (_, _) => { if (!filling) ModChanged(); };
+        car.SelectedIndexChanged += (_, _) => { if (!filling) { CarChanged(); RememberSelection(); } };
+        track.SelectedIndexChanged += (_, _) => { if (!filling) RememberSelection(); };
+        addInstall.Click += (_, _) => AddInstall();
+        removeInstall.Click += (_, _) => RemoveInstall();
+    }
+
+    private void BuildVrPage()
+    {
+        var page = Page(Tabs, "VR");
+        Section(page, "Headset");
+        foreach (var choice in OpenXrRuntimes.Choices) runtime.Items.Add(new Option(choice, OpenXrRuntimes.Label(choice)));
+        Field(page, "VR runtime", runtime);
+        page.Controls.Add(runtimeSummary);
+        runtime.SelectedIndexChanged += (_, _) => runtimeSummary.Text = OpenXrRuntimes.Describe(Selected(runtime) ?? OpenXrRuntimes.Default);
+
+        Section(page, "In the cockpit");
+        foreach (var (key, label) in Choices.RecenterKeys) recenter.Items.Add(new Option(key.ToString(), label));
+        Field(page, "Recentre", recenter);
+        page.Controls.Add(Hint("Recentring also happens each time you get into the car. In the menus the same keys bring the screen in front of you."));
+        page.Controls.Add(comfort);
+        page.Controls.Add(desktopMirror);
+
+        Section(page, "Mirrors and shadows");
+        for (var i = 0; i < Choices.MirrorLabels.Length; ++i) mirrors.Items.Add(new Option(i.ToString(), Choices.MirrorLabels[i]));
+        Field(page, "Mirrors", mirrors);
+        page.Controls.Add(Hint("Sets the game's Rearview option and its Quality preset to Custom for VR sessions (the Normal preset turns mirrors off). Both are put back afterwards."));
+        page.Controls.Add(mirrorsOnce);
+        page.Controls.Add(shadowsOnce);
+
+        Section(page, "Seat and HUD for this mod");
+        Field(page, "Applies to", presetScope);
+        Field(page, "Seat right (cm)", seatRight);
+        Field(page, "Seat up (cm)", seatUp);
+        Field(page, "Seat forward (cm)", seatForward);
+        Field(page, "HUD distance (cm)", hudDistance);
+        Field(page, "HUD below eye level (cm)", hudDrop);
+        Field(page, "HUD width (cm)", hudWidth);
+        presetMirrors.Items.Add(new Option("", "Same as above"));
+        for (var i = 0; i < Choices.MirrorLabels.Length; ++i) presetMirrors.Items.Add(new Option(i.ToString(), Choices.MirrorLabels[i]));
+        Field(page, "Mirrors", presetMirrors);
+        page.Controls.Add(resetPreset);
+        page.Controls.Add(Hint("Saved for the mod picked on the Drive tab, or only for its car. A car's values win over its mod's."));
+        presetScope.SelectedIndexChanged += (_, _) => { if (!loadingPreset) LoadPreset(); };
+        foreach (var number in new[] { seatRight, seatUp, seatForward, hudDistance, hudDrop, hudWidth }) number.ValueChanged += (_, _) => StorePreset();
+        presetMirrors.SelectedIndexChanged += (_, _) => StorePreset();
+        resetPreset.Click += (_, _) =>
+        {
+            if (PresetKey() is not { } key) return;
+            presets = ModPresets.Replace(presets, new ModPreset(key));
+            LoadPreset();
+        };
+    }
+
+    private void BuildAdvancedPage()
+    {
+        var page = Page(Tabs, "Advanced");
+        Section(page, "Game files");
+        page.Controls.Add(Hint("Each session puts the VR renderer (d3d9.dll) and its settings into the game folder and takes them out again when rFactor closes. If the PC or the launcher stopped during a session, restore them here."));
+        var restoreHere = Button("Restore original files", "RestoreFilesAdvanced");
+        restoreHere.Click += (_, _) => RestoreFiles();
+        var openGame = Button("Open game folder", "OpenGameFolder");
+        openGame.Click += (_, _) => { if (SelectedInstall() is { } game) OpenFolder(game); };
+        var openData = Button("Open data folder", "OpenDataFolder");
+        openData.Click += (_, _) => OpenFolder(LauncherSettings.DataDirectory);
+        page.Controls.Add(Row(restoreHere, openGame, openData));
+
+        Section(page, "Appearance");
+        var modern = new AppearanceSwitch { Checked = choices.ModernInterface };
+        modern.CheckedChanged += (_, _) =>
+        {
+            choices = choices with { ModernInterface = modern.Checked };
+            LauncherAppearance.Modern = modern.Checked;
+            LauncherAppearance.Apply(this);
+        };
+        Field(page, "Modern interface", modern);
+
+        Section(page, "About");
+        page.Controls.Add(TextLabel($"{Branding.Title} {BuildInfo.Version} ({BuildInfo.Channel}), {BuildInfo.Built}, {BuildInfo.Revision}."));
+        page.Controls.Add(TextLabel($"Supported rFactor builds: {string.Join(", ", Installations.SupportedBuilds.Select(b => b.Name))}."));
+    }
+
+    private void BuildLogsPage()
+    {
+        var page = Page(Tabs, "Logs");
+        Section(page, "Last session");
+        var refresh = Button("Refresh", "RefreshLog");
+        refresh.Click += (_, _) => ShowLastLog();
+        var folder = Button("Open logs folder", "OpenLogsFolder");
+        folder.Click += (_, _) => OpenFolder(Installations.LogDirectory);
+        page.Controls.Add(Row(refresh, folder));
+        page.Controls.Add(logText);
+        Tabs.SelectedIndexChanged += (_, _) => { if (Tabs.SelectedTab?.Text == "Logs") ShowLastLog(); };
+    }
+
+    // ---- choices ----
+    private void LoadChoices()
+    {
+        filling = true;
+        try
+        {
+            FillInstalls();
+            SelectValue(runtime, choices.Runtime);
+            SelectValue(recenter, choices.RecenterKey.ToString());
+            SelectValue(mirrors, choices.Mirrors.ToString());
+            comfort.Checked = choices.VrComfort;
+            desktopMirror.Checked = choices.DesktopMirror;
+            mirrorsOnce.Checked = choices.MirrorsOnce;
+            shadowsOnce.Checked = choices.ShadowsOnce;
+        }
+        finally { filling = false; }
+        runtimeSummary.Text = OpenXrRuntimes.Describe(choices.Runtime);
+        InstallChanged();
+    }
+
+    private Choices CurrentChoices()
+    {
+        var current = choices with
+        {
+            Runtime = Selected(runtime) ?? OpenXrRuntimes.Default,
+            RecenterKey = int.TryParse(Selected(recenter), out var key) ? key : Choices.DefaultRecenterKey,
+            Mirrors = int.TryParse(Selected(mirrors), out var mirror) ? mirror : 1,
+            VrComfort = comfort.Checked,
+            DesktopMirror = desktopMirror.Checked,
+            MirrorsOnce = mirrorsOnce.Checked,
+            ShadowsOnce = shadowsOnce.Checked,
+            SelectedInstall = SelectedInstall(),
+        };
+        if (SelectedInstall() is { } game)
+            current = current.With(new InstallChoice(game, Selected(profile), Selected(mod), Selected(car), Selected(track)));
+        return current;
+    }
+
+    private bool SaveChoices()
+    {
+        try
+        {
+            choices = CurrentChoices();
+            LauncherSettings.Save(choices);
+            ModPresets.Save(presets);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            notice.Text = "Settings could not be saved: " + error.Message;
+            return false;
+        }
+    }
+
+    private void RememberSelection()
+    {
+        if (SelectedInstall() is { } game)
+            choices = choices.With(new InstallChoice(game, Selected(profile), Selected(mod), Selected(car), Selected(track)));
+        LoadPreset();
+    }
+
+    // ---- installs ----
+    private string? SelectedInstall() => Selected(install);
+
+    private void FillInstalls()
+    {
+        var folders = new List<string>();
+        if (steamFolder is not null) folders.Add(steamFolder);
+        folders.AddRange(choices.Added.Where(f => !folders.Contains(f, StringComparer.OrdinalIgnoreCase)));
+        install.Items.Clear();
+        foreach (var folder in folders) install.Items.Add(new Option(folder, Installations.Label(folder, steamFolder)));
+        if (!SelectValue(install, choices.SelectedInstall ?? "") && install.Items.Count > 0) install.SelectedIndex = 0;
+        removeInstall.Enabled = SelectedInstall() is { } selected && !selected.Equals(steamFolder, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void AddInstall()
+    {
+        using var dialog = new FolderBrowserDialog { Description = "Choose an rFactor folder (it contains rFactor.exe)", UseDescriptionForTitle = true };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var folder = Installations.Normalize(dialog.SelectedPath);
+        if (Installations.Problem(folder) is { } problem) { notice.Text = problem; return; }
+        if (!choices.Added.Contains(folder, StringComparer.OrdinalIgnoreCase) && !folder.Equals(steamFolder, StringComparison.OrdinalIgnoreCase))
+            choices = choices with { AddedInstalls = [.. choices.Added, folder] };
+        choices = choices with { SelectedInstall = folder };
+        filling = true;
+        try { FillInstalls(); } finally { filling = false; }
+        InstallChanged();
+    }
+
+    private void RemoveInstall()
+    {
+        if (SelectedInstall() is not { } folder || folder.Equals(steamFolder, StringComparison.OrdinalIgnoreCase)) return;
+        if (GameSession.Pending(folder)) { notice.Text = "Restore the original files of that folder first (a session is active or was interrupted)."; return; }
+        choices = choices with
+        {
+            AddedInstalls = [.. choices.Added.Where(f => !f.Equals(folder, StringComparison.OrdinalIgnoreCase))],
+            Selections = [.. (choices.Selections ?? []).Where(s => !s.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase))],
+            SelectedInstall = null,
+        };
+        filling = true;
+        try { FillInstalls(); } finally { filling = false; }
+        InstallChanged();
+        notice.Text = $"Removed {folder} from the list (nothing was deleted).";
+    }
+
+    private void InstallChanged()
+    {
+        var game = SelectedInstall();
+        removeInstall.Enabled = game is not null && !game.Equals(steamFolder, StringComparison.OrdinalIgnoreCase);
+        content = null;
+        filling = true;
+        try
+        {
+            profile.Items.Clear(); mod.Items.Clear(); car.Items.Clear(); track.Items.Clear();
+            modSummary.Text = "";
+        }
+        finally { filling = false; }
+        if (game is null)
+        {
+            state.Text = "rFactor was not found. Use Add folder… to choose the folder that contains rFactor.exe.";
+            EnableActions();
+            return;
+        }
+        if (Installations.Problem(game) is { } problem)
+        {
+            state.Text = problem;
+            EnableActions();
+            return;
+        }
+        RecoverIfIdle(game);
+        var saved = choices.For(game);
+        filling = true;
+        try
+        {
+            foreach (var name in Installations.Profiles(game)) profile.Items.Add(new Option(name, name));
+            if (!SelectValue(profile, saved.Profile ?? "") && profile.Items.Count > 0) profile.SelectedIndex = SelectDefaultProfile();
+        }
+        finally { filling = false; }
+        state.Text = profile.Items.Count == 0
+            ? "No rFactor profile yet: start rFactor once from Steam and create your driver, then come back."
+            : $"rFactor {Installations.BuildName(game)} in {game}. Reading mods…";
+        LoadContent(game);
+        RefreshArchiveList();
+        EnableActions();
+    }
+
+    private int SelectDefaultProfile()
+    {
+        for (var i = 0; i < profile.Items.Count; ++i)
+            if (profile.Items[i] is Option { Value: "Player" }) return i;
+        return 0;
+    }
+
+    private async void LoadContent(string game)
+    {
+        var version = ++contentVersion;
+        DriveContent? loaded = null;
+        string? error = null;
+        try { loaded = await Task.Run(() => DriveContent.Load(game)); }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { error = failure.Message; }
+        if (IsDisposed || version != contentVersion) return;
+        if (loaded is null)
+        {
+            state.Text = "The mods could not be read: " + error;
+            return;
+        }
+        content = loaded;
+        FillMods(choices.For(game));
+        state.Text = $"rFactor {Installations.BuildName(game)} in {game}: {loaded.Summary}";
+        RefreshModList();
+        EnableActions();
+    }
+
+    private void FillMods(InstallChoice saved)
+    {
+        if (content is null) return;
+        // First visit to this install: start from what the player last picked in the game.
+        if (saved.Mod is null && SelectedInstall() is { } game && Selected(profile) is { } player) saved = content.FromPlayer(game, player);
+        filling = true;
+        try
+        {
+            mod.Items.Clear();
+            foreach (var item in content.Mods) mod.Items.Add(new Option(item.File, item.Label));
+            if (!SelectValue(mod, saved.Mod ?? "") && mod.Items.Count > 0) mod.SelectedIndex = 0;
+        }
+        finally { filling = false; }
+        ModChanged(saved);
+    }
+
+    private void ModChanged(InstallChoice? saved = null)
+    {
+        if (content is null || Selected(mod) is not { } file) return;
+        saved ??= choices.For(SelectedInstall() ?? "");
+        modSummary.Text = content.Describe(file);
+        filling = true;
+        try
+        {
+            car.Items.Clear();
+            foreach (var item in content.Cars(file)) car.Items.Add(new Option(item.Path, item.Label));
+            if (!SelectValue(car, saved.Car ?? "") && car.Items.Count > 0) car.SelectedIndex = 0;
+        }
+        finally { filling = false; }
+        CarChanged(saved);
+        RememberSelection();
+    }
+
+    private void CarChanged(InstallChoice? saved = null)
+    {
+        if (content is null || Selected(mod) is not { } file) return;
+        saved ??= choices.For(SelectedInstall() ?? "");
+        var keep = Selected(track) ?? saved.Track;
+        filling = true;
+        try
+        {
+            track.Items.Clear();
+            foreach (var item in content.Tracks(file, Selected(car))) track.Items.Add(new Option(item.Path, item.Label));
+            if (!SelectValue(track, keep ?? "") && track.Items.Count > 0) track.SelectedIndex = 0;
+        }
+        finally { filling = false; }
+        LoadPreset();
+    }
+
+    private void RecoverIfIdle(string game)
+    {
+        if (SelfTesting || !GameSession.Pending(game) || supervisor is { HasExited: false } || Installations.IsRunning(game)) return;
+        if (GameSession.ReadStatus(game) is { State: SessionStatus.Preparing or SessionStatus.Running or SessionStatus.Restoring } status &&
+            DateTime.UtcNow - status.UpdatedUtc < TimeSpan.FromSeconds(30)) return; // a supervisor may still be at work
+        try
+        {
+            if (GameSession.Recover(game, out var kept))
+                notice.Text = "An earlier session had not finished; its files are restored." + (kept.Count > 0 ? " " + string.Join(" ", kept) : "");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            notice.Text = "An earlier session's files could not be restored yet: " + error.Message;
+        }
+    }
+
+    private void RestoreFiles()
+    {
+        if (SelectedInstall() is not { } game) return;
+        if (supervisor is { HasExited: false }) { notice.Text = "A session is running; it restores the files itself when rFactor closes."; return; }
+        try
+        {
+            notice.Text = GameSession.Recover(game, out var kept)
+                ? "Restored the original files." + (kept.Count > 0 ? " " + string.Join(" ", kept) : "")
+                : "Nothing to restore: no rFactor 1 VR files are in that folder.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            notice.Text = error.Message;
+        }
+        EnableActions();
+    }
+
+    // ---- launch ----
+    private void Launch(bool vr)
+    {
+        if (SelectedInstall() is not { } game || content is null || Selected(profile) is not { } profileName) return;
+        if (!SaveChoices()) return;
+        try
+        {
+            var request = LaunchPlan.Request(game, profileName, vr, content, Selected(mod)!, Selected(car), Selected(track), choices, presets);
+            if (GameSession.Problem(request, vr ? GameSession.ProxySource() : null) is { } problem) { notice.Text = problem; return; }
+            GameSession.WriteRequest(request);
+            var start = new ProcessStartInfo(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "rFactor1VR.exe")) { UseShellExecute = false, CreateNoWindow = true };
+            start.ArgumentList.Add("--play");
+            start.ArgumentList.Add(GameSession.RequestPath(game));
+            supervisor = Process.Start(start) ?? throw new IOException("The session could not start.");
+            sessionGame = game;
+            notice.Text = vr ? "Starting rFactor in VR…" : "Starting rFactor…";
+            sessionTimer.Start();
+            EnableActions();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception)
+        {
+            notice.Text = error.Message;
+        }
+    }
+
+    private void PollSession()
+    {
+        if (sessionGame is not { } game) { sessionTimer.Stop(); return; }
+        if (GameSession.ReadStatus(game) is { } status) notice.Text = status.Message;
+        if (supervisor is { HasExited: true })
+        {
+            sessionTimer.Stop();
+            if (GameSession.ReadStatus(game) is { } last) notice.Text = last.Message;
+            supervisor.Dispose();
+            supervisor = null;
+            sessionGame = null;
+            ShowLastLog();
+        }
+        EnableActions();
+    }
+
+    private void EnableActions()
+    {
+        var running = supervisor is { HasExited: false };
+        var game = SelectedInstall();
+        var ready = !running && game is not null && content is not null && profile.SelectedItem is not null && mod.SelectedItem is not null &&
+                    car.SelectedItem is not null && track.SelectedItem is not null;
+        launchDesktop.Enabled = ready;
+        launchVr.Enabled = ready;
+        restore.Enabled = !running && game is not null;
+        endSession.Visible = running;
+        endSession.Enabled = running && GameSession.ReadStatus(sessionGame ?? "") is { State: SessionStatus.Running };
+        install.Enabled = addInstall.Enabled = !running;
+        installArchive.Enabled = !running && game is not null;
+        uninstallArchive.Enabled = !running && receipts.SelectedItems.Count > 0;
+    }
+
+    // ---- presets ----
+    private string? PresetKey()
+    {
+        if (Selected(mod) is not { } rfm) return null;
+        return Selected(presetScope) == "car" && Selected(car) is { } vehicle ? ModPresets.CarKey(rfm, vehicle) : ModPresets.ModKey(rfm);
+    }
+
+    private void LoadPreset()
+    {
+        var scope = Selected(presetScope) ?? "mod";
+        loadingPreset = true;
+        try
+        {
+            presetScope.Items.Clear();
+            var modLabel = mod.SelectedItem is Option m ? m.Label : "this mod";
+            var carLabel = car.SelectedItem is Option c ? c.Label : "this car";
+            presetScope.Items.Add(new Option("mod", "All cars of " + modLabel));
+            presetScope.Items.Add(new Option("car", "Only " + carLabel));
+            SelectValue(presetScope, scope);
+            var key = PresetKey();
+            var preset = key is null ? new ModPreset("") : presets.LastOrDefault(p => p.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) ?? new ModPreset(key);
+            seatRight.Value = preset.SeatRight ?? 0;
+            seatUp.Value = preset.SeatUp ?? 0;
+            seatForward.Value = preset.SeatForward ?? 0;
+            hudDistance.Value = preset.HudDistance ?? ModPreset.DefaultHudDistance;
+            hudDrop.Value = preset.HudDrop ?? ModPreset.DefaultHudDrop;
+            hudWidth.Value = preset.HudWidth ?? ModPreset.DefaultHudWidth;
+            SelectValue(presetMirrors, preset.Mirrors?.ToString() ?? "");
+            var enabled = key is not null;
+            foreach (Control control in new Control[] { presetScope, seatRight, seatUp, seatForward, hudDistance, hudDrop, hudWidth, presetMirrors, resetPreset }) control.Enabled = enabled;
+        }
+        finally { loadingPreset = false; }
+    }
+
+    private void StorePreset()
+    {
+        if (loadingPreset || PresetKey() is not { } key) return;
+        static int? Changed(NumericUpDown box, int fallback) => (int)box.Value == fallback ? null : (int)box.Value;
+        var preset = new ModPreset(key, Changed(seatRight, 0), Changed(seatUp, 0), Changed(seatForward, 0),
+            Changed(hudDistance, ModPreset.DefaultHudDistance), Changed(hudDrop, ModPreset.DefaultHudDrop), Changed(hudWidth, ModPreset.DefaultHudWidth),
+            int.TryParse(Selected(presetMirrors), out var mirror) ? mirror : null);
+        presets = ModPresets.Replace(presets, preset);
+    }
+
+    // ---- logs ----
+    private void ShowLastLog()
+    {
+        try
+        {
+            var folder = Directory.Exists(Installations.LogDirectory)
+                ? new DirectoryInfo(Installations.LogDirectory).GetDirectories().OrderByDescending(d => d.Name, StringComparer.Ordinal).FirstOrDefault()
+                : null;
+            if (folder is null) { logText.Text = "No sessions yet."; return; }
+            var text = new System.Text.StringBuilder($"{folder.FullName}{Environment.NewLine}{Environment.NewLine}");
+            foreach (var name in new[] { "launcher.log", "proxy.log" })
+            {
+                var path = Path.Combine(folder.FullName, name);
+                if (!File.Exists(path)) continue;
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                var lines = reader.ReadToEnd().Split('\n');
+                text.AppendLine($"== {name} ({lines.Length} lines{(lines.Length > 400 ? ", last 400" : "")})");
+                foreach (var line in lines.TakeLast(400)) text.AppendLine(line.TrimEnd('\r'));
+            }
+            logText.Text = text.ToString();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { logText.Text = error.Message; }
+    }
+
+    // ---- window ----
+    protected override void OnLoad(EventArgs e)
+    {
+        RestoreWindow();
+        base.OnLoad(e);
+    }
+
+    private void RestoreWindow()
+    {
+        window = LauncherSettings.LoadWindow();
+        var work = Screen.FromControl(this).WorkingArea;
+        MinimumSize = new Size(Math.Min(LauncherAppearance.Px(this, 560), work.Width), Math.Min(LauncherAppearance.Px(this, 540), work.Height));
+        var available = new Size(work.Width - (Width - ClientSize.Width), work.Height - (Height - ClientSize.Height));
+        ClientSize = window.ClientSizeAtDpi(DeviceDpi, available);
+        if (StartPosition != FormStartPosition.Manual) Location = new Point(work.Left + (work.Width - Width) / 2, work.Top + (work.Height - Height) / 2);
+        var collapsed = window.CollapsedSections;
+        window = LauncherWindow.FromClientSize(ClientSize, DeviceDpi) with { Maximized = window.Maximized, CollapsedSections = collapsed };
+        ApplyCollapsedSections(collapsed);
+        if (window.Maximized) WindowState = FormWindowState.Maximized;
+        windowLoaded = true;
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (windowLoaded)
+        {
+            var maximized = WindowState == FormWindowState.Maximized;
+            var size = maximized || WindowState == FormWindowState.Minimized ? RestoreBounds.Size - (Size - ClientSize) : ClientSize;
+            window = LauncherWindow.FromClientSize(size, DeviceDpi) with { Maximized = maximized, CollapsedSections = window.CollapsedSections };
+            try { LauncherSettings.SaveWindow(window); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        // A running session's supervisor carries on and restores the files when rFactor closes.
+        base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { sessionTimer.Dispose(); supervisor?.Dispose(); }
+        base.Dispose(disposing);
+    }
+
+    internal void ApplyCollapsedSections(string? collapsedTitles)
+    {
+        var collapsed = (window with { CollapsedSections = collapsedTitles }).Collapsed();
+        foreach (var header in sectionHeaders) header.Collapsed = collapsed.Contains(header.Title);
+    }
+
+    private void ShowAbout() => MessageBox.Show(this,
+        $"{Branding.Title} {BuildInfo.Version} ({BuildInfo.Channel})\n{BuildInfo.Built}, {BuildInfo.Revision}\n\nVR for rFactor 1 (Steam build 1.255), with its car and track mods.",
+        Branding.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+    private void OpenFolder(string folder)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { folder }, UseShellExecute = false })?.Dispose();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { notice.Text = error.Message; }
+    }
+
+    // ---- control helpers ----
+    private static string? Selected(ComboBox box) => (box.SelectedItem as Option)?.Value;
+
+    private static bool SelectValue(ComboBox box, string value)
+    {
+        for (var i = 0; i < box.Items.Count; ++i)
+            if (box.Items[i] is Option option && option.Value.Equals(value, StringComparison.OrdinalIgnoreCase)) { box.SelectedIndex = i; return true; }
+        return false;
+    }
+
+    private static ComboBox Combo(string name) => new() { Name = name, DropDownStyle = ComboBoxStyle.DropDownList, MaxDropDownItems = 20 };
+    private static CheckBox Check(string name, string text) => new() { Name = name, Text = text, AutoSize = true, Margin = new Padding(0, 4, 0, 6), UseMnemonic = false };
+    private static NumericUpDown Number(string name, int minimum, int maximum) => new() { Name = name, Minimum = minimum, Maximum = maximum, Width = 90 };
+    private static Button Button(string text, string name) => new() { Text = text, Name = name, AutoSize = true, Padding = new Padding(5, 2, 5, 2), UseMnemonic = false };
+    private static Label TextLabel(string text) => new() { Text = text, AutoSize = true, UseMnemonic = false, Margin = new Padding(0, 4, 0, 10) };
+    private static Label Hint(string text) { var label = TextLabel(text); label.Tag = "hint"; return label; }
+
+    private static FlowLayoutPanel Row(params Control[] controls)
+    {
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 8) };
+        foreach (var control in controls) { control.Margin = new Padding(0, 0, 8, 0); row.Controls.Add(control); }
+        return row;
+    }
+
+    private static VerticalStack Page(TabControl tabs, string title)
+    {
+        var page = new TabPage(title) { Name = title + "Page", Padding = new Padding(16), AutoScroll = true, BackColor = SystemColors.Control };
+        var stack = new VerticalStack { Name = title + "Content" };
+        page.Controls.Add(stack); tabs.TabPages.Add(page);
+        return stack;
+    }
+
+    private void Section(Control parent, string title)
+    {
+        var header = new SectionHeader(title) { Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 12, 0, 8) };
+        header.CollapsedChanged += (_, _) => window = window.WithCollapsed(sectionHeaders.Where(h => h.Collapsed).Select(h => h.Title).Distinct());
+        sectionHeaders.Add(header); parent.Controls.Add(header);
+    }
+
+    private static void Field(Control parent, string title, Control control) => parent.Controls.Add(new SettingRow(title, control));
+}
