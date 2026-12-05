@@ -92,6 +92,8 @@ Config LoadConfig() {
         c.hudWidth = std::clamp(hud[2], 20.0f, 400.0f) / 100;
     }
     c.autoDrive = EnvNumber(L"RF1VR_AUTO_DRIVE", 0);
+    c.skipIntro = EnvFlag(L"RF1VR_SKIP_INTRO");
+    c.startOnTrack = EnvFlag(L"RF1VR_START_ON_TRACK");
     c.stereoTest = EnvNumber(L"RF1VR_STEREO_TEST", 0);
     const DWORD dirLength = GetEnvironmentVariableW(L"RF1VR_LOG_DIR", c.logDir, MAX_PATH);
     if(!dirLength || dirLength >= MAX_PATH) {

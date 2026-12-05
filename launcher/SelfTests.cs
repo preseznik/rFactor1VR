@@ -56,6 +56,7 @@ internal static class SelfTests
         Check(loaded.Runtime == OpenXrRuntimes.SteamVr && loaded.RecenterKey == 0x24 && loaded.Mirrors == 3 && loaded.Added.SequenceEqual([@"D:\rF copy"]),
             "settings round-trip");
         Check(new Choices().SkipIntro && loaded.SkipIntro, "Skip intro is on by default");
+        Check(new Choices().StartOnTrack && loaded.StartOnTrack, "Start on the track is on by default");
         LauncherSettings.Save(saved with { SkipIntro = false });
         Check(!LauncherSettings.Load().SkipIntro && !File.ReadAllText(LauncherSettings.SettingsPath).Contains("\"Valid\""),
             "Skip intro off is kept; the computed Valid is not written");
@@ -190,9 +191,17 @@ internal static class SelfTests
         Check(keys.Count == 2 && keys.Contains(("Rearview", "2")) && keys.Contains(("Basic Display", "0")), "without comfort, VR sets only the mirror keys");
         Check(GameSession.VrPlayerKeys(request with { VrComfort = true }).Any(k => k.Key == "Head Physics" && k.Value == "0.00000"), "comfort turns head physics off");
         var flat = request with { Vr = false };
-        Check(GameSession.SessionPlayerKeys(flat).SequenceEqual([("Play Movies", "0")]), "skipping the intro turns Play Movies off, also for a desktop launch");
-        Check(GameSession.SessionPlayerKeys(flat with { SkipIntro = false }).Count == 0, "without Skip intro a desktop launch sets no session keys");
-        Check(GameSession.SessionPlayerKeys(request).Count == 3, "a VR launch sets the intro key and the VR keys");
+        Check(GameSession.SessionPlayerKeys(flat).Count == 0, "a desktop launch sets no session keys in the player file");
+        Check(GameSession.SessionPlayerKeys(request).SequenceEqual(keys), "a VR launch sets only the VR keys");
+        Check(GameSession.UsesRenderer(flat) && GameSession.UsesRenderer(flat with { SkipIntro = false }) && GameSession.UsesRenderer(flat with { StartOnTrack = false }) &&
+              !GameSession.UsesRenderer(flat with { SkipIntro = false, StartOnTrack = false }) && GameSession.UsesRenderer(request with { SkipIntro = false, StartOnTrack = false }),
+            "the renderer runs for VR, Skip intro or Start on the track");
+        Check(GameSession.RendererSkipped(flat, null) is not null && GameSession.RendererSkipped(flat, "renderer") is null &&
+              GameSession.RendererSkipped(request, null) is null && GameSession.RendererSkipped(flat with { SkipIntro = false, StartOnTrack = false }, null) is null,
+            "without VR a missing renderer only skips the start-up options");
+        File.WriteAllBytes(Path.Combine(game, GameSession.ProxyName), [1, 2, 3]);
+        Check(GameSession.RendererSkipped(flat, "renderer") is { } foreign && foreign.Contains("Another d3d9.dll"), "without VR another mod's d3d9.dll is left alone and named");
+        File.Delete(Path.Combine(game, GameSession.ProxyName));
         var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
             ["RF1VR_VR"] = "1", ["RF1VR_ACTIVE"] = "1", ["XR_RUNTIME_JSON"] = @"C:\Rt\Ž\runtime.json", ["PATH"] = @"C:\Windows",

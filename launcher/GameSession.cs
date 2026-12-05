@@ -28,7 +28,8 @@ internal sealed record SessionRequest(
     string Runtime = OpenXrRuntimes.Default,
     bool DiagnosticLogging = false,
     Dictionary<string, string>? ProxyEnvironment = null,
-    bool SkipIntro = true);
+    bool SkipIntro = true,
+    bool StartOnTrack = true);
 
 // The supervisor's progress for the launcher window (status.json beside the journal).
 internal sealed record SessionStatus(string State, string Message, int ProcessId, DateTime UpdatedUtc, string? LogFolder)
@@ -66,14 +67,22 @@ internal static class GameSession
         return keys;
     }
 
-    // Player-file values for this session only (put back afterwards): no intro videos (ISI logo and
-    // the pre-game film) when asked, then the VR keys.
-    public static IReadOnlyList<(string Key, string Value)> SessionPlayerKeys(SessionRequest request)
+    // Player-file values for this session only (put back afterwards): the VR keys. The intro videos
+    // ignore the player file (the renderer turns them off, see src/game_start.cpp).
+    public static IReadOnlyList<(string Key, string Value)> SessionPlayerKeys(SessionRequest request) =>
+        request.Vr ? VrPlayerKeys(request) : [];
+
+    // The renderer (d3d9.dll) runs for VR, and for Skip intro and Start on the track without VR.
+    public static bool UsesRenderer(SessionRequest request) => request.Vr || request.SkipIntro || request.StartOnTrack;
+
+    // Without VR the renderer is optional: another mod's d3d9.dll (or a missing renderer) only costs
+    // Skip intro and Start on the track. With VR, Problem refuses both.
+    public static string? RendererSkipped(SessionRequest request, string? proxy)
     {
-        var keys = new List<(string, string)>();
-        if (request.SkipIntro) keys.Add(("Play Movies", "0"));
-        if (request.Vr) keys.AddRange(VrPlayerKeys(request));
-        return keys;
+        if (request.Vr || !UsesRenderer(request)) return null;
+        if (proxy is null) return "The renderer (renderer\\d3d9.dll) is missing next to rFactor1VR.exe, so rFactor starts with its intro and menus.";
+        var staged = Path.Combine(request.Game, ProxyName);
+        return File.Exists(staged) ? $"Another d3d9.dll is in the game folder ({staged}), so rFactor starts with its intro and menus." : null;
     }
 
     public static string RequestPath(string game) => Path.Combine(Installations.DataFolder(game), "request.json");
@@ -171,7 +180,7 @@ internal static class GameSession
                 Note("Restored the files of an earlier session first.");
                 foreach (var line in leftovers) Note("  " + line);
             }
-            var proxy = request.Vr ? ProxySource() : null;
+            var proxy = UsesRenderer(request) ? ProxySource() : null;
             if (Problem(request, proxy) is { } problem) throw new IOException(problem);
             var journal = new SessionJournal(SessionJournal.CurrentVersion, game, DateTime.UtcNow, request.Vr, request.Profile,
                 SessionJournal.Staging, 0, logFolder, [], [], []);
@@ -344,8 +353,11 @@ internal static class GameSession
             }
         }
 
-        // The VR renderer.
-        if (request.Vr && proxy is not null)
+        // The renderer: VR, Skip intro, Start on the track.
+        var skipped = RendererSkipped(request, proxy);
+        if (skipped is not null) note(skipped);
+        var renderer = UsesRenderer(request) && proxy is not null && skipped is null;
+        if (renderer)
         {
             var bytes = File.ReadAllBytes(proxy);
             journal.Files.Add(new JournalFile(ProxyName, SafeFiles.Sha256(bytes)));
@@ -375,19 +387,24 @@ internal static class GameSession
         start.Environment.Remove("__COMPAT_LAYER");
         start.Environment["SteamAppId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
         start.Environment["SteamGameId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
-        if (request.Vr)
+        if (renderer)
         {
             start.Environment["RF1VR_ACTIVE"] = "1";
-            start.Environment["RF1VR_VR"] = "1";
-            start.Environment["RF1VR_D3D9ON12"] = "1";
             start.Environment["RF1VR_LOG_DIR"] = logFolder;
-            start.Environment["RF1VR_RECENTER_KEY"] = request.RecenterKey.ToString(CultureInfo.InvariantCulture);
-            start.Environment["RF1VR_MIRROR"] = request.DesktopMirror ? "1" : "0";
-            start.Environment["RF1VR_SHADOWS_ONCE"] = request.ShadowsOnce ? "1" : "0";
-            start.Environment["RF1VR_REARVIEW_ONCE"] = request.MirrorsOnce ? "1" : "0";
+            start.Environment["RF1VR_SKIP_INTRO"] = request.SkipIntro ? "1" : "0";
+            start.Environment["RF1VR_START_ON_TRACK"] = request.StartOnTrack ? "1" : "0";
+            if (request.Vr)
+            {
+                start.Environment["RF1VR_VR"] = "1";
+                start.Environment["RF1VR_D3D9ON12"] = "1";
+                start.Environment["RF1VR_RECENTER_KEY"] = request.RecenterKey.ToString(CultureInfo.InvariantCulture);
+                start.Environment["RF1VR_MIRROR"] = request.DesktopMirror ? "1" : "0";
+                start.Environment["RF1VR_SHADOWS_ONCE"] = request.ShadowsOnce ? "1" : "0";
+                start.Environment["RF1VR_REARVIEW_ONCE"] = request.MirrorsOnce ? "1" : "0";
+            }
             foreach (var (name, value) in request.ProxyEnvironment ?? [])
                 if (name.StartsWith("RF1VR_", StringComparison.Ordinal) && name != "RF1VR_LOG_DIR") start.Environment[name] = value;
-            OpenXrRuntimes.Apply(start, request.Runtime);
+            if (request.Vr) OpenXrRuntimes.Apply(start, request.Runtime);
 
             // The same settings for a game that Steam starts by itself (see Run), which has none of this
             // environment: the renderer reads them only while this supervisor runs.
@@ -395,7 +412,7 @@ internal static class GameSession
             journal.Files.Add(new JournalFile(SessionEnvName, SafeFiles.Sha256(settings)));
             journal.Save();
             SafeFiles.WriteAtomically(Path.Combine(game, SessionEnvName), settings);
-            note($"Wrote {SessionEnvName} (the VR settings, in case Steam starts rFactor itself).");
+            note($"Wrote {SessionEnvName} (the renderer's settings, in case Steam starts rFactor itself).");
         }
         return start;
     }

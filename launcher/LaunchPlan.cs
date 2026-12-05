@@ -17,7 +17,8 @@ internal static class LaunchPlan
         }
         return new SessionRequest(game, profile, vr, plan.Selection, plan.CareerFile, plan.CareerVehicle, plan.QuickRfmName, plan.QuickRfm,
             preset.Mirrors ?? choices.Mirrors, choices.VrComfort, choices.MirrorsOnce, choices.ShadowsOnce, choices.DesktopMirror,
-            choices.RecenterKey, choices.Runtime, choices.DiagnosticLogging, environment, choices.SkipIntro);
+            choices.RecenterKey, choices.Runtime, choices.DiagnosticLogging, environment, choices.SkipIntro,
+            choices.StartOnTrack);
     }
 
     // A car or track named on the command line: its player-file path, or just its file name.

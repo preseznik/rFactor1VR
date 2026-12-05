@@ -51,8 +51,10 @@ constexpr float kIpd = 0.064f;   // harness mode 2
 int eye = -1;                    // eye being drawn, -1 outside the eye pass
 bool vrPass = false;             // eyes from OpenXR (otherwise the harness)
 vr::Eye vrEyes[2];
-IDirect3DSurface9* passBack{};   // the game's back buffer and main depth buffer during the pass (not referenced)
+IDirect3DSurface9* passBack{};   // the game's back buffer during the pass, and the depth bound when it began (not referenced)
 IDirect3DSurface9* passDepth{};
+IDirect3DSurface9* mainDepth{};  // the game's back-buffer-sized depth buffer, once seen in this pass (not referenced)
+bool mainDepthLogged = false;
 bool targetIsEye = false;
 UINT backWidth = 0, backHeight = 0;
 BYTE* savedView{};               // view whose matrix and side planes are adjusted, and their originals
@@ -145,7 +147,7 @@ void RenderVrEyes(IDirect3DDevice9* device, void* scene, void* edx, int arg) {
     eye = -1;
     vrPass = false;
     targetIsEye = false;
-    passBack = passDepth = nullptr;
+    passBack = passDepth = mainDepth = nullptr;
     for(int i = 0; i < savedRadiusCount; ++i)
         *reinterpret_cast<float*>(savedRadii[i].view + 0xA0) = savedRadii[i].radius;
     savedRadiusCount = 0;
@@ -377,8 +379,21 @@ IDirect3DSurface9* FilterRenderTarget(DWORD index, IDirect3DSurface9* surface) n
     return surface;
 }
 
+// The game's main depth buffer is the one it pairs with its back buffer: back-buffer sized, set while the
+// eye's target stands in for the back buffer. (The depth bound when Scene::Render begins can be another:
+// cars with display gauges, RF302 for one, draw them into small textures without depth just before.)
 IDirect3DSurface9* FilterDepth(IDirect3DSurface9* surface) noexcept {
-    if(eye < 0 || !vrPass || !surface || surface != passDepth) return surface;
+    if(eye < 0 || !vrPass || !surface) return surface;
+    if(surface != mainDepth) {
+        D3DSURFACE_DESC desc{};
+        if(!targetIsEye || FAILED(surface->GetDesc(&desc)) || desc.Width != backWidth || desc.Height != backHeight) return surface;
+        mainDepth = surface;
+        if(!mainDepthLogged) {
+            mainDepthLogged = true;
+            Log("stereo: main depth buffer %p (%ux%u fmt %d) -> eye depth; depth bound at the pass start %p", surface, desc.Width,
+                desc.Height, desc.Format, passDepth);
+        }
+    }
     return vrEyes[eye].depth;
 }
 

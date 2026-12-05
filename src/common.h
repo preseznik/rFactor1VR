@@ -24,6 +24,8 @@ struct Config {
     unsigned shotSecondCount{};
     unsigned stereoTest{};  // RF1VR_STEREO_TEST=1|2: Gates 4-5 harness (render the scene twice: same / separated eyes)
     unsigned autoDrive{};   // RF1VR_AUTO_DRIVE=N: N s after the first present, once at the track, press Race (dev tests)
+    bool skipIntro{};       // RF1VR_SKIP_INTRO=1: no intro videos (Steam 1.255)
+    bool startOnTrack{};    // RF1VR_START_ON_TRACK=1: start the race weekend from the main menu and get into the car
     bool raceWatch{};       // RF1VR_RACE_WATCH=1: log AIW loads and failed game file opens (Steam 1.255)
     bool keepActive{};      // RF1VR_KEEP_ACTIVE (default: on with RF1VR_VR): withhold window focus loss
     bool shadowsOnce{true}; // RF1VR_SHADOWS_ONCE (default 1): stereo draws the shadow maps in the first eye only
@@ -68,6 +70,8 @@ void InstallViewWatch() noexcept;       // early_watch.cpp (Gate 4: views in tra
 void AutoDriveTick(double secondsSinceFirstPresent) noexcept; // early_watch.cpp (render thread)
 void MirrorWatchTick(unsigned frame) noexcept;                 // early_watch.cpp (render thread, raceWatch only)
 void InstallAutoDrive() noexcept;       // early_watch.cpp (menu idle ignores input, RF1VR_AUTO_DRIVE)
+void InstallGameStart() noexcept;       // game_start.cpp (RF1VR_SKIP_INTRO, RF1VR_START_ON_TRACK)
+void GameStartTick() noexcept;          // game_start.cpp (render thread, every present)
 void InstallRaceWatch() noexcept;       // early_watch.cpp (auto-race diagnostics, RF1VR_RACE_WATCH=1)
 void InstallD3DXHooks() noexcept;       // d3dx_hooks.cpp
 void KeepWindowActive(HWND window) noexcept; // window_focus.cpp (subclass the game window, keepActive only)

@@ -1,12 +1,16 @@
 # Changelog
 
-## 0.1.1 (Experimental)
+## 0.1.2 (Experimental)
 
+- Launch and Launch VR go straight into the cockpit on the chosen track with the chosen car, past
+  the menus and the monitor (Drive → Start-up → Start on the track, on by default). This is the
+  game's own quick race, with the profile's race settings.
+- No intro videos (Drive → Start-up → Skip the intro videos, on by default).
+- Fixed: in some cars (such as the RF302) only the sky and part of the track were drawn in the
+  headset, because the game's depth buffer was not replaced by the eye's.
 - Fixed: Launch VR could start plain rFactor, without VR or the chosen mod, car and track. When
   Steam's copy protection hands the start over to Steam, the launcher now follows the rFactor that
   Steam starts, and the renderer reads its settings from the session's `RF1VR_Session.env`.
-- Launch and Launch VR skip the intro videos (Drive → Start-up → Skip the intro videos, on by
-  default). The game's Play Movies setting is put back afterwards.
 
 ## 0.1.0 (Experimental)
 

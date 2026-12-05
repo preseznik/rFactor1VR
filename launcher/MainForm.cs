@@ -36,6 +36,7 @@ internal sealed partial class MainForm : LauncherForm
     private readonly ComboBox car = Combo("Car");
     private readonly ComboBox track = Combo("Track");
     private readonly CheckBox skipIntro = Check("SkipIntro", "Skip the intro videos");
+    private readonly CheckBox startOnTrack = Check("StartOnTrack", "Start on the track");
 
     // VR
     private readonly ComboBox runtime = Combo("Runtime");
@@ -148,10 +149,12 @@ internal sealed partial class MainForm : LauncherForm
         page.Controls.Add(modSummary);
         Field(page, "Car", car);
         Field(page, "Track", track);
-        page.Controls.Add(Hint("rFactor opens on its main menu with these picked; choose Race or Testing there. Your choice stays in the profile, as if picked in the game."));
+        page.Controls.Add(Hint("Your choice stays in the profile, as if picked in the game."));
         Section(page, "Start-up");
+        page.Controls.Add(startOnTrack);
+        page.Controls.Add(Hint("rFactor loads the track with your car and puts you in the cockpit, past the menus and the monitor. The session follows your profile's race settings. Untick to start on the main menu."));
         page.Controls.Add(skipIntro);
-        page.Controls.Add(Hint("Turns the game's Play Movies option off for the session (the ISI logo and the pre-game film), for Launch and Launch VR. It is put back afterwards."));
+        page.Controls.Add(Hint("No ISI logo or pre-game film. Both options work for Launch and Launch VR, but not alongside another mod's d3d9.dll."));
 
         install.SelectedIndexChanged += (_, _) => { if (!filling) InstallChanged(); };
         profile.SelectedIndexChanged += (_, _) => { if (!filling) RememberSelection(); };
@@ -265,6 +268,7 @@ internal sealed partial class MainForm : LauncherForm
             mirrorsOnce.Checked = choices.MirrorsOnce;
             shadowsOnce.Checked = choices.ShadowsOnce;
             skipIntro.Checked = choices.SkipIntro;
+            startOnTrack.Checked = choices.StartOnTrack;
         }
         finally { filling = false; }
         runtimeSummary.Text = OpenXrRuntimes.Describe(choices.Runtime);
@@ -283,6 +287,7 @@ internal sealed partial class MainForm : LauncherForm
             MirrorsOnce = mirrorsOnce.Checked,
             ShadowsOnce = shadowsOnce.Checked,
             SkipIntro = skipIntro.Checked,
+            StartOnTrack = startOnTrack.Checked,
             SelectedInstall = SelectedInstall(),
         };
         if (SelectedInstall() is { } game)

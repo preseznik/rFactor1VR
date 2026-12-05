@@ -10,7 +10,9 @@ internal sealed record InstallChoice(string Folder, string? Profile = null, stri
 // Launcher choices, saved by Save settings or a launch (settings.json in the data folder).
 // RecenterKey: the virtual-key code pressed with Ctrl to recentre in VR (0x2E = Delete).
 // Mirrors: the game's Rearview setting for VR sessions (0 off, 1 centre and side, 2 centre, 3 side).
-// SkipIntro: the game's Play Movies off for every launch (the ISI logo and pre-game film), put back afterwards.
+// SkipIntro: no intro videos (the ISI logo, the mod's film, the pre-game film) for every launch.
+// StartOnTrack: rFactor starts the race weekend with the chosen car and track by itself and puts the
+// player in the car, past the menus and the monitor.
 internal sealed record Choices(
     bool ModernInterface = true,
     string Runtime = OpenXrRuntimes.Default,
@@ -24,7 +26,8 @@ internal sealed record Choices(
     bool DesktopMirror = true,
     bool VrComfort = true,
     bool DiagnosticLogging = false,
-    bool SkipIntro = true)
+    bool SkipIntro = true,
+    bool StartOnTrack = true)
 {
     public const int DefaultRecenterKey = 0x2E;
     public static readonly (int Key, string Label)[] RecenterKeys =
