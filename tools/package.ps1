@@ -114,9 +114,11 @@ Compress-Archive -LiteralPath $stage -DestinationPath $zip
 Invoke-Checked 'Installer compilation' { & $InnoCompiler /Q "/DStage=$stage" "/DPackageVersion=$Version" "/DReleaseNotes=$notes" (Join-Path $root 'installer\rFactor1VR.iss') }
 $setup = Join-Path $output "rFactor1VR-$Version-Setup.exe"
 if (-not (Test-Path -LiteralPath $setup)) { throw "The installer was not written: $setup" }
-Get-Item -LiteralPath $setup, $zip | ForEach-Object {
-    (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name
-} | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
+# LF line endings: `sha256sum -c` reads a CR as part of the file name.
+$sums = Get-Item -LiteralPath $setup, $zip | ForEach-Object {
+    (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name + "`n"
+}
+[IO.File]::WriteAllText((Join-Path $output 'SHA256SUMS.txt'), -join $sums, [Text.Encoding]::ASCII)
 
 if ($dirty) { Write-Warning "Test package from uncommitted changes ($revision). Do not publish it." }
 Write-Output "Installer: $setup"
