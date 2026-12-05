@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 (Experimental)
+
+- Fixed: Launch VR could start plain rFactor, without VR or the chosen mod, car and track. When
+  Steam's copy protection hands the start over to Steam, the launcher now follows the rFactor that
+  Steam starts, and the renderer reads its settings from the session's `RF1VR_Session.env`.
+- Launch and Launch VR skip the intro videos (Drive → Start-up → Skip the intro videos, on by
+  default). The game's Play Movies setting is put back afterwards.
+
 ## 0.1.0 (Experimental)
 
 First release.

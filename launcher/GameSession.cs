@@ -27,7 +27,8 @@ internal sealed record SessionRequest(
     int RecenterKey = Choices.DefaultRecenterKey,
     string Runtime = OpenXrRuntimes.Default,
     bool DiagnosticLogging = false,
-    Dictionary<string, string>? ProxyEnvironment = null);
+    Dictionary<string, string>? ProxyEnvironment = null,
+    bool SkipIntro = true);
 
 // The supervisor's progress for the launcher window (status.json beside the journal).
 internal sealed record SessionStatus(string State, string Message, int ProcessId, DateTime UpdatedUtc, string? LogFolder)
@@ -42,6 +43,12 @@ internal static class GameSession
 {
     public const string ProxyName = "d3d9.dll";
     public const string SessionConfigName = "RF1VR_Session.ini";
+    // The VR settings for a game Steam starts by itself (src/session_file.cpp reads it).
+    public const string SessionEnvName = "RF1VR_Session.env";
+    // A game that exits this soon never got past SteamStub's check (a real session lasts minutes)...
+    private static readonly TimeSpan HandOffWindow = TimeSpan.FromSeconds(5);
+    // ...and Steam starts it again within seconds (longer when it shows a dialog first).
+    private static readonly TimeSpan SteamStartWait = TimeSpan.FromSeconds(60);
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     // Player-file values for VR (comfort): head movement, look-ahead and vibration all come from
@@ -56,6 +63,16 @@ internal static class GameSession
                 ("Lookahead Angle", "0.00000"), ("Leanahead Angle", "0.00000")]);
         keys.Add(("Rearview", request.Mirrors.ToString(CultureInfo.InvariantCulture)));
         keys.Add(("Basic Display", "0"));
+        return keys;
+    }
+
+    // Player-file values for this session only (put back afterwards): no intro videos (ISI logo and
+    // the pre-game film) when asked, then the VR keys.
+    public static IReadOnlyList<(string Key, string Value)> SessionPlayerKeys(SessionRequest request)
+    {
+        var keys = new List<(string, string)>();
+        if (request.SkipIntro) keys.Add(("Play Movies", "0"));
+        if (request.Vr) keys.AddRange(VrPlayerKeys(request));
         return keys;
     }
 
@@ -161,21 +178,39 @@ internal static class GameSession
             journal.Save();
             var start = Stage(request, journal, proxy, logFolder, Note);
             using var process = Process.Start(start) ?? throw new IOException("rFactor did not start.");
+            var running = Stopwatch.StartNew();
             journal = journal with { State = SessionJournal.Running, ProcessId = process.Id };
             journal.Save();
             Note($"Started {start.FileName} {string.Join(' ', start.ArgumentList)} as process {process.Id}.");
             Report(game, SessionStatus.Running, request.Vr ? "rFactor is running in VR." : "rFactor is running.", process.Id, logFolder);
             process.WaitForExit();
             Note($"rFactor exited with code {process.ExitCode}.");
+            if (running.Elapsed < HandOffWindow)
+            {
+                // SteamStub could not verify the direct start and had Steam start the game instead (steam -applaunch,
+                // exit code 53). That copy finds this session's files still in place, and the VR settings in
+                // RF1VR_Session.env: follow it as the session's game.
+                Note($"rFactor closed at once, as when SteamStub hands the start to Steam; waiting up to {SteamStartWait.TotalSeconds:0} s for the rFactor Steam starts.");
+                Report(game, SessionStatus.Preparing, "Steam is starting rFactor…", 0, logFolder);
+                using var steamStarted = WaitForSteamStart(game, process.Id, SteamStartWait);
+                if (steamStarted is null)
+                {
+                    Note("Steam did not start rFactor.");
+                    var restored = RestoreAfter(game, journal, Note);
+                    var failed = $"rFactor closed at once (exit code {process.ExitCode}) and Steam did not start it again. Launch again; if it keeps happening, report it with the session log (Open logs)." +
+                                 (restored.Count > 0 ? " " + string.Join(" ", restored) : "");
+                    Report(game, SessionStatus.Failed, failed, 0, logFolder);
+                    return 1;
+                }
+                journal = journal with { ProcessId = steamStarted.Id };
+                journal.Save();
+                Note($"Steam started rFactor as process {steamStarted.Id}; following it.");
+                Report(game, SessionStatus.Running, request.Vr ? "rFactor is running in VR (started by Steam)." : "rFactor is running (started by Steam).", steamStarted.Id, logFolder);
+                steamStarted.WaitForExit();
+                Note($"rFactor exited{ExitCodeText(steamStarted)}.");
+            }
             Report(game, SessionStatus.Restoring, "Restoring the original files…", 0, logFolder);
-            // The game's own processes may linger a moment after the main one exits.
-            for (var wait = 0; wait < 50 && Installations.IsRunning(game); ++wait) Thread.Sleep(200);
-            journal = journal with { State = SessionJournal.Restoring };
-            journal.Save();
-            var kept = journal.Restore();
-            SessionJournal.Delete(game);
-            foreach (var line in kept) Note("Kept: " + line);
-            Note("Restored the original files.");
+            var kept = RestoreAfter(game, journal, Note);
             Report(game, SessionStatus.Finished, kept.Count == 0 ? "Session ended; the original files are back." :
                 "Session ended. " + string.Join(" ", kept), 0, logFolder);
             return 0;
@@ -197,6 +232,42 @@ internal static class GameSession
             Report(game, SessionStatus.Failed, message, 0, logFolder);
             return 1;
         }
+    }
+
+    // After the game exited: puts the original files back and ends the journal. Returns what was kept.
+    private static IReadOnlyList<string> RestoreAfter(string game, SessionJournal journal, Action<string> note)
+    {
+        // The game's own processes may linger a moment after the main one exits.
+        for (var wait = 0; wait < 50 && Installations.IsRunning(game); ++wait) Thread.Sleep(200);
+        journal = journal with { State = SessionJournal.Restoring };
+        journal.Save();
+        var kept = journal.Restore();
+        SessionJournal.Delete(game);
+        foreach (var line in kept) note("Kept: " + line);
+        note("Restored the original files.");
+        return kept;
+    }
+
+    // The rFactor that Steam starts from this folder after a hand-off (any but the one that handed off), or null.
+    private static Process? WaitForSteamStart(string game, int handedOff, TimeSpan wait)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < wait)
+        {
+            var running = Installations.Running(game);
+            var found = running.FirstOrDefault(p => p.Id != handedOff);
+            foreach (var other in running) if (!ReferenceEquals(other, found)) other.Dispose();
+            if (found is not null) return found;
+            Thread.Sleep(250);
+        }
+        return null;
+    }
+
+    // " with code N" for a process this one did not start, when Windows still tells.
+    private static string ExitCodeText(Process process)
+    {
+        try { return $" with code {process.ExitCode}"; }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return ""; }
     }
 
     private static ProcessStartInfo Stage(SessionRequest request, SessionJournal journal, string? proxy, string logFolder, Action<string> note)
@@ -240,7 +311,7 @@ internal static class GameSession
             note($"Listed {string.Join(", ", missing)} in {knownRelative}, so rFactor keeps the chosen mod.");
         }
 
-        // Player file: the selection stays (except a quick drive's, which is put back); VR keys are put back.
+        // Player file: the selection stays (except a quick drive's, which is put back); session keys are put back.
         var journaled = new List<(string Key, string Value)>();
         var persistent = new List<(string Key, string Value)>();
         foreach (var (key, value) in request.Selection)
@@ -249,7 +320,7 @@ internal static class GameSession
             if (request.QuickRfmName is not null) journaled.Add((key, value));
             else persistent.Add((key, value));
         }
-        if (request.Vr) journaled.AddRange(VrPlayerKeys(request));
+        journaled.AddRange(SessionPlayerKeys(request));
         foreach (var (key, value) in journaled)
         {
             var original = player.Get(key);
@@ -298,6 +369,10 @@ internal static class GameSession
         }
 
         foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("RF1VR_", StringComparison.OrdinalIgnoreCase)).ToList()) start.Environment.Remove(name);
+        // Compatibility layers the launcher inherited are not the game's: the installer's "Open rFactor 1 VR"
+        // passes Setup's __COMPAT_LAYER ("DetectorsAppHealth Installer") down. Layers set on rFactor.exe itself
+        // (its Properties, Compatibility) still apply.
+        start.Environment.Remove("__COMPAT_LAYER");
         start.Environment["SteamAppId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
         start.Environment["SteamGameId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
         if (request.Vr)
@@ -313,8 +388,28 @@ internal static class GameSession
             foreach (var (name, value) in request.ProxyEnvironment ?? [])
                 if (name.StartsWith("RF1VR_", StringComparison.Ordinal) && name != "RF1VR_LOG_DIR") start.Environment[name] = value;
             OpenXrRuntimes.Apply(start, request.Runtime);
+
+            // The same settings for a game that Steam starts by itself (see Run), which has none of this
+            // environment: the renderer reads them only while this supervisor runs.
+            var settings = SessionEnvironment(start.Environment, Environment.ProcessId);
+            journal.Files.Add(new JournalFile(SessionEnvName, SafeFiles.Sha256(settings)));
+            journal.Save();
+            SafeFiles.WriteAtomically(Path.Combine(game, SessionEnvName), settings);
+            note($"Wrote {SessionEnvName} (the VR settings, in case Steam starts rFactor itself).");
         }
         return start;
+    }
+
+    // RF1VR_Session.env: UTF-16 lines NAME=VALUE with the renderer's settings and the supervisor's process id.
+    internal static byte[] SessionEnvironment(IDictionary<string, string?> environment, int supervisor)
+    {
+        var text = new StringBuilder($"RF1VR_SUPERVISOR={supervisor}\r\n");
+        foreach (var (name, value) in environment.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            if (value is null || value.AsSpan().IndexOfAny('\r', '\n') >= 0 || name == "RF1VR_SUPERVISOR") continue;
+            if (name.StartsWith("RF1VR_", StringComparison.Ordinal) || name == "XR_RUNTIME_JSON") text.Append(name).Append('=').Append(value).Append("\r\n");
+        }
+        return [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes(text.ToString())];
     }
 
     // Config.ini with WindowedMode=1, or null when it already is (or cannot be read).

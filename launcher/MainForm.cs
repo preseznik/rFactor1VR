@@ -35,6 +35,7 @@ internal sealed partial class MainForm : LauncherForm
     private readonly Label modSummary = TextLabel("");
     private readonly ComboBox car = Combo("Car");
     private readonly ComboBox track = Combo("Track");
+    private readonly CheckBox skipIntro = Check("SkipIntro", "Skip the intro videos");
 
     // VR
     private readonly ComboBox runtime = Combo("Runtime");
@@ -148,6 +149,9 @@ internal sealed partial class MainForm : LauncherForm
         Field(page, "Car", car);
         Field(page, "Track", track);
         page.Controls.Add(Hint("rFactor opens on its main menu with these picked; choose Race or Testing there. Your choice stays in the profile, as if picked in the game."));
+        Section(page, "Start-up");
+        page.Controls.Add(skipIntro);
+        page.Controls.Add(Hint("Turns the game's Play Movies option off for the session (the ISI logo and the pre-game film), for Launch and Launch VR. It is put back afterwards."));
 
         install.SelectedIndexChanged += (_, _) => { if (!filling) InstallChanged(); };
         profile.SelectedIndexChanged += (_, _) => { if (!filling) RememberSelection(); };
@@ -260,6 +264,7 @@ internal sealed partial class MainForm : LauncherForm
             desktopMirror.Checked = choices.DesktopMirror;
             mirrorsOnce.Checked = choices.MirrorsOnce;
             shadowsOnce.Checked = choices.ShadowsOnce;
+            skipIntro.Checked = choices.SkipIntro;
         }
         finally { filling = false; }
         runtimeSummary.Text = OpenXrRuntimes.Describe(choices.Runtime);
@@ -277,6 +282,7 @@ internal sealed partial class MainForm : LauncherForm
             DesktopMirror = desktopMirror.Checked,
             MirrorsOnce = mirrorsOnce.Checked,
             ShadowsOnce = shadowsOnce.Checked,
+            SkipIntro = skipIntro.Checked,
             SelectedInstall = SelectedInstall(),
         };
         if (SelectedInstall() is { } game)

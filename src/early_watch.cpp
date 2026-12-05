@@ -186,6 +186,7 @@ template <typename T> void HookExport(const wchar_t* module, const char* name, T
 DWORD WINAPI EarlyThread(void*) {
     const Host& host = GetHost();
     Log("early watch: host %ls game=%d supported=%d", host.path, host.isGame, host.supported);
+    if(SessionFromFile()) Log("settings from RF1VR_Session.env: Steam started the game, not the launcher");
     if(!host.isGame) return 0;
     const MH_STATUS status = MH_Initialize();
     if(status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) {

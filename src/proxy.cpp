@@ -133,6 +133,7 @@ extern "C" BOOL __cdecl RF1VRGetStatus(RF1VRStatus* status, UINT size) {
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if(reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
+        rf1vr::LoadSessionFile();
         rf1vr::StartEarlyWatch();
     }
     return TRUE;

@@ -10,6 +10,7 @@ internal sealed record InstallChoice(string Folder, string? Profile = null, stri
 // Launcher choices, saved by Save settings or a launch (settings.json in the data folder).
 // RecenterKey: the virtual-key code pressed with Ctrl to recentre in VR (0x2E = Delete).
 // Mirrors: the game's Rearview setting for VR sessions (0 off, 1 centre and side, 2 centre, 3 side).
+// SkipIntro: the game's Play Movies off for every launch (the ISI logo and pre-game film), put back afterwards.
 internal sealed record Choices(
     bool ModernInterface = true,
     string Runtime = OpenXrRuntimes.Default,
@@ -22,7 +23,8 @@ internal sealed record Choices(
     bool ShadowsOnce = true,
     bool DesktopMirror = true,
     bool VrComfort = true,
-    bool DiagnosticLogging = false)
+    bool DiagnosticLogging = false,
+    bool SkipIntro = true)
 {
     public const int DefaultRecenterKey = 0x2E;
     public static readonly (int Key, string Label)[] RecenterKeys =
@@ -39,7 +41,7 @@ internal sealed record Choices(
         Selections = [.. (Selections ?? []).Where(s => !s.Folder.Equals(choice.Folder, StringComparison.OrdinalIgnoreCase)), choice],
     };
 
-    public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterKeys.Any(k => k.Key == RecenterKey) && Mirrors is >= 0 and <= 3;
+    [JsonIgnore] public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterKeys.Any(k => k.Key == RecenterKey) && Mirrors is >= 0 and <= 3;
 }
 
 internal static class LauncherSettings

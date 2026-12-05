@@ -55,6 +55,11 @@ internal static class SelfTests
         var loaded = LauncherSettings.Load();
         Check(loaded.Runtime == OpenXrRuntimes.SteamVr && loaded.RecenterKey == 0x24 && loaded.Mirrors == 3 && loaded.Added.SequenceEqual([@"D:\rF copy"]),
             "settings round-trip");
+        Check(new Choices().SkipIntro && loaded.SkipIntro, "Skip intro is on by default");
+        LauncherSettings.Save(saved with { SkipIntro = false });
+        Check(!LauncherSettings.Load().SkipIntro && !File.ReadAllText(LauncherSettings.SettingsPath).Contains("\"Valid\""),
+            "Skip intro off is kept; the computed Valid is not written");
+        LauncherSettings.Save(saved);
         Check(loaded.For(@"d:\RF COPY") is { Profile: "Player", Mod: "SRGrandPrix05.rfm" }, "per-install selection is found case-insensitively");
         Check(loaded.With(new InstallChoice(@"D:\rF copy", "Other")).Selections!.Length == 1, "a selection replaces the folder's earlier one");
         var invalid = false;
@@ -184,6 +189,19 @@ internal static class SelfTests
         var keys = GameSession.VrPlayerKeys(request);
         Check(keys.Count == 2 && keys.Contains(("Rearview", "2")) && keys.Contains(("Basic Display", "0")), "without comfort, VR sets only the mirror keys");
         Check(GameSession.VrPlayerKeys(request with { VrComfort = true }).Any(k => k.Key == "Head Physics" && k.Value == "0.00000"), "comfort turns head physics off");
+        var flat = request with { Vr = false };
+        Check(GameSession.SessionPlayerKeys(flat).SequenceEqual([("Play Movies", "0")]), "skipping the intro turns Play Movies off, also for a desktop launch");
+        Check(GameSession.SessionPlayerKeys(flat with { SkipIntro = false }).Count == 0, "without Skip intro a desktop launch sets no session keys");
+        Check(GameSession.SessionPlayerKeys(request).Count == 3, "a VR launch sets the intro key and the VR keys");
+        var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["RF1VR_VR"] = "1", ["RF1VR_ACTIVE"] = "1", ["XR_RUNTIME_JSON"] = @"C:\Rt\Ž\runtime.json", ["PATH"] = @"C:\Windows",
+            ["RF1VR_BAD"] = "a\r\nRF1VR_INJECTED=1", ["RF1VR_SUPERVISOR"] = "1", ["RF1VR_EMPTY"] = null,
+        };
+        var envBytes = GameSession.SessionEnvironment(environment, 4321);
+        Check(envBytes is [0xFF, 0xFE, ..], "the session settings file is UTF-16 with a byte order mark");
+        Check(Encoding.Unicode.GetString(envBytes, 2, envBytes.Length - 2) == "RF1VR_SUPERVISOR=4321\r\nRF1VR_ACTIVE=1\r\nRF1VR_VR=1\r\nXR_RUNTIME_JSON=C:\\Rt\\Ž\\runtime.json\r\n",
+            "the session settings file holds the supervisor, the RF1VR_ values and the runtime, nothing else and no line breaks inside a value");
         var proxyless = GameSession.Problem(request, null);
         Check(proxyless is not null, "a VR session needs the renderer (or the fake exe is refused first)");
         Check(Program.InstallProblem(false, Path.Combine(data, "no-such-folder")) is null, "uninstalling with a removed game folder is allowed");

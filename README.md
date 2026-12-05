@@ -23,6 +23,7 @@ You need:
    profile, then the mod, car and track.
 4. Connect your headset and click **Launch VR**. rFactor opens on its main menu with your choice
    picked; choose **Race** or **Testing** there. **Launch** starts the same choice without VR.
+   Both skip the intro videos; untick **Skip the intro videos** on the Drive tab to see them.
 5. Quit rFactor as usual. The launcher takes its files out of the game folder and puts your
    settings back. After a crash or a power cut, click **Restore original files**.
 

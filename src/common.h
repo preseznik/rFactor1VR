@@ -61,6 +61,8 @@ void DumpGameImage() noexcept;          // local analysis builds only (writes on
 #else
 inline void DumpGameImage() noexcept {} // published builds write no image of the game
 #endif
+void LoadSessionFile() noexcept;        // session_file.cpp (from DllMain): RF1VR_Session.env for a game Steam started
+bool SessionFromFile() noexcept;
 void StartEarlyWatch() noexcept;        // early_watch.cpp (from DllMain)
 void InstallViewWatch() noexcept;       // early_watch.cpp (Gate 4: views in traced frames)
 void AutoDriveTick(double secondsSinceFirstPresent) noexcept; // early_watch.cpp (render thread)
