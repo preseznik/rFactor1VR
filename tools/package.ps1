@@ -72,6 +72,8 @@ Write-Host "Packaging rFactor 1 VR $Version $Channel ($revision) into $output"
 $native = Join-Path $build 'native'
 Invoke-Checked 'Native Release build' { pwsh -NoProfile -File (Join-Path $root 'tools\build.ps1') -NativeOnly -Config Release -BuildDir $native }
 Copy-Item -LiteralPath (Join-Path $native 'bin\d3d9.dll') -Destination "$stage\renderer"
+# The launcher's 64-bit controller reader, built by the same build.ps1 run beside the renderer.
+Copy-Item -LiteralPath "$native-input\bin\driving_input.dll" -Destination $stage
 foreach ($required in @((Join-Path $openXr 'LICENSE'), (Join-Path $minHook 'LICENSE.txt'))) {
     if (-not (Test-Path -LiteralPath $required)) { throw "License file not found: $required" }
 }
@@ -81,7 +83,7 @@ $publish = Join-Path $build 'launcher'
 if (Test-Path -LiteralPath $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
 Invoke-Checked 'Launcher publish' {
     dotnet publish (Join-Path $root 'launcher\rFactor1VR.csproj') -c Release -o $publish --nologo -v q `
-        "-p:Version=$Version" "-p:ReleaseChannel=$Channel" "-p:BuildUtc=$builtUtc" "-p:BuildRevision=$revision" "-p:NativeBin=$native\bin"
+        "-p:Version=$Version" "-p:ReleaseChannel=$Channel" "-p:BuildUtc=$builtUtc" "-p:BuildRevision=$revision" "-p:NativeBin=$native\bin" "-p:InputBin=$native-input\bin"
 }
 Copy-Item -LiteralPath (Join-Path $publish 'rFactor1VR.exe') -Destination $stage
 $stamped = (Get-Item -LiteralPath "$stage\rFactor1VR.exe").VersionInfo.ProductVersion

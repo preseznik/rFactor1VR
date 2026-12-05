@@ -82,6 +82,11 @@ Config LoadConfig() {
     c.rearviewOnce = EnvNumber(L"RF1VR_REARVIEW_ONCE", 1) != 0;
     c.mirror = EnvNumber(L"RF1VR_MIRROR", 1) != 0;
     c.recenterKey = EnvNumber(L"RF1VR_RECENTER_KEY", VK_DELETE) & 0xFF;
+    c.recenterMods = EnvNumber(L"RF1VR_RECENTER_MODS", 1) & 7;
+    {
+        const DWORD length = GetEnvironmentVariableW(L"RF1VR_RECENTER_EVENT", c.recenterEvent, _countof(c.recenterEvent));
+        if(length >= _countof(c.recenterEvent) || wcsncmp(c.recenterEvent, L"Local\\rFactor1VR.", 17) != 0) c.recenterEvent[0] = 0;
+    }
     float seat[3]{};
     if(EnvFloats(L"RF1VR_SEAT_CM", seat, 3))
         for(int i = 0; i < 3; ++i) c.seat[i] = std::clamp(seat[i], -50.0f, 50.0f) / 100;
@@ -92,6 +97,7 @@ Config LoadConfig() {
         c.hudWidth = std::clamp(hud[2], 20.0f, 400.0f) / 100;
     }
     c.autoDrive = EnvNumber(L"RF1VR_AUTO_DRIVE", 0);
+    c.pointerCovered = EnvFlag(L"RF1VR_POINTER_COVERED");
     c.skipIntro = EnvFlag(L"RF1VR_SKIP_INTRO");
     c.startMode = EnvNumber(L"RF1VR_START", 0);
     if(c.startMode > 2) c.startMode = 0;

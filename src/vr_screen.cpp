@@ -81,6 +81,19 @@ struct State {
     XrPosef reference{{0, 0, 0, 1}, {0, 0, 0}}; // recentred head pose (yaw only) in LOCAL
     unsigned frames{}, lastStereo{}, copied{}, stereoFrames{}, hudFrames{};
     bool recenterHeld{}, recenterRequested{};
+    // The mouse pointer on the screen plane: the game draws its menus' pointer as the Windows
+    // cursor, which is never in the back buffer, so its image is drawn over the copied screen.
+    ComPtr<ID3D11VertexShader> cursorVs;
+    ComPtr<ID3D11PixelShader> cursorPs, cursorPsSrgb;
+    ComPtr<ID3D11SamplerState> cursorSampler;
+    ComPtr<ID3D11BlendState> cursorBlend;
+    ComPtr<ID3D11ShaderResourceView> cursorView; // premultiplied BGRA
+    HCURSOR cursorHandle{};
+    bool cursorFailed{};                         // this handle could not be converted
+    int cursorWidth{}, cursorHeight{}, cursorHotX{}, cursorHotY{};
+    bool cursorShown{};                          // this frame, on the screen plane
+    float cursorX{}, cursorY{}, cursorScale{1};  // top left and scale, in screen-plane pixels
+    unsigned cursorFrames{};
     // Per-stage time over the current 600-frame window (QPC ticks): outside our hook (the game),
     // copy + xrEndFrame, xrWaitFrame + xrBeginFrame + locate.
     LONGLONG lastExit{}, outside{}, ending{}, waiting{};
@@ -248,6 +261,21 @@ float4 psHudSrgb(float4 position : SV_Position) : SV_Target {
     float4 h = hud(position);
     return float4(h.a > 0 ? decode(h.rgb / h.a) * h.a : 0, h.a);
 }
+// The mouse pointer: the same triangle over a viewport the size of the pointer, sampling its
+// premultiplied image (blended ONE, INV_SRC_ALPHA).
+SamplerState pointer : register(s0);
+struct Uv { float4 position : SV_Position; float2 uv : TEXCOORD0; };
+Uv vsCursor(uint id : SV_VertexID) {
+    Uv o;
+    o.uv = float2((id << 1) & 2, id & 2);
+    o.position = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+    return o;
+}
+float4 psCursor(Uv i) : SV_Target { return source.Sample(pointer, i.uv); }
+float4 psCursorSrgb(Uv i) : SV_Target {
+    float4 c = source.Sample(pointer, i.uv);
+    return float4(c.a > 0 ? decode(c.rgb / c.a) * c.a : 0, c.a);
+}
 )";
 
 bool CompileBlit() {
@@ -258,16 +286,39 @@ bool CompileBlit() {
         if(FAILED(hr)) Log("VR: shader %s failed: %s", entry, errors ? static_cast<const char*>(errors->GetBufferPointer()) : "?");
         return SUCCEEDED(hr);
     };
-    ComPtr<ID3DBlob> vs, ps, psSrgb, hud, hudSrgb;
+    ComPtr<ID3DBlob> vs, ps, psSrgb, hud, hudSrgb, cursorVs, cursorPs, cursorPsSrgb;
     if(!compile("vs", "vs_5_0", vs) || !compile("ps", "ps_5_0", ps) || !compile("psSrgb", "ps_5_0", psSrgb) ||
-       !compile("psHud", "ps_5_0", hud) || !compile("psHudSrgb", "ps_5_0", hudSrgb))
+       !compile("psHud", "ps_5_0", hud) || !compile("psHudSrgb", "ps_5_0", hudSrgb) ||
+       !compile("vsCursor", "vs_5_0", cursorVs) || !compile("psCursor", "ps_5_0", cursorPs) ||
+       !compile("psCursorSrgb", "ps_5_0", cursorPsSrgb))
         return false;
     auto pixel = [](ComPtr<ID3DBlob>& code, ComPtr<ID3D11PixelShader>& shader, const char* what) {
         return CheckHr(s.d3d11->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader), what);
     };
-    return CheckHr(s.d3d11->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &s.blitVs), "blit VS") &&
-           pixel(ps, s.blitPs, "blit PS") && pixel(psSrgb, s.blitPsSrgb, "blit PS sRGB") && pixel(hud, s.hudPs, "HUD PS") &&
-           pixel(hudSrgb, s.hudPsSrgb, "HUD PS sRGB");
+    if(!CheckHr(s.d3d11->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &s.blitVs), "blit VS") ||
+       !pixel(ps, s.blitPs, "blit PS") || !pixel(psSrgb, s.blitPsSrgb, "blit PS sRGB") || !pixel(hud, s.hudPs, "HUD PS") ||
+       !pixel(hudSrgb, s.hudPsSrgb, "HUD PS sRGB"))
+        return false;
+    // The pointer is optional: without it the screen still works.
+    D3D11_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampler.MaxLOD = D3D11_FLOAT32_MAX;
+    D3D11_BLEND_DESC blend{};
+    blend.RenderTarget[0].BlendEnable = TRUE;
+    blend.RenderTarget[0].SrcBlend = blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    blend.RenderTarget[0].DestBlend = blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    blend.RenderTarget[0].BlendOp = blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN |
+                                                  D3D11_COLOR_WRITE_ENABLE_BLUE; // the screen stays opaque
+    if(!CheckHr(s.d3d11->CreateVertexShader(cursorVs->GetBufferPointer(), cursorVs->GetBufferSize(), nullptr, &s.cursorVs), "pointer VS") ||
+       !pixel(cursorPs, s.cursorPs, "pointer PS") || !pixel(cursorPsSrgb, s.cursorPsSrgb, "pointer PS sRGB") ||
+       !CheckHr(s.d3d11->CreateSamplerState(&sampler, &s.cursorSampler), "pointer sampler") ||
+       !CheckHr(s.d3d11->CreateBlendState(&blend, &s.cursorBlend), "pointer blend state")) {
+        s.cursorVs.Reset();
+        Log("VR: no mouse pointer on the screen");
+    }
+    return true;
 }
 
 bool PrepareSession() {
@@ -405,6 +456,22 @@ void Blit(Plane& plane, uint32_t index) {
     ID3D11ShaderResourceView* view = plane.view.Get();
     s.context->PSSetShaderResources(0, 1, &view);
     s.context->Draw(3, 0);
+    if(&plane == &s.screen && s.cursorShown && s.cursorView && s.cursorVs) {
+        const D3D11_VIEWPORT pointer{s.cursorX, s.cursorY, float(s.cursorWidth) * s.cursorScale,
+                                     float(s.cursorHeight) * s.cursorScale, 0, 1};
+        s.context->RSSetViewports(1, &pointer);
+        s.context->OMSetBlendState(s.cursorBlend.Get(), nullptr, 0xffffffff);
+        s.context->VSSetShader(s.cursorVs.Get(), nullptr, 0);
+        s.context->PSSetShader((plane.decodeSrgb ? s.cursorPsSrgb : s.cursorPs).Get(), nullptr, 0);
+        ID3D11ShaderResourceView* image = s.cursorView.Get();
+        ID3D11SamplerState* sampler = s.cursorSampler.Get();
+        s.context->PSSetShaderResources(0, 1, &image);
+        s.context->PSSetSamplers(0, 1, &sampler);
+        s.context->Draw(3, 0);
+        s.context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        if(!s.cursorFrames++) Log("VR: first mouse pointer drawn (%dx%d at %.0f,%.0f, scale %.2f)", s.cursorWidth,
+                                  s.cursorHeight, s.cursorX, s.cursorY, s.cursorScale);
+    }
     ID3D11ShaderResourceView* none = nullptr;
     s.context->PSSetShaderResources(0, 1, &none); // the shared texture is written again next frame
     s.context->OMSetRenderTargets(0, nullptr, nullptr);
@@ -518,8 +585,118 @@ void MirrorLeftEye(IDirect3DDevice9* device) {
     device->StretchRect(eye.surface.Get(), &source, back.Get(), nullptr, D3DTEXF_LINEAR);
 }
 
+// The cursor's image as premultiplied BGRA: drawn by Windows over black (colour * alpha) and over
+// white (colour * alpha + 1 - alpha), so alpha = 1 - (white - black) and the colour is the black
+// result. Inverting pixels (white on black, black on white) come out opaque white.
+bool UpdateCursorImage(HCURSOR handle) {
+    if(handle == s.cursorHandle) return s.cursorView && !s.cursorFailed;
+    s.cursorHandle = handle;
+    s.cursorView.Reset();
+    s.cursorFailed = true;
+    ICONINFO info{};
+    if(!GetIconInfo(handle, &info)) return false;
+    BITMAP bitmap{};
+    int width = 0, height = 0;
+    if(info.hbmColor && GetObjectW(info.hbmColor, sizeof bitmap, &bitmap)) { width = bitmap.bmWidth; height = bitmap.bmHeight; }
+    else if(info.hbmMask && GetObjectW(info.hbmMask, sizeof bitmap, &bitmap)) { width = bitmap.bmWidth; height = bitmap.bmHeight / 2; }
+    if(info.hbmColor) DeleteObject(info.hbmColor);
+    if(info.hbmMask) DeleteObject(info.hbmMask);
+    if(width <= 0 || height <= 0 || width > 256 || height > 256) return false;
+    BITMAPINFO header{};
+    header.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+    const HDC screen = GetDC(nullptr);
+    const HDC dc = CreateCompatibleDC(screen);
+    ReleaseDC(nullptr, screen);
+    void* bits[2]{};
+    HBITMAP targets[2]{};
+    const size_t count = size_t(width) * size_t(height);
+    std::vector<uint32_t> pixels;
+    for(int i = 0; i < 2; ++i) targets[i] = CreateDIBSection(dc, &header, DIB_RGB_COLORS, &bits[i], nullptr, 0);
+    if(dc && targets[0] && targets[1]) {
+        for(int i = 0; i < 2; ++i) {
+            const HGDIOBJ old = SelectObject(dc, targets[i]);
+            memset(bits[i], i ? 0xFF : 0x00, count * 4);
+            DrawIconEx(dc, 0, 0, handle, width, height, 0, nullptr, DI_NORMAL);
+            GdiFlush();
+            SelectObject(dc, old);
+        }
+        const auto* black = static_cast<const uint8_t*>(bits[0]);
+        const auto* white = static_cast<const uint8_t*>(bits[1]);
+        pixels.resize(count);
+        for(size_t p = 0; p < count; ++p) {
+            const int alpha = std::clamp(255 - (int(white[p * 4 + 1]) - int(black[p * 4 + 1])), 0, 255);
+            uint32_t value = uint32_t(alpha) << 24;
+            for(int c = 0; c < 3; ++c) value |= uint32_t((std::min)(int(black[p * 4 + c]), alpha)) << (8 * c);
+            pixels[p] = value;
+        }
+    }
+    for(HBITMAP target : targets)
+        if(target) DeleteObject(target);
+    if(dc) DeleteDC(dc);
+    if(pixels.empty()) return false;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = UINT(width);
+    desc.Height = UINT(height);
+    desc.MipLevels = desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    const D3D11_SUBRESOURCE_DATA data{pixels.data(), UINT(width) * 4, 0};
+    ComPtr<ID3D11Texture2D> texture;
+    if(!CheckHr(s.d3d11->CreateTexture2D(&desc, &data, &texture), "pointer texture") ||
+       !CheckHr(s.d3d11->CreateShaderResourceView(texture.Get(), nullptr, &s.cursorView), "pointer view"))
+        return false;
+    s.cursorWidth = width;
+    s.cursorHeight = height;
+    s.cursorHotX = int(info.xHotspot);
+    s.cursorHotY = int(info.yHotspot);
+    s.cursorFailed = false;
+    return true;
+}
+
+// Where the mouse pointer goes on the screen plane this frame: shown only while Windows shows the
+// cursor over the game window's client area (the game hides it while driving), scaled from the
+// window's client area to the back buffer the plane holds.
+// Returns why it is not shown (nullptr: shown); each change is logged, to see the pointer come and go.
+const char* PlaceCursor() {
+    const HWND window = GameWindow();
+    if(!window || !s.cursorVs || !s.screen.width || !s.screen.height) return "no window or pointer shader";
+    CURSORINFO info{sizeof info};
+    if(!GetCursorInfo(&info)) return "no cursor information";
+    if(!(info.flags & CURSOR_SHOWING) || !info.hCursor) return "Windows hides the pointer";
+    // Over another program's window it is not the game's pointer (the game's own child windows,
+    // such as CUBERealtime, count as the game's).
+    const HWND over = WindowFromPoint(info.ptScreenPos);
+    if((!over || GetAncestor(over, GA_ROOT) != GetAncestor(window, GA_ROOT)) && !GetConfig().pointerCovered) return "over another window";
+    POINT point = info.ptScreenPos;
+    RECT client{};
+    if(!ScreenToClient(window, &point) || !GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0) return "no client area";
+    if(point.x < 0 || point.y < 0 || point.x >= client.right || point.y >= client.bottom) return "outside the game window";
+    if(!UpdateCursorImage(info.hCursor)) return "pointer image not converted";
+    const float scaleX = float(s.screen.width) / float(client.right), scaleY = float(s.screen.height) / float(client.bottom);
+    s.cursorScale = (scaleX + scaleY) / 2;
+    s.cursorX = float(point.x) * scaleX - float(s.cursorHotX) * s.cursorScale;
+    s.cursorY = float(point.y) * scaleY - float(s.cursorHotY) * s.cursorScale;
+    return nullptr;
+}
+
+void UpdateCursor() {
+    static const char* last = "";
+    static unsigned changes{};
+    const char* why = PlaceCursor();
+    s.cursorShown = why == nullptr;
+    const char* now = why ? why : "shown";
+    if(now != last && ++changes <= 40) {
+        if(why) Log("VR: mouse pointer %s", now);
+        else Log("VR: mouse pointer shown at %.0f,%.0f of %ux%u", s.cursorX, s.cursorY, s.screen.width, s.screen.height);
+    }
+    last = now;
+}
+
 bool CopyScreen(IDirect3DDevice9* device) {
     if(!StageBackBuffer(device, s.screen)) return false;
+    UpdateCursor();
     Plane* planes[] = {&s.screen};
     return CopyPlanes(planes, 1);
 }
@@ -587,18 +764,37 @@ void Recenter() {
         s.head.position.z, yaw * 57.2958f, s.frames);
 }
 
-// Ctrl + RF1VR_RECENTER_KEY while the game window has focus: recentre the cockpit (next stereo
-// frame) or the flat screen (now).
+// The recentre shortcut (RF1VR_RECENTER_KEY with exactly the RF1VR_RECENTER_MODS modifiers) while
+// the game window has focus, or the launcher's controller button (RF1VR_RECENTER_EVENT, any time):
+// recentre the cockpit (next stereo frame) or the flat screen (now).
+bool RecenterButtonPressed() {
+    const wchar_t* name = GetConfig().recenterEvent;
+    if(!name[0]) return false;
+    static HANDLE event{};
+    static unsigned retry{};
+    if(!event) {
+        if(retry && --retry) return false;
+        event = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, name);
+        if(!event) { retry = 90; return false; } // the launcher creates it before rFactor starts; look again in a while
+        Log("VR: controller recentre button watched by the launcher");
+    }
+    return WaitForSingleObject(event, 0) == WAIT_OBJECT_0; // auto-reset: one press, one recentre
+}
+
 void PollRecenterKey() {
-    const unsigned key = GetConfig().recenterKey;
-    if(!key) return;
-    DWORD process = 0;
-    const HWND foreground = GetForegroundWindow();
-    if(foreground) GetWindowThreadProcessId(foreground, &process);
-    const bool held = process == GetCurrentProcessId() && (GetAsyncKeyState(int(key)) & 0x8000) &&
-                      (GetAsyncKeyState(VK_CONTROL) & 0x8000);
-    if(held && !s.recenterHeld) {
-        Log("VR: recentre key");
+    const Config& config = GetConfig();
+    bool held = false;
+    if(config.recenterKey) {
+        DWORD process = 0;
+        const HWND foreground = GetForegroundWindow();
+        if(foreground) GetWindowThreadProcessId(foreground, &process);
+        const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+        const unsigned mods = (down(VK_CONTROL) ? 1u : 0u) | (down(VK_MENU) ? 2u : 0u) | (down(VK_SHIFT) ? 4u : 0u);
+        held = process == GetCurrentProcessId() && down(int(config.recenterKey)) && mods == config.recenterMods;
+    }
+    const bool button = RecenterButtonPressed();
+    if((held && !s.recenterHeld) || button) {
+        Log("VR: recentre %s", button ? "button" : "key");
         s.recenterRequested = true;
         if(s.lastStereo + 1 != s.frames) PlaceScreen(); // not in the cockpit
     }

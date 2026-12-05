@@ -486,7 +486,7 @@ HRESULT STDMETHODCALLTYPE HookCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEV
     }
     InterlockedIncrement(&GetCounters().deviceCreates);
     Log("CreateDevice -> %08lx device %p", hr, out ? static_cast<void*>(*out) : nullptr);
-    if(SUCCEEDED(hr)) KeepWindowActive(focus ? focus : (p ? p->hDeviceWindow : nullptr));
+    if(SUCCEEDED(hr)) WatchGameWindow(focus ? focus : (p ? p->hDeviceWindow : nullptr));
     if(SUCCEEDED(hr) && out && *out) {
         IUnknown* on12 = nullptr;
         if(SUCCEEDED((*out)->QueryInterface(IID_IDirect3DDevice9On12, reinterpret_cast<void**>(&on12)))) {

@@ -21,6 +21,8 @@
     <PublishTrimmed>false</PublishTrimmed>
     <!-- The native build's output folder; tools/package.ps1 passes its Release build. -->
     <NativeBin Condition="'$(NativeBin)' == ''">..\build\native\bin</NativeBin>
+    <!-- The 64-bit controller reader (input/, tools/build.ps1). -->
+    <InputBin Condition="'$(InputBin)' == ''">$(NativeBin)\..\..\native-input\bin</InputBin>
   </PropertyGroup>
   <ItemGroup>
     <!-- RAR (4 and 5), 7z and zip mod archives (MIT; its license text ships in licenses\SharpCompress). -->
@@ -34,5 +36,7 @@
     <EmbeddedResource Include="assets\logo.ico" LogicalName="RFactor1VR.logo.ico" />
     <!-- The d3d9.dll proxy (native build, tools/build.ps1), staged into the game folder per session. -->
     <Content Condition="Exists('$(NativeBin)\d3d9.dll')" Include="$(NativeBin)\d3d9.dll" Link="renderer\d3d9.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- Reads controllers for the Controls tab and the controller recentre button (DrivingInput.cs). -->
+    <Content Condition="Exists('$(InputBin)\driving_input.dll')" Include="$(InputBin)\driving_input.dll" Link="driving_input.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 </Project>

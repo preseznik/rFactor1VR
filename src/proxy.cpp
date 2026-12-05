@@ -54,8 +54,9 @@ static void OnGameCodeReady() {
         unsigned(host.textEnd));
     Log("config vr=%d on12=%d skipIntro=%d start=%u dump=%d traceFrame=%u x%u shots=%u log=%ls", config.vr, config.on12,
         config.skipIntro, config.startMode, config.dumpImage, config.traceFrame, config.traceFrames, config.shotCount, config.logDir);
-    Log("config seat (%.2f %.2f %.2f) m, hud %.2f m ahead, %.2f m down, %.2f m wide; recenter key %02x, mirrors once %d, shadows once %d",
+    Log("config seat (%.2f %.2f %.2f) m, hud %.2f m ahead, %.2f m down, %.2f m wide; recenter key %02x mods %u%s, mirrors once %d, shadows once %d",
         config.seat[0], config.seat[1], config.seat[2], config.hudDistance, config.hudDrop, config.hudWidth, config.recenterKey,
+        config.recenterMods, config.recenterEvent[0] ? " + controller button" : "",
         config.rearviewOnce, config.shadowsOnce);
     wchar_t command[1024]{};
     lstrcpynW(command, GetCommandLineW(), 1024);
@@ -78,6 +79,7 @@ static void OnGameCodeReady() {
     if(config.raceWatch) InstallRaceWatch();
     if(config.autoDrive) InstallAutoDrive();
     InstallGameStart();
+    InstallGameClose();
     if(config.traceFrame || config.traceSecond || config.stereoTest || config.vr) InstallViewWatch();
     stereo::Install();
     LogFlush();

@@ -36,10 +36,10 @@ The portable ZIP works the same way: extract it into your rFactor folder and run
 
 ## In VR
 
-- The menus and loading screens appear on a screen in front of you. In the car, the cockpit is in
-  stereo and the HUD floats in front of you.
-- **Recentre** with **Ctrl+Delete**, or the key set under **VR → In the cockpit**. The view is also
-  recentred each time you get into the car.
+- The menus and loading screens appear on a screen in front of you, with the mouse pointer. In the
+  car, the cockpit is in stereo and the HUD floats in front of you.
+- **Recentre** with **Ctrl+Delete**, or the shortcut or controller button set under **Controls →
+  Recentre in VR**. The view is also recentred each time you get into the car.
 - **VR → In the cockpit → Turn off head movement, look-ahead and vibration** (recommended) sets the
   profile's head physics for VR sessions only; your own values come back after the session.
 - **VR → Mirrors and shadows** sets the mirrors for VR sessions. Drawing mirrors and shadows once per
@@ -47,6 +47,34 @@ The portable ZIP works the same way: extract it into your rFactor folder and run
 - **VR → Seat and HUD for this mod** moves your seat and the HUD for the mod picked on the Drive tab,
   or only for its car. A car's values win over its mod's.
 - **VR → Headset → VR runtime** picks this PC's default 32-bit OpenXR runtime, VDXR or SteamVR.
+
+## Controls
+
+Set up your wheel, pedals and buttons on the **Controls** tab before you put the headset on.
+
+- **Recentre in VR**: click the box and press a shortcut (Ctrl, Alt or Shift with a key), and/or
+  **Bind…** a controller or wheel button. The button works even when the game window is not in
+  front.
+- **Driving controls → Use the launcher's bindings** binds rFactor's controls from the launcher,
+  for Launch VR or for both Launch VR and Launch:
+  - **Binding wizard…** asks for the essentials one by one (steering, pedals, gears), then the
+    H-pattern, pit menu, car, driving aids and session controls; skip what you do not use.
+  - **Edit bindings…** lists all of rFactor's controls with the launcher's binding next to the
+    profile's. **Bind…** takes a controller input, **Key…** a key, and **Axis settings…** an
+    axis's rest position, dead zone and sensitivity. Start from one of rFactor's presets or copy
+    the profile's bindings, and **Save…** or **Load…** sets of bindings.
+  - **Live input…** shows what each controller sends, named as rFactor names it (JOY1 X axis −,
+    JOY2 Button 5), and tests force feedback.
+
+  Controls you do not bind keep the profile's, as set in rFactor's own Controls menu. Controllers
+  are found by name at each launch, so it does not matter which one rFactor numbers JOY1. rFactor
+  reads at most six controllers.
+- **Steering and force feedback → Use these steering and force-feedback settings** sets the wheel
+  rotation (match your wheel's driver software), speed-sensitive steering and the force feedback.
+
+The bindings and settings go into the profile's controller file for the session only and are put
+back when rFactor closes. A change you make in rFactor's own Controls menu during the session is
+kept.
 
 ## Mods
 
@@ -78,8 +106,8 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 
 ## Building
 
-`tools/build.ps1` builds the 32-bit renderer (`d3d9.dll`, MSVC x86 with CMake and Ninja) and the
-launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
+`tools/build.ps1` builds the 32-bit renderer (`d3d9.dll`, MSVC x86 with CMake and Ninja), the
+launcher's 64-bit controller reader (`driving_input.dll`, DirectInput) and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 `tools/package.ps1 -Version 0.1.0` builds both from committed source and writes the installer
 (Inno Setup 7), the portable ZIP and `SHA256SUMS.txt` to `artifacts/packages`.
 

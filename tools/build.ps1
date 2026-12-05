@@ -31,6 +31,24 @@ $batchPath = Join-Path (Split-Path $BuildDir -Parent) 'native-build.cmd'
 [IO.File]::WriteAllText($batchPath, $batch, [Text.Encoding]::ASCII)
 & $env:ComSpec /d /c $batchPath
 if ($LASTEXITCODE) { throw 'Native build failed.' }
+
+# The launcher's controller reader (input/, driving_input.dll) is 64-bit like the launcher: its own
+# CMake tree beside the renderer's (build/native -> build/native-input).
+$inputDir = "$BuildDir-input"
+$inputBatch = @"
+@echo off
+call "$vs\VC\Auxiliary\Build\vcvars64.bat" >nul
+if errorlevel 1 exit /b 1
+"$cmake" -S "$root\input" -B "$inputDir" -G Ninja -DCMAKE_MAKE_PROGRAM="$ninja" -DCMAKE_BUILD_TYPE=$Config
+if errorlevel 1 exit /b 1
+"$cmake" --build "$inputDir" --parallel 8
+exit /b %errorlevel%
+"@
+$inputBatchPath = Join-Path (Split-Path $BuildDir -Parent) 'input-build.cmd'
+[IO.File]::WriteAllText($inputBatchPath, $inputBatch, [Text.Encoding]::ASCII)
+& $env:ComSpec /d /c $inputBatchPath
+if ($LASTEXITCODE) { throw 'Controller reader build failed.' }
+
 $launcher = Join-Path $root 'launcher/rFactor1VR.csproj'
 if (!$NativeOnly -and (Test-Path -LiteralPath $launcher)) {
     & dotnet build $launcher -c Release --nologo

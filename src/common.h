@@ -24,6 +24,7 @@ struct Config {
     unsigned shotSecondCount{};
     unsigned stereoTest{};  // RF1VR_STEREO_TEST=1|2: Gates 4-5 harness (render the scene twice: same / separated eyes)
     unsigned autoDrive{};   // RF1VR_AUTO_DRIVE=N: N s after the first present, once at the track, press Race (dev tests)
+    bool pointerCovered{};  // RF1VR_POINTER_COVERED=1: draw the mouse pointer over the game window even where another window covers it (dev tests)
     bool skipIntro{};       // RF1VR_SKIP_INTRO=1: no intro videos (Steam 1.255)
     unsigned startMode{};   // RF1VR_START=1|2: from the main menu straight into the car, alone (1) or in a quick race (2)
     bool raceWatch{};       // RF1VR_RACE_WATCH=1: log AIW loads and failed game file opens (Steam 1.255)
@@ -31,7 +32,9 @@ struct Config {
     bool shadowsOnce{true}; // RF1VR_SHADOWS_ONCE (default 1): stereo draws the shadow maps in the first eye only
     bool rearviewOnce{true}; // RF1VR_REARVIEW_ONCE (default 1): stereo draws the rear-view mirror in the first eye only
     bool mirror{true};      // RF1VR_MIRROR (default 1): the game window shows the left eye in the cockpit
-    unsigned recenterKey{}; // RF1VR_RECENTER_KEY: virtual-key code pressed with Ctrl to recentre (default VK_DELETE, 0 = none)
+    unsigned recenterKey{}; // RF1VR_RECENTER_KEY: virtual-key code that recentres (default VK_DELETE, 0 = none)
+    unsigned recenterMods{1}; // RF1VR_RECENTER_MODS: modifiers held with it, exactly: Ctrl 1, Alt 2, Shift 4 (default Ctrl)
+    wchar_t recenterEvent[64]{}; // RF1VR_RECENTER_EVENT: a named event the launcher signals for its controller button
     float seat[3]{};        // RF1VR_SEAT_CM=right,up,forward: eyepoint offset in the cockpit, centimetres (launcher preset)
     float hudDistance{1.2f}, hudDrop{0.05f}, hudWidth{1.2f}; // RF1VR_HUD_CM=distance,drop,width (centimetres)
     unsigned traceSecond{}; // RF1VR_TRACE_SECOND=N: trace RF1VR_TRACE_COUNT frames from the first present after N s
@@ -74,7 +77,9 @@ void InstallGameStart() noexcept;       // game_start.cpp (RF1VR_SKIP_INTRO, RF1
 void GameStartTick() noexcept;          // game_start.cpp (render thread, every present)
 void InstallRaceWatch() noexcept;       // early_watch.cpp (auto-race diagnostics, RF1VR_RACE_WATCH=1)
 void InstallD3DXHooks() noexcept;       // d3dx_hooks.cpp
-void KeepWindowActive(HWND window) noexcept; // window_focus.cpp (subclass the game window, keepActive only)
+void InstallGameClose() noexcept;       // window_focus.cpp (Alt+F4 / X quit through the game's own shutdown)
+void WatchGameWindow(HWND window) noexcept; // window_focus.cpp (subclass the game window: closing, keepActive)
+HWND GameWindow() noexcept;             // window_focus.cpp: the game window (the device's focus window), or null
 void WatchDirect3D(IDirect3D9* d3d) noexcept;            // resource_watch.cpp: CheckDeviceFormat answers
 void WatchDeviceResources(IDirect3DDevice9* device) noexcept; // resource_watch.cpp: failed Create* calls
 void WatchD3DXTextures() noexcept;                       // resource_watch.cpp: failed D3DX texture loads

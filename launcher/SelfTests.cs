@@ -31,6 +31,7 @@ internal static class SelfTests
             Presets();
             ModCatalogTests.Run(Directory.CreateDirectory(Path.Combine(data, "catalog")).FullName, (condition, detail) => Check(condition, detail));
             ModArchiveTests.Run(Directory.CreateDirectory(Path.Combine(data, "archives")).FullName, (condition, detail) => Check(condition, detail));
+            ControlsTests.Run(Directory.CreateDirectory(Path.Combine(data, "controls")).FullName, (condition, detail) => Check(condition, detail), game is null ? null : Installations.Normalize(game));
             ApplicationConfiguration.Initialize();
             Application.SetColorMode(SystemColorMode.System);
             Window(output);
@@ -245,6 +246,11 @@ internal static class SelfTests
             Application.DoEvents();
             Check(form.SectionHeaders.Count >= 10, "every page has collapsible sections");
             Check(form.SectionHeaders.Select(h => h.Title).Distinct().Count() == form.SectionHeaders.Count, "section titles are unique (they key the remembered state)");
+            Check(form.Tabs.TabPages.Cast<TabPage>().Select(p => p.Text).SequenceEqual(["Drive", "Mods", "VR", "Controls", "Advanced", "Logs"]) &&
+                  new[] { "Recentre in VR", "Driving controls", "Steering and force feedback" }.All(t => form.SectionHeaders.Any(h => h.Title == t)),
+                "the Controls tab follows VR, with collapsible Recentre, Driving controls and Steering sections");
+            Check(form.Controls.Find("RecenterShortcut", true).FirstOrDefault() is ShortcutBox { Text: "Ctrl+Delete" } && form.Controls.Find("RecenterKey", true).Length == 0,
+                "the recentre shortcut moved to the Controls tab (Ctrl+Delete by default)");
             foreach (TabPage page in form.Tabs.TabPages)
             {
                 form.Tabs.SelectedTab = page;
@@ -308,12 +314,28 @@ internal static class SelfTests
         Check(Find<ListView>("ModList").Items.Count == content.ModRows.Count(), "the Mods tab lists the install's mods");
         foreach (TabPage page in form.Tabs.TabPages)
         {
-            if (page.Text is not ("Drive" or "Mods" or "VR")) continue;
+            if (page.Text is not ("Drive" or "Mods" or "VR" or "Controls")) continue;
             form.Tabs.SelectedTab = page;
             Application.DoEvents();
             using var bitmap = new Bitmap(form.Width, form.Height);
             form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
             bitmap.Save(Path.Combine(output, $"install-{page.Text.ToLowerInvariant()}.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        var profileName = Find<ComboBox>("Profile").SelectedItem is Option { Value: var chosen } ? chosen : profile;
+        var controllerFile = profileName is null ? null : DrivingControls.ControllerFilePath(game, profileName);
+        if (controllerFile is not null)
+        {
+            var range = DrivingControls.ReadNumber(GameTextFile.Load(controllerFile), "Steering Wheel Range");
+            Check(range is not null && Find<NumericUpDown>("WheelRange").Value == range && !Find<NumericUpDown>("WheelRange").Enabled,
+                "the Controls tab shows the profile's wheel range until its own settings are turned on");
+            using var bindings = new DrivingControlsForm(new DrivingControls(), ControlsContext.Load(game, profileName));
+            bindings.Show();
+            var rows = (ListView)bindings.Controls.Find("BindingRows", true).Single();
+            var accelerate = rows.Items.Cast<ListViewItem>().First(r => r.Text == "Accelerate");
+            var expected = ControllerCodes.Describe(DrivingControls.ProfileBindings(GameTextFile.Load(controllerFile))["Accelerate"]);
+            Check(rows.Items.Count == DrivingControls.Actions.Length && accelerate.SubItems[2].Text == expected && accelerate.SubItems[1].Text == "—",
+                $"the bindings list shows every control with the profile's binding ({accelerate.SubItems[2].Text})");
+            bindings.Close();
         }
         form.Close();
     }

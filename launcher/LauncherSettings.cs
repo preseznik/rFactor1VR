@@ -8,7 +8,8 @@ namespace RFactor1VR;
 internal sealed record InstallChoice(string Folder, string? Profile = null, string? Mod = null, string? Car = null, string? Track = null);
 
 // Launcher choices, saved by Save settings or a launch (settings.json in the data folder).
-// RecenterKey: the virtual-key code pressed with Ctrl to recentre in VR (0x2E = Delete).
+// RecenterKey / RecenterModifiers: the shortcut that recentres in VR (virtual-key code, 0 for none; Ctrl 1,
+// Alt 2, Shift 4: Ctrl+Delete by default). RecenterButton: a controller button that recentres too.
 // Mirrors: the game's Rearview setting for VR sessions (0 off, 1 centre and side, 2 centre, 3 side).
 // SkipIntro: no intro videos (the ISI logo, the mod's film, the pre-game film) for every launch.
 // Start: where a launch begins (StartModes): the main menu, or straight in the car on the chosen track,
@@ -27,12 +28,22 @@ internal sealed record Choices(
     bool VrComfort = true,
     bool DiagnosticLogging = false,
     bool SkipIntro = true,
-    string Start = StartModes.Practice)
+    string Start = StartModes.Practice,
+    int RecenterModifiers = RecenterShortcut.Ctrl,
+    DrivingBinding? RecenterButton = null)
 {
     public const int DefaultRecenterKey = 0x2E;
-    public static readonly (int Key, string Label)[] RecenterKeys =
-        [(0x2E, "Ctrl+Delete"), (0x24, "Ctrl+Home"), (0x23, "Ctrl+End"), (0x2D, "Ctrl+Insert"), (0x79, "Ctrl+F10"), (0, "None")];
     public static readonly string[] MirrorLabels = ["Off", "Centre and side", "Centre only", "Side only"];
+
+    private bool ValidButton
+    {
+        get
+        {
+            if (RecenterButton is null) return true;
+            try { DeviceRecenter.Validate(RecenterButton); return true; }
+            catch (IOException) { return false; }
+        }
+    }
 
     [JsonIgnore] public IReadOnlyList<string> Added => AddedInstalls ?? [];
 
@@ -44,7 +55,7 @@ internal sealed record Choices(
         Selections = [.. (Selections ?? []).Where(s => !s.Folder.Equals(choice.Folder, StringComparison.OrdinalIgnoreCase)), choice],
     };
 
-    [JsonIgnore] public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterKeys.Any(k => k.Key == RecenterKey) && Mirrors is >= 0 and <= 3 && StartModes.Valid(Start);
+    [JsonIgnore] public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterShortcut.Valid(RecenterKey, RecenterModifiers) && ValidButton && Mirrors is >= 0 and <= 3 && StartModes.Valid(Start);
 }
 
 internal static class LauncherSettings

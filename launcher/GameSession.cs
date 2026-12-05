@@ -10,6 +10,9 @@ namespace RFactor1VR;
 // the game's menus); CareerFile/CareerVehicle the per-mod career file's vehicle (same).
 // QuickRfmName/QuickRfm: a launcher-owned mod file for loose content, removed after the session
 // together with the selection that points at it (put back as it was).
+// RecenterKey / RecenterModifiers / RecenterButton: the Controls tab's recentre shortcut and button (VR).
+// Driving: the Controls tab's bindings and steering settings, when they apply to this launch: written
+// into the profile's controller file for the session only.
 internal sealed record SessionRequest(
     string Game,
     string Profile,
@@ -29,7 +32,10 @@ internal sealed record SessionRequest(
     bool DiagnosticLogging = false,
     Dictionary<string, string>? ProxyEnvironment = null,
     bool SkipIntro = true,
-    string Start = StartModes.Practice);
+    string Start = StartModes.Practice,
+    int RecenterModifiers = RecenterShortcut.Ctrl,
+    DrivingBinding? RecenterButton = null,
+    DrivingControls? Driving = null);
 
 // The supervisor's progress for the launcher window (status.json beside the journal).
 internal sealed record SessionStatus(string State, string Message, int ProcessId, DateTime UpdatedUtc, string? LogFolder)
@@ -170,7 +176,7 @@ internal static class GameSession
         var logFolder = Path.Combine(Installations.LogDirectory, $"{DateTime.Now:yyyyMMdd-HHmmss}-{(request.Vr ? "vr" : "flat")}");
         Directory.CreateDirectory(logFolder);
         using var log = new StreamWriter(Path.Combine(logFolder, "launcher.log"), false, new UTF8Encoding(false)) { AutoFlush = true };
-        void Note(string text) => log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {text}");
+        void Note(string text) { lock (log) log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {text}"); } // the recentre watcher notes from its thread
         Note($"rFactor 1 VR {BuildInfo.Version} ({BuildInfo.Channel}), session for {game}, profile {request.Profile}, {(request.Vr ? "VR" : "desktop")}");
         try
         {
@@ -185,13 +191,19 @@ internal static class GameSession
             var journal = new SessionJournal(SessionJournal.CurrentVersion, game, DateTime.UtcNow, request.Vr, request.Profile,
                 SessionJournal.Staging, 0, logFolder, [], [], []);
             journal.Save();
-            var start = Stage(request, journal, proxy, logFolder, Note);
+            var warnings = new List<string>();
+            var start = Stage(request, journal, proxy, logFolder, Note, warnings);
+            // A controller button that recentres: watched here, signalled to the renderer (RF1VR_RECENTER_EVENT).
+            using var recenterRequest = request.Vr && request.RecenterButton is not null
+                ? new EventWaitHandle(false, EventResetMode.AutoReset, DeviceRecenter.EventName(Environment.ProcessId)) : null;
+            using var recenterWatch = recenterRequest is not null ? DeviceRecenter.Watch(request.RecenterButton!, recenterRequest, Note) : null;
+            var runningMessage = (request.Vr ? "rFactor is running in VR." : "rFactor is running.") + (warnings.Count > 0 ? " " + string.Join(" ", warnings) : "");
             using var process = Process.Start(start) ?? throw new IOException("rFactor did not start.");
             var running = Stopwatch.StartNew();
             journal = journal with { State = SessionJournal.Running, ProcessId = process.Id };
             journal.Save();
             Note($"Started {start.FileName} {string.Join(' ', start.ArgumentList)} as process {process.Id}.");
-            Report(game, SessionStatus.Running, request.Vr ? "rFactor is running in VR." : "rFactor is running.", process.Id, logFolder);
+            Report(game, SessionStatus.Running, runningMessage, process.Id, logFolder);
             process.WaitForExit();
             Note($"rFactor exited with code {process.ExitCode}.");
             if (running.Elapsed < HandOffWindow)
@@ -279,7 +291,7 @@ internal static class GameSession
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return ""; }
     }
 
-    private static ProcessStartInfo Stage(SessionRequest request, SessionJournal journal, string? proxy, string logFolder, Action<string> note)
+    private static ProcessStartInfo Stage(SessionRequest request, SessionJournal journal, string? proxy, string logFolder, Action<string> note, List<string> warnings)
     {
         var game = request.Game;
         var playerRelative = Path.Combine("UserData", request.Profile, request.Profile + ".PLR");
@@ -353,6 +365,10 @@ internal static class GameSession
             }
         }
 
+        // The Controls tab: bindings and steering, in the profile's controller file for this session.
+        if (request.Driving is { } driving && driving.AppliesTo(request.Vr))
+            ApplyControls(request, driving, journal, note, warnings, driving.Enabled && driving.Bindings.Any(b => b.Controller) ? DrivingInput.Connected() : []);
+
         // The renderer: VR, Skip intro, Practice or Race start.
         var skipped = RendererSkipped(request, proxy);
         if (skipped is not null) note(skipped);
@@ -398,6 +414,8 @@ internal static class GameSession
                 start.Environment["RF1VR_VR"] = "1";
                 start.Environment["RF1VR_D3D9ON12"] = "1";
                 start.Environment["RF1VR_RECENTER_KEY"] = request.RecenterKey.ToString(CultureInfo.InvariantCulture);
+                start.Environment["RF1VR_RECENTER_MODS"] = request.RecenterModifiers.ToString(CultureInfo.InvariantCulture);
+                if (request.RecenterButton is not null) start.Environment["RF1VR_RECENTER_EVENT"] = DeviceRecenter.EventName(Environment.ProcessId);
                 start.Environment["RF1VR_MIRROR"] = request.DesktopMirror ? "1" : "0";
                 start.Environment["RF1VR_SHADOWS_ONCE"] = request.ShadowsOnce ? "1" : "0";
                 start.Environment["RF1VR_REARVIEW_ONCE"] = request.MirrorsOnce ? "1" : "0";
@@ -415,6 +433,42 @@ internal static class GameSession
             note($"Wrote {SessionEnvName} (the renderer's settings, in case Steam starts rFactor itself).");
         }
         return start;
+    }
+
+    // The Controls tab's keys in the profile's controller file (UserData\<profile>\<Current Control File>.ini),
+    // each journaled before the file is written, put back afterwards unless the player changed it in the game.
+    // connected: the controllers in rFactor's order (DrivingInput.Connected).
+    internal static void ApplyControls(SessionRequest request, DrivingControls driving, SessionJournal journal, Action<string> note, List<string> warnings,
+        IReadOnlyList<DrivingControls.Slot> connected)
+    {
+        driving.Validate();
+        var path = DrivingControls.ControllerFilePath(request.Game, request.Profile);
+        if (path is null)
+        {
+            note("The profile has no controller file yet; the launcher's controls were not applied.");
+            warnings.Add("Your launcher controls apply from the next launch: rFactor creates the profile's controller file the first time it runs.");
+            return;
+        }
+        var relative = Path.GetRelativePath(request.Game, path);
+        SessionJournal.CheckRelative(request.Game, relative);
+        var file = GameTextFile.Load(path);
+        var notes = new List<string>();
+        note($"Controllers in rFactor's order: {(connected.Count == 0 ? "none" : string.Join(", ", connected.Select(c => $"JOY{c.Index + 1} {c.Name}")))}.");
+        var keys = driving.ControllerKeys(connected, file, notes);
+        foreach (var line in notes) { note(line); warnings.Add(line); }
+        var applied = new List<(string Key, string Value)>();
+        foreach (var (key, value) in keys)
+        {
+            var original = file.Get(key);
+            if (original is null) { note($"{relative} has no {key}; left alone."); continue; }
+            journal.Keys.Add(new JournalKey(relative, key, original, value));
+            applied.Add((key, value));
+        }
+        if (applied.Count == 0) return;
+        journal.Save();
+        foreach (var (key, value) in applied) file.Set(key, value);
+        SafeFiles.WriteAtomically(path, file.ToBytes());
+        note($"{relative}: {string.Join(", ", applied.Select(p => $"{p.Key}=\"{p.Value}\""))}.");
     }
 
     // RF1VR_Session.env: UTF-16 lines NAME=VALUE with the renderer's settings and the supervisor's process id.

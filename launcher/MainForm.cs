@@ -9,7 +9,8 @@ internal sealed record Option(string Value, string Label)
 }
 
 // The launcher window. Tabs: Drive (install, profile, mod, car, track), Mods (library, archives),
-// VR (headset, cockpit, mirrors, per-mod seat and HUD), Advanced, Logs. Every section heading is
+// VR (headset, cockpit, mirrors, per-mod seat and HUD), Controls (recentre, bindings, steering and
+// force feedback: MainForm.Controls.cs), Advanced, Logs. Every section heading is
 // collapsible and remembered (launcher-window.json). Launch and Launch VR start the session
 // supervisor (rFactor1VR.exe --play, GameSession.cs) and follow its status file.
 internal sealed partial class MainForm : LauncherForm
@@ -41,7 +42,6 @@ internal sealed partial class MainForm : LauncherForm
     // VR
     private readonly ComboBox runtime = Combo("Runtime");
     private readonly Label runtimeSummary = TextLabel("");
-    private readonly ComboBox recenter = Combo("RecenterKey");
     private readonly CheckBox comfort = Check("VrComfort", "Turn off head movement, look-ahead and vibration (recommended)");
     private readonly CheckBox desktopMirror = Check("DesktopMirror", "Show the left eye in the game window");
     private readonly ComboBox mirrors = Combo("Mirrors");
@@ -103,6 +103,7 @@ internal sealed partial class MainForm : LauncherForm
         BuildDrivePage();
         BuildModsPage();
         BuildVrPage();
+        BuildControlsPage();
         BuildAdvancedPage();
         BuildLogsPage();
 
@@ -175,9 +176,7 @@ internal sealed partial class MainForm : LauncherForm
         runtime.SelectedIndexChanged += (_, _) => runtimeSummary.Text = OpenXrRuntimes.Describe(Selected(runtime) ?? OpenXrRuntimes.Default);
 
         Section(page, "In the cockpit");
-        foreach (var (key, label) in Choices.RecenterKeys) recenter.Items.Add(new Option(key.ToString(), label));
-        Field(page, "Recentre", recenter);
-        page.Controls.Add(Hint("Recentring also happens each time you get into the car. In the menus the same keys bring the screen in front of you."));
+        page.Controls.Add(Hint("Recentring happens each time you get into the car, and with the shortcut or controller button set on the Controls tab (Ctrl+Delete unless changed there)."));
         page.Controls.Add(comfort);
         page.Controls.Add(desktopMirror);
 
@@ -262,7 +261,6 @@ internal sealed partial class MainForm : LauncherForm
         {
             FillInstalls();
             SelectValue(runtime, choices.Runtime);
-            SelectValue(recenter, choices.RecenterKey.ToString());
             SelectValue(mirrors, choices.Mirrors.ToString());
             comfort.Checked = choices.VrComfort;
             desktopMirror.Checked = choices.DesktopMirror;
@@ -274,6 +272,7 @@ internal sealed partial class MainForm : LauncherForm
         finally { filling = false; }
         runtimeSummary.Text = OpenXrRuntimes.Describe(choices.Runtime);
         InstallChanged();
+        LoadControls();
     }
 
     private Choices CurrentChoices()
@@ -281,7 +280,9 @@ internal sealed partial class MainForm : LauncherForm
         var current = choices with
         {
             Runtime = Selected(runtime) ?? OpenXrRuntimes.Default,
-            RecenterKey = int.TryParse(Selected(recenter), out var key) ? key : Choices.DefaultRecenterKey,
+            RecenterKey = recenterKey.Key,
+            RecenterModifiers = recenterKey.Modifiers,
+            RecenterButton = recenterDevice,
             Mirrors = int.TryParse(Selected(mirrors), out var mirror) ? mirror : 1,
             VrComfort = comfort.Checked,
             DesktopMirror = desktopMirror.Checked,
@@ -303,7 +304,7 @@ internal sealed partial class MainForm : LauncherForm
             choices = CurrentChoices();
             LauncherSettings.Save(choices);
             ModPresets.Save(presets);
-            return true;
+            return SaveControls();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -520,7 +521,7 @@ internal sealed partial class MainForm : LauncherForm
         if (!SaveChoices()) return;
         try
         {
-            var request = LaunchPlan.Request(game, profileName, vr, content, Selected(mod)!, Selected(car), Selected(track), choices, presets);
+            var request = LaunchPlan.Request(game, profileName, vr, content, Selected(mod)!, Selected(car), Selected(track), choices, presets, driving: controls);
             if (GameSession.Problem(request, vr ? GameSession.ProxySource() : null) is { } problem) { notice.Text = problem; return; }
             GameSession.WriteRequest(request);
             var start = new ProcessStartInfo(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "rFactor1VR.exe")) { UseShellExecute = false, CreateNoWindow = true };

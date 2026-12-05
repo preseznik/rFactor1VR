@@ -5,8 +5,9 @@ namespace RFactor1VR;
 internal static class LaunchPlan
 {
     public static SessionRequest Request(string game, string profile, bool vr, DriveContent content, string rfm, string? vehicle, string? track,
-        Choices choices, IReadOnlyList<ModPreset> presets, IReadOnlyDictionary<string, string>? extraProxyEnvironment = null)
+        Choices choices, IReadOnlyList<ModPreset> presets, IReadOnlyDictionary<string, string>? extraProxyEnvironment = null, DrivingControls? driving = null)
     {
+        driving ??= DrivingControls.Load(); // the Controls tab's saved bindings and steering
         var preset = ModPresets.Resolve(presets, rfm, vehicle);
         var plan = content.Plan(rfm, vehicle, track, profile);
         var environment = preset.ProxyEnvironment();
@@ -18,7 +19,7 @@ internal static class LaunchPlan
         return new SessionRequest(game, profile, vr, plan.Selection, plan.CareerFile, plan.CareerVehicle, plan.QuickRfmName, plan.QuickRfm,
             preset.Mirrors ?? choices.Mirrors, choices.VrComfort, choices.MirrorsOnce, choices.ShadowsOnce, choices.DesktopMirror,
             choices.RecenterKey, choices.Runtime, choices.DiagnosticLogging, environment, choices.SkipIntro,
-            choices.Start);
+            choices.Start, choices.RecenterModifiers, choices.RecenterButton, driving.AppliesTo(vr) ? driving.Copy() : null);
     }
 
     // A car or track named on the command line: its player-file path, or just its file name.
