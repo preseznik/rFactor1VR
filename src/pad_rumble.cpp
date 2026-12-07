@@ -30,6 +30,9 @@
 //     0.5 s) and a jump of a lasting one (a jolt) kick the heavy motor. A lasting push (the steering
 //     force) and the conditions (spring, damper, friction) are not rumble. The device gain applies,
 //     then the strength: each motor x becomes 1 - (1 - x)^(PERCENT / 100), as in the other mods.
+//   - Engine and braking rumble, which rFactor's force feedback has none of for a pad (its engine
+//     vibration stays at magnitude 0), come from its telemetry (RF1VR_PAD_ENGINE and
+//     RF1VR_PAD_BRAKING, 0-100 %; see "Engine and braking" below). They are not strengthened.
 //   - Rumble only on the track ([0x779A0C] 5) and not paused ([0x779A1C]), and only on a controller
 //     in use: one whose buttons, triggers or sticks were off rest in the last 20 s.
 // Not with a real force-feedback device attached (a wheel keeps rFactor's force feedback): then
@@ -316,6 +319,90 @@ float Boost(float x, float power) {
     return x <= 0 ? 0 : 1 - std::pow(1 - x, power);
 }
 
+// ---- Engine and braking ----
+// From the TelemInfoV2 of rFactor's plugin interface, which the game fills for its internals plugins
+// with 0x5C0230 (Steam 1.255; __thiscall on the player's vehicle [0x877764] + 4, (float dt,
+// TelemInfoV2*), ret 8; called by 0x45E320 every few physics steps, only while a plugin asks for
+// telemetry). It reads the car and writes only the struct, so it is called here once a frame on the
+// game thread (Present) while the player's car exists (0x401220, the game's own check before its
+// telemetry) and the game is on the track and not paused. The model is DiRT2VR's:
+//   - engine, light motor: ENGINE x (0.15 + 0.85 r^2), r the revs between idle and the rev limit; at
+//     the limiter (r > 0.97 with throttle over 0.8) an 8 Hz pulse on the heavy motor.
+//   - braking, heavy motor: BRAKING x 0.6 x brake x min(1, speed / 20 m/s); while braking, a wheel
+//     turning at under 60% of the car's speed (a lock, or ABS working) pulses both motors at 12 Hz.
+//     rFactor gives a wheel's rotation, not its speed: each wheel's rolling radius is learned while it
+//     rolls freely (no brake, at speed).
+// TelemInfoV2 fields used (the SDK's layout, and what 0x5BFD60 and 0x5C0230 write).
+constexpr uintptr_t playerVehicle = 0x877764, telemetryFill = 0x5C0230, hasPlayerVehicle = 0x401220;
+constexpr size_t telVehicleName = 0x0C, telLocalVel = 0x98, telRpm = 0xF0, telThrottle = 0x100, telBrake = 0x104,
+                 telMaxRpm = 0x118, telWheels = 0x17C, telWheelSize = 0x64, telWheelDetached = 0x42, telSize = 0x2EC;
+using FillFn = void(__thiscall*)(void*, float, void*);
+using HasVehicleFn = bool(__cdecl*)();
+
+struct Telemetry {
+    ULONGLONG at = 0;          // NowUs when read; 0 never
+    unsigned car = 0;          // the vehicle name's hash: a new car forgets what was learned
+    float rpm = 0, maxRpm = 0, throttle = 0, brake = 0, speed = 0; // speed m/s
+    float rotation[4]{};       // rad/s, 0 for a wheel that came off
+};
+SRWLOCK telemetryLock = SRWLOCK_INIT;
+Telemetry telemetry;
+bool telemetryOn = false;      // engine or braking rumble asked for and the game's code is as expected
+float engineShare = 0, brakeShare = 0; // 0-1
+
+// SEH apart from anything with a destructor. False if the game's code faulted.
+bool FillTelemetry(uintptr_t vehicle, BYTE* info) {
+    __try {
+        reinterpret_cast<FillFn>(telemetryFill)(reinterpret_cast<void*>(vehicle), 0.0f, info);
+        return true;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// What the mixer learns about the car, and the rumble it adds.
+struct Learned {
+    unsigned car = 0;
+    float idle = 0, highest = 0; // engine rpm: lowest standing, highest seen
+    float radius[4]{};           // metres
+};
+struct Extra { float heavy = 0, light = 0; bool locked = false; };
+
+Extra Compute(const Telemetry& t, Learned& l, ULONGLONG nowMs) {
+    if(t.car != l.car) l = {t.car};
+    const float speed = t.speed, throttle = std::clamp(t.throttle, 0.0f, 1.0f), brake = std::clamp(t.brake, 0.0f, 1.0f);
+    if(t.rpm > 100 && speed < 0.5f && (!l.idle || t.rpm < l.idle)) l.idle = t.rpm;
+    l.highest = (std::max)(l.highest, t.rpm);
+    for(int i = 0; i < 4; ++i) {
+        const float turn = std::fabs(t.rotation[i]);
+        if(brake < 0.02f && speed > 8 && turn > 2) {
+            const float r = speed / turn;
+            l.radius[i] = l.radius[i] ? l.radius[i] + (r - l.radius[i]) * 0.05f : r;
+        }
+    }
+    Extra extra;
+    // The rev limit from the game; without one the highest revs seen, and at least 4x idle.
+    const float idle = l.idle, max = t.maxRpm > idle + 1 ? t.maxRpm : (std::max)(l.highest, idle * 4);
+    if(engineShare > 0 && max > idle + 1 && t.rpm > 0) {
+        const float r = std::clamp((t.rpm - idle) / (max - idle), 0.0f, 1.0f);
+        extra.light = engineShare * (0.15f + 0.85f * r * r);
+        if(r > 0.97f && throttle > 0.8f && (nowMs / 62) % 2) extra.heavy = engineShare * 0.35f;
+    }
+    if(brakeShare > 0 && brake > 0.05f && speed > 1) {
+        float braking = brakeShare * 0.6f * brake * (std::min)(1.0f, speed / 20);
+        if(brake > 0.2f && speed > 3)
+            for(int i = 0; i < 4; ++i)
+                if(l.radius[i] > 0 && std::fabs(t.rotation[i]) * l.radius[i] < 0.6f * speed) extra.locked = true;
+        if(extra.locked) {
+            const float pulse = brakeShare * ((nowMs / 40) % 2 ? 1.0f : 0.35f);
+            braking = (std::max)(braking, pulse);
+            extra.light = (std::max)(extra.light, pulse * 0.8f);
+        }
+        extra.heavy = (std::max)(extra.heavy, braking);
+    }
+    return extra;
+}
+
 // ---- XInput ----
 struct PadInput { DWORD packet; WORD buttons; BYTE leftTrigger, rightTrigger; SHORT lx, ly, rx, ry; };
 struct Vibration { WORD left, right; };
@@ -344,8 +431,12 @@ DWORD WINAPI MixerThread(void*) {
     ULONGLONG lastInput[4]{}, nextScan = 0, lastSend[4]{}, windowStart = NowUs();
     bool inUse[4]{}, quietLogged[4]{};
     PadInput lastState[4]{};
-    struct Window { unsigned sends = 0; float heavy = 0, light = 0; unsigned playing = 0; } window;
+    struct Window {
+        unsigned sends = 0; float heavy = 0, light = 0; unsigned playing = 0;
+        unsigned mixes = 0, live = 0, locked = 0; float rpm = 0, maxRpm = 0, brake = 0, extraHeavy = 0, extraLight = 0; // telemetry
+    } window;
     unsigned windows = 0;
+    Learned learned;
     while(!stopping.load()) {
         Sleep(10);
         const ULONGLONG now = NowUs();
@@ -387,7 +478,27 @@ DWORD WINAPI MixerThread(void*) {
             }
         }
         if(!onTrack) m = {};
-        const WORD left = WORD(std::lround(Boost(m.heavy, power) * 65535)), right = WORD(std::lround(Boost(m.light, power) * 65535));
+        Telemetry t;
+        if(telemetryOn) {
+            AcquireSRWLockShared(&telemetryLock);
+            t = telemetry;
+            ReleaseSRWLockShared(&telemetryLock);
+        }
+        Extra extra;
+        ++window.mixes;
+        if(onTrack && t.at && now - t.at < 200000) { // read in the last 0.2 s
+            extra = Compute(t, learned, now / 1000);
+            ++window.live;
+            window.locked += extra.locked;
+            window.rpm = (std::max)(window.rpm, t.rpm);
+            window.maxRpm = t.maxRpm;
+            window.brake = (std::max)(window.brake, t.brake);
+            window.extraHeavy = (std::max)(window.extraHeavy, extra.heavy);
+            window.extraLight = (std::max)(window.extraLight, extra.light);
+        }
+        const float heavy = (std::max)(Boost(m.heavy, power), std::clamp(extra.heavy, 0.0f, 1.0f));
+        const float light = (std::max)(Boost(m.light, power), std::clamp(extra.light, 0.0f, 1.0f));
+        const WORD left = WORD(std::lround(heavy * 65535)), right = WORD(std::lround(light * 65535));
         for(DWORD user = 0; user < 4; ++user) {
             if(!connected[user]) continue;
             const WORD l = inUse[user] ? left : 0, r = inUse[user] ? right : 0;
@@ -411,9 +522,14 @@ DWORD WINAPI MixerThread(void*) {
                         at += snprintf(got + at, sizeof got - at, "%s %s %ld x%u", at ? "," : "", effectTypes[i].name, received[i].peak, received[i].sets);
                 memset(received, 0, sizeof received);
             }
-            if((window.sends || window.playing || got[0]) && ++windows <= 60)
-                Log("rumble: last 10 s: %u effects playing at most, motors at most heavy %.2f light %.2f (before strength), %u sends; rFactor set%s",
-                    window.playing, window.heavy, window.light, window.sends, got[0] ? got : " nothing");
+            char tel[200] = "";
+            if(window.live)
+                snprintf(tel, sizeof tel, "; telemetry %u of %u mixes: rpm up to %.0f of %.0f (idle %.0f), brake up to %.2f, %u mixes locked, adding heavy %.2f light %.2f",
+                         window.live, window.mixes, window.rpm, window.maxRpm, learned.idle, window.brake, window.locked,
+                         window.extraHeavy, window.extraLight);
+            if((window.sends || window.playing || got[0] || window.live) && ++windows <= 60)
+                Log("rumble: last 10 s: %u effects playing at most, motors at most heavy %.2f light %.2f (before strength), %u sends; rFactor set%s%s",
+                    window.playing, window.heavy, window.light, window.sends, got[0] ? got : " nothing", tel);
             window = {};
             windowStart = now;
         }
@@ -884,9 +1000,63 @@ void Install() noexcept {
     inputA->Release();
     inputW->Release();
     if(!emulatePad) return;
+    engineShare = float((std::min)(GetConfig().padEngine, 100u)) / 100;
+    brakeShare = float((std::min)(GetConfig().padBraking, 100u)) / 100;
+    if(engineShare > 0 || brakeShare > 0) {
+        // sub esp,14h; fld [esp+18h]; push ebx; push ebp; push esi; push edi; mov edi,[esp+2Ch]; push edi
+        static const BYTE fill[] = {0x83, 0xEC, 0x14, 0xD9, 0x44, 0x24, 0x18, 0x53, 0x55, 0x56, 0x57, 0x8B, 0x7C, 0x24, 0x2C, 0x57};
+        // cmp byte [7783DDh],0; je; mov eax,[877764h]; test eax,eax; je; mov eax,[eax+1FB4h]
+        static const BYTE has[] = {0x80, 0x3D, 0xDD, 0x83, 0x77, 0x00, 0x00, 0x74, 0x1F, 0xA1, 0x64, 0x77, 0x87, 0x00, 0x85, 0xC0, 0x74, 0x16, 0x8B, 0x80, 0xB4, 0x1F, 0x00, 0x00};
+        telemetryOn = std::memcmp(reinterpret_cast<const void*>(telemetryFill), fill, sizeof fill) == 0 &&
+                      std::memcmp(reinterpret_cast<const void*>(hasPlayerVehicle), has, sizeof has) == 0;
+        Log("rumble: engine %.0f%%, braking %.0f%% from rFactor's telemetry%s", engineShare * 100, brakeShare * 100,
+            telemetryOn ? "" : ": off, the game's telemetry code is not as expected");
+    }
     HANDLE thread = CreateThread(nullptr, 0, &MixerThread, nullptr, 0, nullptr);
     if(thread) CloseHandle(thread);
     Log("rumble: Xbox controller rumble from rFactor's force feedback, strength %u%% (%u DirectInput hooks)", percent, hooked);
+}
+
+void OnFrame() noexcept {
+    if(!telemetryOn || stopping.load()) return;
+    if(*reinterpret_cast<const int*>(gameState) != 5 || *reinterpret_cast<const BYTE*>(pauseFlag)) return;
+    if(!reinterpret_cast<HasVehicleFn>(hasPlayerVehicle)()) return;
+    const uintptr_t vehicle = *reinterpret_cast<const uintptr_t*>(playerVehicle);
+    if(!vehicle || !*reinterpret_cast<const uintptr_t*>(vehicle + 4)) return;
+    alignas(8) static BYTE info[0x400]; // TelemInfoV2 is telSize; room to spare
+    std::memset(info, 0, sizeof info);
+    if(!FillTelemetry(vehicle + 4, info)) {
+        telemetryOn = false;
+        Log("rumble: reading rFactor's telemetry faulted; engine and braking rumble off");
+        return;
+    }
+    const auto at = [&](size_t offset) { float v; std::memcpy(&v, info + offset, sizeof v); return std::isfinite(v) ? v : 0.0f; };
+    Telemetry t;
+    t.at = NowUs();
+    unsigned hash = 2166136261u; // FNV-1a of the vehicle name
+    for(size_t i = 0; i < 64 && info[telVehicleName + i]; ++i) hash = (hash ^ info[telVehicleName + i]) * 16777619u;
+    t.car = hash;
+    t.rpm = at(telRpm);
+    t.maxRpm = at(telMaxRpm);
+    t.throttle = at(telThrottle);
+    t.brake = at(telBrake);
+    const float vx = at(telLocalVel), vy = at(telLocalVel + 4), vz = at(telLocalVel + 8);
+    t.speed = std::sqrt(vx * vx + vy * vy + vz * vz);
+    for(int i = 0; i < 4; ++i) {
+        const size_t wheel = telWheels + i * telWheelSize;
+        t.rotation[i] = info[wheel + telWheelDetached] ? 0.0f : at(wheel);
+    }
+    static bool logged = false;
+    if(!logged) {
+        logged = true;
+        char name[65]{};
+        std::memcpy(name, info + telVehicleName, 64);
+        Log("rumble: telemetry for '%s': rpm %.0f of %.0f, speed %.1f m/s, wheels %.1f %.1f %.1f %.1f rad/s", name, t.rpm, t.maxRpm,
+            t.speed, t.rotation[0], t.rotation[1], t.rotation[2], t.rotation[3]);
+    }
+    AcquireSRWLockExclusive(&telemetryLock);
+    telemetry = t;
+    ReleaseSRWLockExclusive(&telemetryLock);
 }
 
 void Stop() noexcept {

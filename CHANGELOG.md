@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Engine and braking rumble on an Xbox controller.** rFactor sends a controller no engine vibration and nothing for braking, so the mod now builds both from rFactor's own telemetry, as DiRT2VR does: the engine on the light motor, rising with the revs and pulsing at the rev limiter, and braking on the heavy motor, pulsing when a wheel locks. Set them under Controls → Steering and force feedback → **Engine rumble (%)** (40% by default) and **Braking rumble (%)** (60%); 0% turns each off. They work with **Xbox controller rumble (%)** on, even when rFactor's force feedback is off in the profile.
+- Fixed: launching a copy of rFactor you added (not Steam's own folder) could start Steam's copy instead, or fail with "rFactor closed at once (exit code 53)". After Steam had been started by a link or another program, its record of which process is Steam could be out of date, so rFactor's copy protection thought Steam was not running. The launcher now corrects that record before it starts rFactor.
+
 ## 0.1.6 (Experimental)
 
 - **Redesigned Drive tab.** See the selected car and track before launching, browse installed content by name or filename, and import previews or capture the selected car in rFactor's showroom. Practice, Race and Main menu are available directly below the cards.

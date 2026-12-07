@@ -8,7 +8,8 @@ namespace RFactor1VR;
 //   Driving controls: launcher bindings for rFactor's controls (DrivingControlsForm), the binding
 //     wizard, live input and when they apply.
 //   Steering and force feedback: the profile's wheel range, speed-sensitive steering and force feedback
-//     for launcher sessions, and the Xbox controller's rumble (Choices.PadRumble, src/pad_rumble.cpp).
+//     for launcher sessions, and the Xbox controller's rumble (Choices.PadRumble, with the engine and
+//     braking rumble from telemetry: PadEngine, PadBraking; src/pad_rumble.cpp).
 // Bindings and steering are written into the profile's controller file for the session only
 // (GameSession.ApplyControls); the game's own Controls menu stays the place for everything else.
 internal sealed partial class MainForm
@@ -42,14 +43,22 @@ internal sealed partial class MainForm
     private readonly Label profileSteering = Hint("");
     private readonly NumericUpDown padRumble = Number("PadRumble", 0, Choices.MaxPadRumble);
     private readonly Label padRumbleNote = Hint("");
+    private readonly NumericUpDown padEngine = Number("PadEngine", 0, 100);
+    private readonly NumericUpDown padBraking = Number("PadBraking", 0, 100);
     private bool loadingControls;
     internal const string PadRumbleHelp = "An Xbox controller has no force feedback of its own, so rFactor never rumbled it. With rumble on, " +
-        "rFactor's force feedback effects (kerbs, the engine, bumps and jolts) rumble the controller. rFactor's own effects are weak on a controller: " +
+        "rFactor's force feedback effects (kerbs, bumps and jolts) rumble the controller. rFactor's own effects are weak on a controller: " +
         "above 100% weak rumble is about that many times stronger and strong rumble rises towards full. 0 turns it off. Not with a force-feedback wheel connected: " +
         "rFactor's force feedback stays on the wheel. The controller rumbles only while you drive with it.";
+    internal const string PadEffectsHelp = "Rumble rFactor doesn't have for a controller, built from its telemetry: the engine on the light motor, " +
+        "rising with the revs and pulsing at the rev limiter, and braking on the heavy motor, pulsing when a wheel locks. 0% turns each off.";
 
     // 0 off, else 100..400 in steps of 10.
     private int PadRumbleChoice => padRumble.Value <= 0 ? 0 : (int)Math.Clamp(Math.Round(padRumble.Value / 10m) * 10, Choices.MinPadRumble, Choices.MaxPadRumble);
+    // 0..100 in steps of 5.
+    private static int PadEffectChoice(NumericUpDown box) => (int)Math.Clamp(Math.Round(box.Value / 5m) * 5, 0, 100);
+    private int PadEngineChoice => PadEffectChoice(padEngine);
+    private int PadBrakingChoice => PadEffectChoice(padBraking);
 
     private void BuildControlsPage()
     {
@@ -104,7 +113,13 @@ internal sealed partial class MainForm
         Field(page, "Xbox controller rumble (%)", padRumble);
         page.Controls.Add(padRumbleNote);
         page.Controls.Add(Hint(PadRumbleHelp));
+        padEngine.Increment = 5;
+        padBraking.Increment = 5;
+        Field(page, "Engine rumble (%)", padEngine);
+        Field(page, "Braking rumble (%)", padBraking);
+        page.Controls.Add(Hint(PadEffectsHelp));
         padRumble.ValueChanged += (_, _) => { if (!loadingControls) UpdatePadRumbleNote(); };
+        foreach (var box in new[] { padEngine, padBraking }) box.ValueChanged += (_, _) => { if (!loadingControls) UpdatePadRumbleNote(); };
         useSteering.CheckedChanged += (_, _) => { if (!loadingControls) StoreSteering(); };
         foreach (var number in new[] { wheelRange, physicalWheelRange, speedSensitive, feedbackGain }) number.ValueChanged += (_, _) => { if (!loadingControls) StoreSteering(); };
         foreach (var combo in new[] { feedbackType, feedbackLevel }) combo.SelectedIndexChanged += (_, _) => { if (!loadingControls) StoreSteering(); };
@@ -125,6 +140,8 @@ internal sealed partial class MainForm
             SelectValue(controlsScope, controls.AlsoFlat ? "both" : "vr");
             useSteering.Checked = controls.UseSteering;
             padRumble.Value = Choices.ValidPadRumble(choices.PadRumble) ? choices.PadRumble : Choices.DefaultPadRumble;
+            padEngine.Value = Choices.ValidPadEffect(choices.PadEngine) ? choices.PadEngine : Choices.DefaultPadEngine;
+            padBraking.Value = Choices.ValidPadEffect(choices.PadBraking) ? choices.PadBraking : Choices.DefaultPadBraking;
         }
         finally { loadingControls = false; }
         LoadSteeringFields();
@@ -194,10 +211,14 @@ internal sealed partial class MainForm
         int ProfileInt(string key) => DrivingControls.ReadNumber(file, key) is { } v ? (int)Math.Round(v) : 0;
         var type = useSteering.Checked ? int.Parse(Selected(feedbackType) ?? "0", CultureInfo.InvariantCulture) : ProfileInt("FFB Device Type");
         var level = useSteering.Checked ? int.Parse(Selected(feedbackLevel) ?? "0", CultureInfo.InvariantCulture) : ProfileInt("FFB Effects Level");
+        var effects = PadEngineChoice > 0 || PadBrakingChoice > 0;
         padRumbleNote.Text = PadRumbleChoice == 0 ? "Rumble is off."
-            : type == 0 || level == 0 ? "⚠ rFactor's force feedback is off in this profile, so the controller will not rumble. Tick the box above and choose Rumble pad as the force feedback device, with effects (High or Full)."
+            : type == 0 || level == 0 ? (effects ? "⚠ rFactor's force feedback is off in this profile, so the controller rumbles only for the engine and braking, not for kerbs, bumps and jolts. "
+                                                 : "⚠ rFactor's force feedback is off in this profile, so the controller will not rumble. ") +
+                                        "Tick the box above and choose Rumble pad as the force feedback device, with effects (High or Full)."
             : "";
         padRumbleNote.Visible = padRumbleNote.Text.Length > 0;
+        padEngine.Enabled = padBraking.Enabled = PadRumbleChoice > 0;
     }
 
     private void StoreSteering()

@@ -38,7 +38,7 @@ internal static class LaunchPlan
             preset.Mirrors ?? choices.Mirrors, choices.VrComfort, choices.MirrorsOnce, choices.ShadowsOnce, choices.DesktopMirror,
             choices.RecenterKey, choices.Runtime, choices.DiagnosticLogging, environment, choices.SkipIntro,
             choices.Start, choices.RecenterModifiers, choices.RecenterButton, driving.AppliesTo(vr) ? driving.Copy() : null, seatPanel, seatPanelWheel,
-            choices.PadRumble, choices.For(game).Video ?? VideoSettings.Read(game));
+            choices.PadRumble, choices.For(game).Video ?? VideoSettings.Read(game), choices.PadEngine, choices.PadBraking);
     }
 
     // A car or track named on the command line: its player-file path, or just its file name.

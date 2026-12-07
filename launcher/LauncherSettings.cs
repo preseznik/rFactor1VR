@@ -18,6 +18,8 @@ internal sealed record InstallChoice(string Folder, string? Profile = null, stri
 // buttons and wheel buttons (PanelControls.cs: PanelKeys, PanelPad, PanelWheel formats).
 // PadRumble: an Xbox controller's rumble from rFactor's force feedback (src/pad_rumble.cpp), in percent:
 // 0 off, 100 rFactor's own strength, up to 400 (weak rumble about that many times stronger).
+// PadEngine / PadBraking: with PadRumble on, the engine and braking rumble the mod adds from rFactor's
+// telemetry, 0 (off) to 100 percent in steps of 5.
 internal sealed record Choices(
     bool ModernInterface = true,
     string Runtime = OpenXrRuntimes.Default,
@@ -40,11 +42,15 @@ internal sealed record Choices(
     string SeatPanelWheel = "",
     int PadRumble = Choices.DefaultPadRumble,
     ChaseCameraSettings? ChaseCamera = null,
-    int CockpitNearCm = 1)
+    int CockpitNearCm = 1,
+    int PadEngine = Choices.DefaultPadEngine,
+    int PadBraking = Choices.DefaultPadBraking)
 {
     public const int DefaultRecenterKey = 0x2E;
     public const int DefaultPadRumble = 300, MinPadRumble = 100, MaxPadRumble = 400;
     public static bool ValidPadRumble(int value) => value == 0 || value is >= MinPadRumble and <= MaxPadRumble;
+    public const int DefaultPadEngine = 40, DefaultPadBraking = 60;
+    public static bool ValidPadEffect(int value) => value is >= 0 and <= 100 && value % 5 == 0;
     public static readonly string[] MirrorLabels = ["Off", "Centre and side", "Centre only", "Side only"];
 
     private bool ValidButton
@@ -69,7 +75,7 @@ internal sealed record Choices(
 
     [JsonIgnore] public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterShortcut.Valid(RecenterKey, RecenterModifiers) && ValidButton && Mirrors is >= 0 and <= 3 && StartModes.Valid(Start) &&
         SeatPanelKeys is not null && PanelKeys.TryParse(SeatPanelKeys, out _) && SeatPanelPad is not null && PanelPad.TryParse(SeatPanelPad, out _) &&
-        SeatPanelWheel is not null && PanelWheel.TryParse(SeatPanelWheel, out _) && ValidPadRumble(PadRumble) && CockpitNearCm is >= 1 and <= 10;
+        SeatPanelWheel is not null && PanelWheel.TryParse(SeatPanelWheel, out _) && ValidPadRumble(PadRumble) && ValidPadEffect(PadEngine) && ValidPadEffect(PadBraking) && CockpitNearCm is >= 1 and <= 10;
 }
 
 internal static class LauncherSettings

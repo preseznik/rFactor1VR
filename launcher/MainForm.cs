@@ -285,6 +285,8 @@ internal sealed partial class MainForm : LauncherForm
             SeatPanelWheel = PanelWheelChoice,
             ChaseCamera = ChaseCameraChoice,
             PadRumble = PadRumbleChoice,
+            PadEngine = PadEngineChoice,
+            PadBraking = PadBrakingChoice,
             Mirrors = int.TryParse(Selected(mirrors), out var mirror) ? mirror : 1,
             VrComfort = comfort.Checked,
             CockpitNearCm = (int)cockpitNear.Value,

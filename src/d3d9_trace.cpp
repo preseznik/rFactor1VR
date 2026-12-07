@@ -2,6 +2,7 @@
 #include "vr_screen.h"
 #include "stereo.h"
 #include "video_mode.h"
+#include "pad_rumble.h"
 #include <MinHook.h>
 #include <initguid.h>  // defines IID_IDirect3DDevice9On12 in this file
 #include <d3d9on12.h>
@@ -303,6 +304,7 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
     if(!firstPresent.QuadPart) firstPresent = now;
     const double seconds = double(now.QuadPart - firstPresent.QuadPart) / double(frequency.QuadPart);
     FlushDraws();
+    rumble::OnFrame();
     vr::OnPresent(device);
     // Capture the same back buffer the player gets, after drawing the desktop mirror.
     for(unsigned i = 0; i < config.shotCount; ++i)

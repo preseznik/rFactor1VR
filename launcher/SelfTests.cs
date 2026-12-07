@@ -241,6 +241,13 @@ internal static class SelfTests
             "desktop starts can fall back to the game when the renderer is missing");
         Check(new Choices().PadRumble == Choices.DefaultPadRumble && new Choices().Valid && new Choices(PadRumble: 0).Valid && new Choices(PadRumble: 400).Valid &&
               !new Choices(PadRumble: 50).Valid && !new Choices(PadRumble: 410).Valid, "rumble is 300% by default, 0 (off) or 100 to 400");
+        Check(new Choices().PadEngine == 40 && new Choices().PadBraking == 60 && new Choices(PadEngine: 0, PadBraking: 100).Valid &&
+              !new Choices(PadEngine: 42).Valid && !new Choices(PadBraking: 105).Valid && !new Choices(PadEngine: -5).Valid,
+            "engine and braking rumble are 40% and 60% by default, 0 to 100 in steps of 5");
+        Check(Installations.SteamProcessIdRepair(13952, [28936]) == 28936 && Installations.SteamProcessIdRepair(null, [28936]) == 28936 &&
+              Installations.SteamProcessIdRepair(28936, [28936]) is null && Installations.SteamProcessIdRepair(13952, []) is null &&
+              Installations.SteamProcessIdRepair(13952, [28936, 4000]) is null,
+            "a Steam process id left by a steam.exe that has exited is set to the one running Steam before rFactor starts");
         var xbox = new DrivingInput.Device(0, "{X}", "Controller (Xbox One For Windows)", "{P}", Xbox: true);
         Check(DrivingInput.FeedbackMessage(xbox, 1) == "Rumbling Controller (Xbox One For Windows) for one second." &&
               DrivingInput.FeedbackMessage(xbox, -3, (8u, unchecked((int)0x8007048F))).Contains("XInputSetState returned 0x8007048F"),
@@ -338,6 +345,13 @@ internal static class SelfTests
             Check(hiddenFirst && shown && !update.Visible, "a newer release shows an Update available button in the header, left of ?; none hides it");
             var rumble = (NumericUpDown)form.Controls.Find("PadRumble", true).Single();
             Check(rumble.Value == Choices.DefaultPadRumble && rumble.Increment == 10, "Controls shows the Xbox controller rumble at 300%");
+            var engine = (NumericUpDown)form.Controls.Find("PadEngine", true).Single();
+            var braking = (NumericUpDown)form.Controls.Find("PadBraking", true).Single();
+            Check(engine.Value == 40 && braking.Value == 60 && engine.Increment == 5 && braking.Increment == 5 && engine.Enabled && braking.Enabled,
+                "Controls shows engine and braking rumble at 40% and 60%");
+            rumble.Value = 0;
+            Check(!engine.Enabled && !braking.Enabled, "engine and braking rumble are greyed out while rumble is off");
+            rumble.Value = Choices.DefaultPadRumble;
             var headset = form.SectionHeaders.First(h => h.Title == "Headset");
             headset.Collapsed = true;
             form.Close();
@@ -411,9 +425,10 @@ internal static class SelfTests
             Check(vr.ProxyEnvironment is { } panel && panel["RF1VR_PANEL_KEYS"] == PanelKeys.Default && panel["RF1VR_PANEL_WHEEL"] == "0" &&
                   panel["RF1VR_SEAT_FOR"] == SeatPanelTarget.Text("All cars of " + item.Label) && vr.SeatPanel?.SeatKey == ModPresets.ModKey(item.File),
                 $"{item.Label}: a VR launch gives the seat panel its keys and what it saves for");
-            Check(vr.PadRumble == Choices.DefaultPadRumble &&
-                  LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path, new Choices(PadRumble: 0), [], driving: new DrivingControls()).PadRumble == 0,
-                $"{item.Label}: launches carry the rumble setting");
+            Check(vr.PadRumble == Choices.DefaultPadRumble && vr.PadEngine == Choices.DefaultPadEngine && vr.PadBraking == Choices.DefaultPadBraking &&
+                  LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path, new Choices(PadRumble: 0), [], driving: new DrivingControls()).PadRumble == 0 &&
+                  LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path, new Choices(PadEngine: 0, PadBraking: 25), [], driving: new DrivingControls()) is { PadEngine: 0, PadBraking: 25 },
+                $"{item.Label}: launches carry the rumble settings");
         }
 
         LauncherSettings.Save(new Choices(AddedInstalls: [game], SelectedInstall: game));

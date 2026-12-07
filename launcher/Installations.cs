@@ -1,4 +1,6 @@
+using Microsoft.Win32;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -166,6 +168,36 @@ internal static partial class Installations
         var processes = Process.GetProcessesByName("steam");
         foreach (var process in processes) process.Dispose();
         return processes.Length > 0;
+    }
+
+    // Steam keeps its process id in HKCU\Software\Valve\Steam\ActiveProcess (pid), and rFactor's SteamStub
+    // reads it to see whether Steam runs. A steam.exe that ran only briefly (a steam:// link, steam -applaunch)
+    // can leave its own id there. SteamStub then finds no Steam and hands every start to Steam (exit code 53),
+    // and Steam starts rFactor from its own folder, never from a copy the player added. So before a start, an
+    // id that is not the one running Steam is set to it.
+    internal static int? SteamProcessIdRepair(int? registered, IReadOnlyCollection<int> running) =>
+        running.Count == 1 && registered != running.First() ? running.First() : null;
+
+    // A note for the session log when the id was put right, else null.
+    public static string? RepairSteamProcessId()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam\ActiveProcess", writable: true);
+            if (key is null) return null;
+            var registered = key.GetValue("pid") is int value ? value : (int?)null;
+            var processes = Process.GetProcessesByName("steam");
+            var running = processes.Select(p => p.Id).ToList();
+            foreach (var process in processes) process.Dispose();
+            if (SteamProcessIdRepair(registered, running) is not { } pid) return null;
+            key.SetValue("pid", pid, RegistryValueKind.DWord);
+            return $"Steam's process id in the registry was {(registered is { } old ? old.ToString(CultureInfo.InvariantCulture) : "missing")}, " +
+                   $"not the running Steam's; set it to {pid} so that rFactor starts here, not through Steam.";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return null;
+        }
     }
 
     // Works for the 32-bit game from the 64-bit launcher without opening the process for reading.

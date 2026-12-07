@@ -41,7 +41,9 @@ internal sealed record SessionRequest(
     SeatPanelTarget? SeatPanel = null,
     DrivingBinding?[]? SeatPanelWheel = null,
     int PadRumble = 0,
-    VideoSettings? Video = null)
+    VideoSettings? Video = null,
+    int PadEngine = 0,
+    int PadBraking = 0)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Showroom => ProxyEnvironment?.GetValueOrDefault("RF1VR_SHOWROOM_PREVIEW") == "1";
@@ -227,6 +229,7 @@ internal static class GameSession
             using var panelWheel = request.Vr && request.SeatPanelWheel is { } wheel ? PanelWheel.Watch(logFolder, wheel, Note) : null;
             using var panelSaves = request.Vr && request.SeatPanel is { } target ? SeatPanelSaves.Watch(logFolder, target, Note) : null;
             var runningMessage = (request.Vr ? "rFactor is running in VR." : "rFactor is running.") + (warnings.Count > 0 ? " " + string.Join(" ", warnings) : "");
+            if (Installations.RepairSteamProcessId() is { } repaired) Note(repaired);
             using var process = Process.Start(start) ?? throw new IOException("rFactor did not start.");
             var running = Stopwatch.StartNew();
             journal = journal with { State = SessionJournal.Running, ProcessId = process.Id };
@@ -528,7 +531,12 @@ internal static class GameSession
                 start.Environment["RF1VR_SHADOWS_ONCE"] = request.ShadowsOnce ? "1" : "0";
                 start.Environment["RF1VR_REARVIEW_ONCE"] = request.MirrorsOnce ? "1" : "0";
             }
-            if (request.PadRumble > 0) start.Environment["RF1VR_PAD_RUMBLE"] = request.PadRumble.ToString(CultureInfo.InvariantCulture);
+            if (request.PadRumble > 0)
+            {
+                start.Environment["RF1VR_PAD_RUMBLE"] = request.PadRumble.ToString(CultureInfo.InvariantCulture);
+                start.Environment["RF1VR_PAD_ENGINE"] = request.PadEngine.ToString(CultureInfo.InvariantCulture);
+                start.Environment["RF1VR_PAD_BRAKING"] = request.PadBraking.ToString(CultureInfo.InvariantCulture);
+            }
             if (steeringInput is not null) start.Environment["RF1VR_STEER_INPUT"] = steeringInput;
             foreach (var (name, value) in request.ProxyEnvironment ?? [])
                 if (name.StartsWith("RF1VR_", StringComparison.Ordinal) && name != "RF1VR_LOG_DIR") start.Environment[name] = value;

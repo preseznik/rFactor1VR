@@ -165,6 +165,8 @@ Config LoadConfig() {
     }
     c.padRumble = EnvNumber(L"RF1VR_PAD_RUMBLE", 0);
     if(c.padRumble) c.padRumble = std::clamp(c.padRumble, 100u, 400u);
+    c.padEngine = (std::min)(EnvNumber(L"RF1VR_PAD_ENGINE", c.padEngine), 100u);
+    c.padBraking = (std::min)(EnvNumber(L"RF1VR_PAD_BRAKING", c.padBraking), 100u);
     wchar_t steer[80]{};
     EnvText(L"RF1VR_STEER_INPUT", steer);
     if(wchar_t* axis = wcschr(steer, L',')) {

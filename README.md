@@ -112,6 +112,10 @@ Set up your wheel, pedals and buttons on the **Controls** tab before you put the
   Choose **Rumble pad** as the force feedback device, with effects. The controller rumbles only
   while you drive with it, and not while a force-feedback wheel is connected. **Live input…**
   tests an Xbox controller's rumble.
+- **Engine rumble (%)** and **Braking rumble (%)** add what rFactor never sends a controller, built
+  from its telemetry: the engine on the light motor, rising with the revs and pulsing at the rev
+  limiter (40% by default), and braking on the heavy motor, pulsing when a wheel locks (60%).
+  0% turns each off. They need **Xbox controller rumble (%)** on, but not rFactor's force feedback.
 
 The bindings and settings go into the profile's controller file for the session only and are put
 back when rFactor closes. A change you make in rFactor's own Controls menu during the session is

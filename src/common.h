@@ -42,6 +42,7 @@ struct Config {
     bool chaseInvertVertical{}, chaseHorizontalOnly{};
     float chaseMaxDistance{}; // metres; zero uses the car's Swingman radius limit
     unsigned padRumble{};   // RF1VR_PAD_RUMBLE=PERCENT (100-400): Xbox controller rumble from rFactor's force feedback (pad_rumble.cpp); unset or 0 off
+    unsigned padEngine{40}, padBraking{60}; // RF1VR_PAD_ENGINE / RF1VR_PAD_BRAKING=PERCENT (0-100): with pad rumble, engine and braking rumble from telemetry
     GUID steerDevice{};
     unsigned steerAxis{};
     float steerGain{1.f};  // RF1VR_STEER_INPUT={instance GUID},axis index,linear gain

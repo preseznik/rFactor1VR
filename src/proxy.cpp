@@ -59,10 +59,10 @@ static void OnGameCodeReady() {
         unsigned(host.textEnd));
     Log("config vr=%d on12=%d skipIntro=%d start=%u dump=%d traceFrame=%u x%u shots=%u log=%ls", config.vr, config.on12,
         config.skipIntro, config.startMode, config.dumpImage, config.traceFrame, config.traceFrames, config.shotCount, config.logDir);
-    Log("config seat (%.2f %.2f %.2f) m, hud %.2f m ahead, %.2f m down, %.2f m wide, %.2f m right; recenter key %02x mods %u%s, mirrors once %d, shadows once %d, near clip %.3f m, pad rumble %u%%",
+    Log("config seat (%.2f %.2f %.2f) m, hud %.2f m ahead, %.2f m down, %.2f m wide, %.2f m right; recenter key %02x mods %u%s, mirrors once %d, shadows once %d, near clip %.3f m, pad rumble %u%% (engine %u%%, braking %u%%)",
         config.seat[0], config.seat[1], config.seat[2], config.hudDistance, config.hudDrop, config.hudWidth, config.hudRight, config.recenterKey,
         config.recenterMods, config.recenterEvent[0] ? " + controller button" : "",
-        config.rearviewOnce, config.shadowsOnce, config.nearClip, config.padRumble);
+        config.rearviewOnce, config.shadowsOnce, config.nearClip, config.padRumble, config.padEngine, config.padBraking);
     if(config.vr)
         Log("config seat panel: keys %u %u %u %u %u %u %u %u %u %u, controller %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx, wheel %d; seat for '%ls', HUD for '%ls'",
             config.panelKeys[0], config.panelKeys[1], config.panelKeys[2], config.panelKeys[3], config.panelKeys[4], config.panelKeys[5],
