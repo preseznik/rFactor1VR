@@ -136,6 +136,7 @@ Config LoadConfig() {
     if(swscanf_s(video, L"%u,%u,%u,%u,%u,%u,%u", &adapter, &width, &height, &refresh, &bits, &windowed, &samples) == 7 &&
        adapter < 32 && width >= 640 && width <= 7680 && height >= 480 && height <= 4320 && refresh <= 1000 &&
        (bits == 16 || bits == 32) && windowed <= 1 && (samples == 0 || samples == 2 || samples == 4 || samples == 8)) {
+        c.videoAdapter = adapter;
         c.videoWidth = width;
         c.videoHeight = height;
         c.videoRefresh = refresh;

@@ -29,7 +29,7 @@ struct Config {
     bool pointerCovered{};  // RF1VR_POINTER_COVERED=1: draw the mouse pointer over the game window even where another window covers it (dev tests)
     bool skipIntro{};       // RF1VR_SKIP_INTRO=1: no intro videos (Steam 1.255)
     bool showroomPreview{}; // RF1VR_SHOWROOM_PREVIEW=1: one back-buffer capture at the main menu
-    unsigned videoWidth{}, videoHeight{}, videoRefresh{}, videoBits{}, videoSamples{};
+    unsigned videoAdapter{}, videoWidth{}, videoHeight{}, videoRefresh{}, videoBits{}, videoSamples{};
     bool videoWindowed{};   // RF1VR_VIDEO_MODE, from the launcher's Video tab
     unsigned startMode{};   // RF1VR_START=1|2: from the main menu straight into the car, alone (1) or in a quick race (2)
     bool raceWatch{};       // RF1VR_RACE_WATCH=1: log AIW loads and failed game file opens (Steam 1.255)

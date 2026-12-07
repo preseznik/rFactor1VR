@@ -132,6 +132,7 @@ extern "C" IDirect3D9* WINAPI ProxyDirect3DCreate9(UINT sdkVersion) {
         d3d = reinterpret_cast<Create9>(RealProc("Direct3DCreate9"))(sdkVersion);
         Log("Direct3DCreate9(sdk %u) -> %p", sdkVersion, static_cast<void*>(d3d));
     }
+    DetectFullscreenMode(d3d);
     return ObserveDirect3D(d3d, config.on12);
 }
 

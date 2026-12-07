@@ -12,7 +12,7 @@ constexpr uintptr_t kValidateMode = 0x4912bc;
 constexpr uintptr_t kVideoState = 0x77a920;
 const uintptr_t fullscreenResume = 0x4914b0; // the stock mode-record path
 const uintptr_t windowResume = 0x4914e6;     // dimensions are already in registers here
-unsigned videoWidth, videoHeight;
+unsigned videoWidth, videoHeight, supportedFullscreenRefresh;
 bool windowed{}, active{};
 
 using FindMode = int(__thiscall*)(void*, int, int, int, int);
@@ -34,20 +34,29 @@ bool __cdecl SelectMode() {
     auto modes = *reinterpret_cast<void* const*>(kVideoState + 0x04);
     const auto find = reinterpret_cast<FindMode>(0x6167d0);
     const auto get = reinterpret_cast<GetMode>(0x6167c0);
+    const auto add = reinterpret_cast<AddMode>(0x616a00);
     if(!windowed && modes) {
         const auto formats = config.videoBits == 32 ? std::initializer_list<int>{8, 14, 15}
                                                     : std::initializer_list<int>{6, 5};
-        for(const int format : formats) {
-            const int index = find(modes, config.videoWidth, config.videoHeight, format, config.videoRefresh);
+        const auto selectFullscreen = [&](int format, unsigned refresh) {
+            const int index = find(modes, videoWidth, videoHeight, format, refresh);
             const int* selected = get(modes, index);
-            if(selected && selected[2] == int(videoWidth) && selected[3] == int(videoHeight) &&
-               selected[5] == format && (!config.videoRefresh || selected[6] == int(config.videoRefresh))) {
-                *reinterpret_cast<int*>(0xaf6b44) = index;
-                active = true;
-                Log("video: selected fullscreen %ux%u %u bit @%u (game mode %d)", videoWidth, videoHeight,
-                    config.videoBits, config.videoRefresh, index);
-                return false;
-            }
+            if(!selected || selected[2] != int(videoWidth) || selected[3] != int(videoHeight) ||
+               selected[5] != format || (refresh && selected[6] != int(refresh))) return false;
+            *reinterpret_cast<int*>(0xaf6b44) = index;
+            active = true;
+            Log("video: selected fullscreen %ux%u %u bit @%d (game mode %d)", videoWidth, videoHeight,
+                config.videoBits, selected[6], index);
+            return true;
+        };
+        for(const int format : formats)
+            if(selectFullscreen(format, config.videoRefresh)) return false;
+
+        // gMotor omits some modes the driver reports. Add only a mode confirmed on this adapter.
+        if(supportedFullscreenRefresh && *reinterpret_cast<const unsigned*>(kVideoState + 0x08) == config.videoAdapter) {
+            const int format = *formats.begin();
+            add(modes, videoWidth, videoHeight, format, supportedFullscreenRefresh);
+            if(selectFullscreen(format, supportedFullscreenRefresh)) return false;
         }
     }
     if(!windowed) {
@@ -60,7 +69,6 @@ bool __cdecl SelectMode() {
     if(modes) {
         // Register the window size so gMotor initialises its UI and viewports for it.
         const int format = *reinterpret_cast<const int*>(kVideoState + 0x20);
-        const auto add = reinterpret_cast<AddMode>(0x616a00);
         add(modes, videoWidth, videoHeight, format, 0);
         const int index = find(modes, videoWidth, videoHeight, format, 0);
         const int* selected = get(modes, index);
@@ -118,6 +126,23 @@ bool VideoSetupName(const char* text) {
 }
 
 } // namespace
+
+void DetectFullscreenMode(IDirect3D9* api) noexcept {
+    const auto& config = GetConfig();
+    if(!api || !GetHost().supported || !config.videoWidth || config.videoWindowed || supportedFullscreenRefresh ||
+       config.videoAdapter >= api->GetAdapterCount()) return;
+    const auto format = config.videoBits == 32 ? D3DFMT_X8R8G8B8 : D3DFMT_R5G6B5;
+    const UINT count = api->GetAdapterModeCount(config.videoAdapter, format);
+    for(UINT index = 0; index < count; ++index) {
+        D3DDISPLAYMODE mode{};
+        if(SUCCEEDED(api->EnumAdapterModes(config.videoAdapter, format, index, &mode)) &&
+           mode.Width == config.videoWidth && mode.Height == config.videoHeight && mode.RefreshRate &&
+           (!config.videoRefresh || mode.RefreshRate == config.videoRefresh)) {
+            supportedFullscreenRefresh = mode.RefreshRate;
+            return;
+        }
+    }
+}
 
 void InstallVideoMode() noexcept {
     if(!GetHost().supported || !GetConfig().videoWidth) return;
