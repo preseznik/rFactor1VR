@@ -34,6 +34,8 @@ internal sealed class DriveContent
         $"{mods.Count} mod(s), {drivable.Count} car(s), {catalog.Tracks.Count} track(s)" +
         (catalog.LooseCars.Count + catalog.LooseTracks.Count > 0 ? $", of which {catalog.LooseCars.Count} car(s) and {catalog.LooseTracks.Count} track(s) are in no mod." : ".");
 
+    public string DriveSummary => $"{mods.Count} series  ·  {drivable.Count} cars  ·  {catalog.Tracks.Count} layouts";
+
     public string LooseSummary => catalog.LooseCars.Count + catalog.LooseTracks.Count == 0
         ? "Every car and track in this install belongs to a mod."
         : $"Loose content (in no mod): {catalog.LooseCars.Count} car(s), {catalog.LooseTracks.Count} track(s).";
@@ -59,6 +61,7 @@ internal sealed class DriveContent
         if (mod.Version.Length > 0) parts.Insert(0, "Version " + mod.Version);
         if (mod.Seasons.Count > 0) parts.Add($"{mod.Seasons.Count} season(s)");
         if (mod.Overrides.Count > 0) parts.Add("own game folders (" + string.Join(", ", mod.Overrides.Keys) + ")");
+        if (IsStockCatchAll(mod)) parts.Add("direct starts use the selected car's class and vehicle folder");
         return string.Join(" · ", parts) + "  —  " + mod.FileName;
     }
 
@@ -75,17 +78,27 @@ internal sealed class DriveContent
         return Labelled(tracks.Select(t => (Plr(t.ScnPath), TrackLabel(t) + (looseTracks.Contains(t.ScnPath) ? "  (in no mod)" : ""), Path.GetFileName(t.ScnPath))));
     }
 
+    public PreviewSource? Preview(string? selection, bool isTrack)
+    {
+        if (selection is null) return null;
+        if (isTrack) return catalog.FindTrack(selection) is { } track ? new PreviewSource(track.ScnPath, true) : null;
+        return catalog.FindCar(selection) is { } car ? new PreviewSource(car.Path, false, car.Team) : null;
+    }
+
     // The player-file values for the choice, and for a quick drive our .rfm.
-    public DrivePlan Plan(string rfm, string? vehicle, string? track, string profile)
+    public DrivePlan Plan(string rfm, string? vehicle, string? track, string profile, string start = StartModes.Menu)
     {
         var car = (vehicle is null ? null : catalog.FindCar(vehicle)) ?? throw new IOException("Pick a car first.");
         var scene = (track is null ? null : catalog.FindTrack(track)) ?? throw new IOException("Pick a track first.");
-        if (IsQuickDrive(rfm))
+        var mod = FindMod(rfm);
+        // The stock catch-all can select cars that require their own series' asset paths.
+        if (IsQuickDrive(rfm) || (IsStockCatchAll(mod) && start is StartModes.Practice or StartModes.Race))
         {
             var quick = QuickDriveRfm.Build(catalog, car, scene);
-            return new DrivePlan(quick.Selection.ToDictionary(), null, null, quick.FileName, quick.Content);
+            var quickCareer = Path.Combine("UserData", profile, Path.GetFileNameWithoutExtension(quick.FileName) + ".cch");
+            return new DrivePlan(quick.Selection.ToDictionary(), quickCareer, quick.Selection.VehicleFile, quick.FileName, quick.Content);
         }
-        var mod = FindMod(rfm) ?? throw new IOException($"The mod {rfm} is no longer in this install.");
+        if (mod is null) throw new IOException($"The mod {rfm} is no longer in this install.");
         var selection = ModCatalog.Selection(catalog, mod, car, scene);
         var values = selection.ToDictionary();
         // A season the player picked in a mod with seasons is theirs to keep.
@@ -107,6 +120,8 @@ internal sealed class DriveContent
     }
 
     private bool IsQuickDrive(string file) => file.Equals(QuickDrive, StringComparison.OrdinalIgnoreCase);
+    private static bool IsStockCatchAll(ModInfo? mod) => mod is { IsCatchAll: true } &&
+        mod.FileName.Equals("ANY_DEV_ONLY.rfm", StringComparison.OrdinalIgnoreCase);
     private ModInfo? FindMod(string file) => mods.FirstOrDefault(m => m.FileName.Equals(file, StringComparison.OrdinalIgnoreCase));
     private string Plr(string path) => ModCatalog.PlrPath(catalog, path);
 

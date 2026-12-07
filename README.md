@@ -19,9 +19,9 @@ You need:
 2. Close rFactor and run `rFactor1VR-<version>-Setup.exe`. Keep the detected rFactor folder, or
    choose another one. The launcher goes into `<rFactor>\rFactor1VR`; no game file is changed by
    the installer.
-3. Open **rFactor 1 VR** from the Start menu. On the **Drive** tab, pick the game folder, your
-   profile, then the mod (or **None** for any car on any track), car and track, and under
-   **Start-up** how to start:
+3. Open **rFactor 1 VR** from the Start menu. On the **Drive** tab, use **Installation and profile**
+   to choose a game folder and driver. Pick a mod (or **None** for any car on any track), then
+   choose a car, track and driving mode.
    - **Practice**: alone on the track.
    - **Race**: rFactor's quick race against the AI, with your profile's opponents and laps.
    - **Main menu**: rFactor's menus, as usual.
@@ -33,6 +33,22 @@ You need:
 
 The portable ZIP works the same way: extract it into your rFactor folder and run
 `rFactor1VR\rFactor1VR.exe`.
+
+Use **Browse** on either preview card to search by name or filename. The cards use artwork from
+your installed content when available. Use the card’s **⋯** menu to import a local image or restore
+the installed artwork. **Capture car preview** briefly opens rFactor’s showroom, saves an image of
+the selected car, and closes the game. Your imported and captured previews stay in the launcher’s
+local settings.
+
+**Generate missing car previews** checks the selected installation across all series and opens the
+showroom for each drivable car still missing artwork. Existing previews are kept. Use **Stop after
+this car** to pause, then run the same action again to pick up the remaining cars.
+
+Use the **Video** tab to pick a display adapter, resolution, windowed or fullscreen mode, shader
+level, desktop anti-aliasing, VSync, widescreen UI, multiview and game language. The launcher
+uses these settings in place of rFactor's Video Setup dialog. VR and showroom capture use
+windowed mode. If the selected fullscreen mode is unavailable, the launcher opens the game in
+a window and reports the fallback.
 
 ## In VR
 
@@ -81,8 +97,21 @@ Set up your wheel, pedals and buttons on the **Controls** tab before you put the
   Controls you do not bind keep the profile's, as set in rFactor's own Controls menu. Controllers
   are found by name at each launch, so it does not matter which one rFactor numbers JOY1. rFactor
   reads at most six controllers.
+- **Chase camera**: use **Driving Cameras** to cycle through Swingman, or press **Page Up**
+  to open it directly. Both bindings are under **Views**.
+  Orbit with the right stick on an Xbox-compatible controller or by dragging with the right
+  mouse button by default. Scroll to zoom. **Numpad 5** resets the view. Under **Controls → Chase
+  camera**, set vertical inversion, horizontal-only orbit, mouse activation, mouse and stick
+  sensitivity, and the maximum zoom-out distance in metres. A distance of 0 uses the car’s built-in limit.
 - **Steering and force feedback → Use these steering and force-feedback settings** sets the wheel
-  rotation (match your wheel's driver software), speed-sensitive steering and the force feedback.
+  physical wheel rotation, the range needed to reach full lock, speed-sensitive steering, and force feedback.
+  Set the physical range to your wheel driver's value. A smaller full-lock range uses less wheel or stick
+  travel on a paired analogue steering axis. Speed-sensitive steering defaults to 0% in launcher overrides.
+- **Xbox controller rumble (%)** makes rFactor's force feedback effects (impacts, kerbs, jolts)
+  rumble an Xbox controller, which rFactor cannot do itself: 300% by default, 100 to 400, 0 off.
+  Choose **Rumble pad** as the force feedback device, with effects. The controller rumbles only
+  while you drive with it, and not while a force-feedback wheel is connected. **Live input…**
+  tests an Xbox controller's rumble.
 
 The bindings and settings go into the profile's controller file for the session only and are put
 back when rFactor closes. A change you make in rFactor's own Controls menu during the session is
@@ -107,8 +136,9 @@ VR; the launcher names it and asks you to move it out first.
 
 ## Updates
 
-The launcher checks GitHub for a newer release when it starts and says so under the tabs. Open
-**Help / About** (**?** in the corner, or F1) and click **Download and install…**: the launcher
+The launcher checks GitHub for a newer release when it starts; when there is one, an **Update
+available** button shows next to **?** in the corner. Click it (or open **Help / About** with **?**
+or F1) and click **Download and install…**: the launcher
 downloads the new `Setup.exe`, checks it against the release's SHA-256, closes, and the installer
 updates the same rFactor folder. Your settings are kept. Close rFactor first. **Check for updates at
 startup** and **Include experimental releases** are in the same window.

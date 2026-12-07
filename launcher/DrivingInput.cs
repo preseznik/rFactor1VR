@@ -19,8 +19,9 @@ internal sealed class DrivingInput : IDisposable
         public readonly Sample Copy() => new() { Connected = Connected, Axes = Axes, Values = (float[])Values.Clone(), Buttons = (byte[])Buttons.Clone(), Pov = (uint[])Pov.Clone() };
     }
 
-    // Index: DirectInput's order, which is rFactor's: JOY = Index + 1.
-    internal sealed record Device(uint Index, string Id, string Name, string Product)
+    // Index: DirectInput's order, which is rFactor's: JOY = Index + 1. Xbox: an Xbox controller (XInput),
+    // whose test is a rumble.
+    internal sealed record Device(uint Index, string Id, string Name, string Product, bool Xbox = false)
     {
         public int Joy => (int)Index + 1;
         public override string ToString() => $"JOY{Joy}: {Name}";
@@ -32,7 +33,9 @@ internal sealed class DrivingInput : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)] private delegate int NameFn(nint handle, uint index, StringBuilder id, uint idSize, StringBuilder name, uint nameSize);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)] private delegate int ProductFn(nint handle, uint index, StringBuilder product, uint size);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int ReadFn(nint handle, uint index, ref Sample sample);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int XboxFn(nint handle, uint index);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int FeedbackFn(nint handle, uint index, uint milliseconds);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int StopFeedbackFn(nint handle, uint index);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate uint FeedbackErrorFn(nint handle, out int result);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate uint FeedbackShapesFn(nint handle, [Out] int[] results, uint capacity);
 
@@ -65,11 +68,12 @@ internal sealed class DrivingInput : IDisposable
             var count = Export<CountFn>("CaptureCount")(handle);
             if (count > 64) throw new IOException("Unexpected controller count.");
             var name = Export<NameFn>("CaptureName"); var product = Export<ProductFn>("CaptureProduct");
+            var xbox = NativeLibrary.TryGetExport(library, "CaptureXbox", out var xboxExport) ? Marshal.GetDelegateForFunctionPointer<XboxFn>(xboxExport) : null;
             for (uint index = 0; index < count; ++index)
             {
                 var id = new StringBuilder(128); var label = new StringBuilder(512); var type = new StringBuilder(128);
                 if (name(handle, index, id, 128, label, 512) != 0 && product(handle, index, type, 128) != 0)
-                    Devices.Add(new(index, id.ToString(), label.ToString(), type.ToString()));
+                    Devices.Add(new(index, id.ToString(), label.ToString(), type.ToString(), xbox?.Invoke(handle, index) == 1));
             }
         }
         catch { Dispose(); throw; }
@@ -80,23 +84,60 @@ internal sealed class DrivingInput : IDisposable
     // The connected controllers in rFactor's order, read once with a throwaway window (the session
     // supervisor and the launcher's summary). Empty when the reader is missing or fails.
     public static IReadOnlyList<DrivingControls.Slot> Connected()
+        => WithInput<IReadOnlyList<DrivingControls.Slot>>(input => input.Slots(), []);
+
+    internal static IReadOnlyList<string> StopSessionFeedback(string? logFolder)
     {
-        if (!Available) return [];
-        IReadOnlyList<DrivingControls.Slot> result = [];
+        if (logFolder is null) return [];
+        var path = Path.Combine(logFolder, "force-feedback-devices.txt");
+        HashSet<Guid> used = [];
+        try
+        {
+            if (!File.Exists(path) || new FileInfo(path).Length > 128 * 1024) return [];
+            foreach (var line in File.ReadLines(path))
+                if (Guid.TryParse(line, out var guid)) used.Add(guid);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { return ["Cannot read the session's force-feedback devices: " + error.Message]; }
+        if (used.Count == 0) return [];
+        return WithInput<IReadOnlyList<string>>(input =>
+        {
+            var stop = input.Export<StopFeedbackFn>("CaptureStopWheelFeedback");
+            var log = new List<string>();
+            foreach (var device in input.Devices)
+            {
+                if (!Guid.TryParse(device.Id, out var guid) || !used.Remove(guid)) continue;
+                var result = stop(input.handle, device.Index);
+                if (result < 0)
+                {
+                    Thread.Sleep(150); // the process exited, but the driver can still be releasing it
+                    result = stop(input.handle, device.Index);
+                }
+                log.Add(result >= 0 ? $"Stopped force feedback on {device.Name}." :
+                    $"Could not stop force feedback on {device.Name} (0x{result:X8}).");
+            }
+            if (used.Count > 0) log.Add($"{used.Count} force-feedback device(s) used by rFactor are no longer connected.");
+            return log;
+        }, ["The controller reader was unavailable while stopping force feedback."]);
+    }
+
+    private static T WithInput<T>(Func<DrivingInput, T> action, T fallback)
+    {
+        if (!Available) return fallback;
+        var result = fallback;
         var thread = new Thread(() =>
         {
             try
             {
                 using var window = new Form { ShowInTaskbar = false };
                 using var input = new DrivingInput(window.Handle);
-                result = input.Slots();
+                result = action(input);
             }
-            catch (Exception error) when (error is IOException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { }
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join(TimeSpan.FromSeconds(10));
-        return result;
+        return thread.Join(TimeSpan.FromSeconds(10)) ? result : fallback;
     }
 
     public Sample Read(Device device)
@@ -127,11 +168,14 @@ internal sealed class DrivingInput : IDisposable
         return results[..(int)Math.Min(count, (uint)results.Length)];
     }
 
-    internal static readonly string[] FeedbackSteps = ["", "GetCapabilities", "CreateDevice", "SetDataFormat", "SetCooperativeLevel", "Acquire", "CreateEffect", "Start"];
+    internal static readonly string[] FeedbackSteps = ["", "GetCapabilities", "CreateDevice", "SetDataFormat", "SetCooperativeLevel", "Acquire", "CreateEffect", "Start", "XInputSetState"];
     internal static readonly string[] FeedbackShapes = ["sine", "sine on X", "constant force"];
 
     internal static string FeedbackMessage(Device device, int result, (uint Step, int Result)? error = null, int[]? shapes = null)
     {
+        if (device.Xbox)
+            return result == 1 ? $"Rumbling {device.Name} for one second."
+                : $"Windows could not rumble {device.Name}" + (error is { Step: 8 } x ? $" (XInputSetState returned 0x{x.Result:X8})." : ".");
         var message = result switch
         {
             1 => $"Playing a force-feedback shake on {device.Name} for one second.",

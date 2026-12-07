@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.6 (Experimental)
+
+- **Redesigned Drive tab.** See the selected car and track before launching, browse installed content by name or filename, and import previews or capture the selected car in rFactor's showroom. Practice, Race and Main menu are available directly below the cards.
+- **Batch car previews.** Generate missing previews across all installed series, with progress and a stop button. Existing previews are kept.
+- **Video tab.** Choose the adapter, resolution, fullscreen or windowed mode, and rendering settings. Launch straight into desktop, VR, or the showroom without the legacy Video Setup dialog. If rFactor cannot use the chosen fullscreen mode, the launcher reports the fallback to a window.
+- **Chase camera.** Cycle to Swingman through Driving Cameras. Orbit with the right stick or mouse, and scroll to zoom. Set vertical inversion, sensitivity, and the zoom-out limit under Controls.
+- Fixed Quick Drive loading a different car when some mods use custom vehicle folders.
+- **Steering travel.** Set how far a wheel or stick needs to move to reach full lock. Speed-sensitive steering defaults to 0% when using the launcher's steering settings.
+- Fixed the desktop VR mirror drawing a blank frame on some graphics devices. It now draws the left-eye image with opaque pixels.
+- Stops effects on the wheels rFactor used when the game exits, including when you close the game window during a race.
+- **Update button.** When a newer release is out, an **Update available: vX.Y.Z** button shows in the launcher's header, left of **?**, as in the other mods; click it for Help / About, where **Download and install…** updates rFactor1VR. It replaces the line under the tabs.
+- The default VR cockpit near clip is 1 cm. You can adjust it under **VR → In the cockpit**.
+- **Xbox controller rumble.** rFactor has force feedback only for DirectInput devices, so an Xbox controller never rumbled. Now rFactor's force feedback effects rumble it: impacts, kerbs and jolts. Set the strength under Controls → Steering and force feedback → **Xbox controller rumble (%)**: 300% by default, 100 to 400 (above 100% weak rumble is about that many times stronger, as in the other mods), 0 turns it off. rFactor's force feedback must be on: choose **Rumble pad** as the force feedback device, with effects. The controller rumbles only while you drive with it, and not with a force-feedback wheel connected (the wheel keeps rFactor's force feedback). rFactor sends no engine vibration to a controller, so there is no engine rumble yet.
+- Fixed: Live input's force feedback test said an Xbox controller "reports no force feedback". For an Xbox controller the button is now **Test rumble**, and it rumbles the controller for a second.
+
 ## 0.1.5 (Experimental)
 
 - **Move the seat and the HUD from the cockpit.** Press **Tab** in the car, or click the left stick on an Xbox controller, to open the seat and HUD panel in front of you: move the seat up, down, back, forward and sideways, and the HUD closer, further, up, down, sideways, narrower and wider, then save. Saved values are kept for the next launches, for the car or for all cars of its mod (as on the VR tab). The keys and buttons, including wheel buttons, are set under Controls → **In-game seat and HUD panel**. While it is open rFactor does not see the panel's keys or the Xbox controller's buttons.

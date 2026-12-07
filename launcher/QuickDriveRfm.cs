@@ -28,14 +28,14 @@ internal static class QuickDriveRfm
         var carFile = ModCatalog.PlrPath(catalog, car.Path);
         var sceneFile = ModCatalog.PlrPath(catalog, track.ScnPath);
 
-        // A car or track found only under some mod's redirected folder needs the same redirect here.
+        var vehiclesDir = VehicleRoot(catalog, car);
         var overrides = new List<string>();
-        if (!SameDir(car.VehiclesDir, catalog.VehiclesDir)) overrides.Add("  VehiclesDir=" + ModCatalog.GameRelative(catalog, car.VehiclesDir) + "\\");
+        if (!SameDir(vehiclesDir, catalog.VehiclesDir)) overrides.Add("  VehiclesDir=" + ModCatalog.GameRelative(catalog, vehiclesDir) + "\\");
         if (!SameDir(track.TracksDir, catalog.TracksDir)) overrides.Add("  TracksDir=" + ModCatalog.GameRelative(catalog, track.TracksDir) + "\\");
 
         // The safety car is found by file name in the vehicles folder, whatever the filter says.
         var safetyCar = catalog.Cars
-            .Where(c => SameDir(c.VehiclesDir, car.VehiclesDir) && RfFilter.Words(c.Classes).Contains("PaceCar"))
+            .Where(c => SafeFiles.IsInside(c.Path, vehiclesDir) && RfFilter.Words(c.Classes).Contains("PaceCar"))
             .OrderBy(c => c.FileName.Equals("Hammer_PC.veh", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
             .Select(c => c.FileName).FirstOrDefault();
         var scene = ModCatalog.FirstNonEmpty(track.SceneName, Path.GetFileNameWithoutExtension(track.ScnPath));
@@ -118,6 +118,41 @@ internal static class QuickDriveRfm
 
     private static bool SameDir(string a, string b) =>
         Path.TrimEndingDirectorySeparator(a).Equals(Path.TrimEndingDirectorySeparator(b), StringComparison.OrdinalIgnoreCase);
+
+    private static string VehicleRoot(ModCatalog catalog, CarInfo car)
+    {
+        if (!SameDir(car.VehiclesDir, catalog.VehiclesDir)) return car.VehiclesDir;
+        var seriesRoot = catalog.Mods
+            .Where(mod => !mod.IsCatchAll && !SameDir(mod.VehiclesDir, car.VehiclesDir) &&
+                          mod.Cars.Any(candidate => SameDir(candidate.Path, car.Path)))
+            .OrderByDescending(mod => mod.VehiclesDir.Length)
+            .Select(mod => mod.VehiclesDir).FirstOrDefault();
+        if (seriesRoot is null) return car.VehiclesDir;
+
+        // Different versions of a mod can share a series but use different roots. For example,
+        // some Subaru GENs already include WRC_SUBARU after <VEHDIR> and need the default root.
+        try
+        {
+            var veh = RfText.Parse(RfText.ReadText(car.Path, 65536));
+            var graphics = RfText.Get(veh, "Graphics");
+            if (string.IsNullOrWhiteSpace(graphics) || Path.IsPathRooted(graphics)) return seriesRoot;
+            for (var dir = Path.GetDirectoryName(car.Path); dir is not null && SafeFiles.IsInside(dir, seriesRoot); dir = Path.GetDirectoryName(dir))
+            {
+                var gen = Path.GetFullPath(Path.Combine(dir, graphics));
+                if (!SafeFiles.IsInside(gen, seriesRoot) || !File.Exists(gen)) continue;
+                const string token = "<VEHDIR>";
+                var paths = RfText.Parse(RfText.ReadText(gen, 512 * 1024))
+                    .Where(e => e.Key.Equals("SearchPath", StringComparison.OrdinalIgnoreCase) &&
+                                e.Value.StartsWith(token, StringComparison.OrdinalIgnoreCase))
+                    .Select(e => e.Value[token.Length..].Trim('\\', '/')).Where(p => p.Length != 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                int Matches(string root) => paths.Count(p => SafeFiles.IsInside(Path.Combine(root, p), root) && Directory.Exists(Path.Combine(root, p)));
+                return Matches(car.VehiclesDir) > Matches(seriesRoot) ? car.VehiclesDir : seriesRoot;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+        return seriesRoot;
+    }
 
     // Session times and points as in the stock ANY_DEV_ONLY.rfm.
     private const string Scoring = """

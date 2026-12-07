@@ -5,7 +5,7 @@ namespace RFactor1VR;
 
 // What the player picked for one install: profile, mod (.rfm file name, or QuickDrive), car (.veh
 // path relative to the game folder) and track (.gdb path, relative).
-internal sealed record InstallChoice(string Folder, string? Profile = null, string? Mod = null, string? Car = null, string? Track = null);
+internal sealed record InstallChoice(string Folder, string? Profile = null, string? Mod = null, string? Car = null, string? Track = null, VideoSettings? Video = null);
 
 // Launcher choices, saved by Save settings or a launch (settings.json in the data folder).
 // RecenterKey / RecenterModifiers: the shortcut that recentres in VR (virtual-key code, 0 for none; Ctrl 1,
@@ -16,6 +16,8 @@ internal sealed record InstallChoice(string Folder, string? Profile = null, stri
 // alone (practice) or in a quick race.
 // SeatPanelKeys / SeatPanelPad / SeatPanelWheel: the in-game seat and HUD panel's keys, Xbox controller
 // buttons and wheel buttons (PanelControls.cs: PanelKeys, PanelPad, PanelWheel formats).
+// PadRumble: an Xbox controller's rumble from rFactor's force feedback (src/pad_rumble.cpp), in percent:
+// 0 off, 100 rFactor's own strength, up to 400 (weak rumble about that many times stronger).
 internal sealed record Choices(
     bool ModernInterface = true,
     string Runtime = OpenXrRuntimes.Default,
@@ -35,9 +37,14 @@ internal sealed record Choices(
     DrivingBinding? RecenterButton = null,
     string SeatPanelKeys = PanelKeys.Default,
     string SeatPanelPad = PanelPad.Default,
-    string SeatPanelWheel = "")
+    string SeatPanelWheel = "",
+    int PadRumble = Choices.DefaultPadRumble,
+    ChaseCameraSettings? ChaseCamera = null,
+    int CockpitNearCm = 1)
 {
     public const int DefaultRecenterKey = 0x2E;
+    public const int DefaultPadRumble = 300, MinPadRumble = 100, MaxPadRumble = 400;
+    public static bool ValidPadRumble(int value) => value == 0 || value is >= MinPadRumble and <= MaxPadRumble;
     public static readonly string[] MirrorLabels = ["Off", "Centre and side", "Centre only", "Side only"];
 
     private bool ValidButton
@@ -62,7 +69,7 @@ internal sealed record Choices(
 
     [JsonIgnore] public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterShortcut.Valid(RecenterKey, RecenterModifiers) && ValidButton && Mirrors is >= 0 and <= 3 && StartModes.Valid(Start) &&
         SeatPanelKeys is not null && PanelKeys.TryParse(SeatPanelKeys, out _) && SeatPanelPad is not null && PanelPad.TryParse(SeatPanelPad, out _) &&
-        SeatPanelWheel is not null && PanelWheel.TryParse(SeatPanelWheel, out _);
+        SeatPanelWheel is not null && PanelWheel.TryParse(SeatPanelWheel, out _) && ValidPadRumble(PadRumble) && CockpitNearCm is >= 1 and <= 10;
 }
 
 internal static class LauncherSettings

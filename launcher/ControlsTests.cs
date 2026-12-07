@@ -145,6 +145,13 @@ internal static class ControlsTests
         Check(keys["Steering Wheel Range"] == "900" && keys["Speed Sensitive Steering"] == "0.25000" && keys["FFB Device Type"] == "1" && keys["FFB Effects Level"] == "4" &&
               keys["FFB Gain"] == "0.75000" && keys["FFB steer force input max"] == "-11500.00000" && !keys.Keys.Any(k => k.StartsWith("Control - ")),
             "steering and force feedback, reversed by the sign of the profile's input max; no bindings when they are off");
+        steering.Steering = new() { PhysicalWheelRange = 900, WheelRange = 450 };
+        var paired = GameTextFile.Parse(Encoding.ASCII.GetBytes("Control - Steer Left=\"(1, 2)\"\r\nControl - Steer Right=\"(1, 1)\"\r\nControl - Accelerate=\"(1, 3)\"\r\n"));
+        Check(KeysOf(steering, [], notes)["Speed Sensitive Steering"] == "0.00000", "launcher steering starts with speed sensitivity disabled");
+        Check(steering.SteeringInput(paired, [WheelSlot], 270) == WheelSlot.Id + ",0,2.00000" &&
+            steering.SteeringInput(paired, [PadSlot], 270) is null, "half the physical range doubles input on the bound controller only");
+        paired.Set("Control - Accelerate", "(1, 1)");
+        Check(steering.SteeringInput(paired, [WheelSlot], 270) is null, "a shared pedal axis is never rescaled");
     }
 
     private const string ControllerSample =

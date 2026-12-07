@@ -10,14 +10,31 @@ namespace RFactor1VR;
 internal static class LauncherAppearance
 {
     public static bool Modern { get; set; }
-    public static bool Dark => Application.IsDarkModeEnabled;
-    public static Color Surface => Dark ? Color.FromArgb(25, 27, 31) : Color.FromArgb(246, 248, 251);
-    public static Color Cell => Dark ? Color.FromArgb(37, 40, 46) : Color.White;
-    public static Color Ink => Dark ? Color.FromArgb(236, 240, 246) : Color.FromArgb(28, 32, 40);
-    public static Color Line => Dark ? Color.FromArgb(70, 77, 90) : Color.FromArgb(184, 194, 210);
+    public static bool Dark => Modern || Application.IsDarkModeEnabled;
+    public static Color Surface => Dark ? Color.FromArgb(16, 22, 31) : Color.FromArgb(246, 248, 251);
+    public static Color Cell => Dark ? Color.FromArgb(31, 44, 60) : Color.White;
+    public static Color Ink => Dark ? Color.FromArgb(236, 242, 248) : Color.FromArgb(28, 32, 40);
+    public static Color Line => Dark ? Color.FromArgb(67, 87, 111) : Color.FromArgb(184, 194, 210);
     public static Color Accent => AccentFor(Dark);
-    internal static Color AccentFor(bool dark) => dark ? Color.FromArgb(110, 168, 255) : Color.FromArgb(22, 86, 184);
+    internal static Color AccentFor(bool dark) => dark ? Color.FromArgb(82, 181, 250) : Color.FromArgb(22, 86, 184);
     public static int Px(Control control, int value) => (int)Math.Round(value * control.DeviceDpi / 96.0);
+
+    public static void StyleDriveMode(RadioButton mode)
+    {
+        if (!Modern || SystemInformation.HighContrast)
+        {
+            mode.FlatStyle = FlatStyle.Standard;
+            mode.UseVisualStyleBackColor = true;
+            return;
+        }
+        mode.FlatStyle = FlatStyle.Flat;
+        mode.UseVisualStyleBackColor = false;
+        mode.BackColor = mode.Checked ? Color.FromArgb(8, 111, 178) : Cell;
+        mode.ForeColor = Ink;
+        mode.FlatAppearance.BorderColor = mode.Checked ? Accent : Line;
+        mode.FlatAppearance.CheckedBackColor = Color.FromArgb(8, 111, 178);
+        mode.FlatAppearance.MouseOverBackColor = Color.FromArgb(31, 64, 92);
+    }
 
     private sealed class OriginalStyle(Control control)
     {
@@ -32,13 +49,27 @@ internal static class LauncherAppearance
     {
         var original = Originals.GetValue(root, c => new(c));
         var styled = Modern && !SystemInformation.HighContrast;
-        var input = (root is TextBoxBase or ListControl or NumericUpDown) && root is not SelectableStatusText;
+        var input = (root is TextBoxBase or ListControl or ListView or NumericUpDown) && root is not SelectableStatusText;
         root.SuspendLayout();
         try
         {
             root.BackColor = styled ? (input ? Cell : Surface) : Dark && !SystemInformation.HighContrast ? Color.FromArgb(32, 32, 32) : input ? SystemColors.Window : SystemColors.Control;
             root.ForeColor = styled ? Ink : Dark && !SystemInformation.HighContrast ? Color.White : input ? SystemColors.WindowText : SystemColors.ControlText;
-            if (root.Tag is "hint" or "section" && styled) root.ForeColor = Accent;
+            if (styled)
+            {
+                if (root.Tag is "drive-surface") root.BackColor = Color.FromArgb(24, 34, 48);
+                if (root.Tag is "preview-canvas" or "preview-empty") root.BackColor = Color.FromArgb(11, 17, 26);
+                if (root.Tag is "hint" or "preview-empty") root.ForeColor = Color.FromArgb(161, 181, 203);
+                if (root.Parent?.Tag is "drive-surface" && !input && root.Tag is not ("preview-canvas" or "preview-empty" or "drive-mode"))
+                    root.BackColor = Color.FromArgb(24, 34, 48);
+            }
+            if (root is RadioButton { Tag: "drive-mode" } mode) StyleDriveMode(mode);
+            if (root is ComboBox { Tag: "drive-selection" } selector)
+            {
+                selector.FlatStyle = styled ? FlatStyle.Flat : FlatStyle.Standard;
+                selector.DrawMode = styled ? DrawMode.OwnerDrawFixed : DrawMode.Normal;
+                if (styled) selector.ItemHeight = TextRenderer.MeasureText("Ag", selector.Font).Height + Px(selector, 3);
+            }
             // Windows dark mode draws flat buttons with a frame even at border size 0;
             // matching the frame to the background keeps headings borderless.
             if (root is Button { Tag: "section" } heading) { heading.FlatAppearance.BorderSize = 0; heading.FlatAppearance.BorderColor = heading.BackColor; }
@@ -57,9 +88,9 @@ internal static class LauncherAppearance
                     button.FlatAppearance.MouseDownBackColor = Dark ? Color.FromArgb(40, 60, 98) : Color.FromArgb(204, 222, 250);
                     if (button.Name == "LaunchVR")
                     {
-                        button.BackColor = Color.FromArgb(22, 86, 184); button.ForeColor = Color.White;
-                        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(17, 70, 154);
-                        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(12, 54, 122);
+                        button.BackColor = Color.FromArgb(8, 111, 178); button.ForeColor = Color.White;
+                        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(12, 128, 196);
+                        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(7, 85, 145);
                     }
                 }
             }

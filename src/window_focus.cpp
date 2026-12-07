@@ -1,6 +1,8 @@
 #include "common.h"
+#include "chase_camera.h"
 #include "vr_screen.h"
 #include "seat_panel.h"
+#include "pad_rumble.h"
 #include <MinHook.h>
 #include <cstring>
 
@@ -35,7 +37,7 @@ namespace rf1vr {
 namespace {
 
 constexpr uintptr_t gameState = 0x779A0C, pump = 0x464490, shutdown = 0x4622C0, shutdownThis = 0x779A08,
-                    crtExit = 0x67649A, closeCheck = 0x463C0A;
+                    crtExit = 0x67649A, closeCheck = 0x463C0A, introPending = 0x85EF42;
 constexpr int menus = 2; // game state [0x779A0C]: 2 the menus, 5 a session on the track, 7 shutting down
 
 HWND window{};
@@ -68,7 +70,8 @@ int __fastcall HookPump(void* self, void* edx) {
     if(closeInstalled && closeRequested == 0 && State() != 7 && AltF4Held()) RequestClose("Alt+F4");
     if(closeRequested == 1 && InterlockedCompareExchange(&closeRequested, 2, 1) == 1) {
         const int state = State();
-        if(state == menus) {
+        // The game also reports state 2 during the intro. Its menu shutdown can fault in the movie thread.
+        if(state == menus && !*reinterpret_cast<const volatile BYTE*>(introPending)) {
             Log("window: closing from the menus: the game's shutdown, then exit(0)");
             LogFlush();
             reinterpret_cast<ShutdownFn>(shutdown)(reinterpret_cast<void*>(shutdownThis), nullptr);
@@ -79,8 +82,9 @@ int __fastcall HookPump(void* self, void* edx) {
         // Elsewhere (on the track, loading) the game's shutdown crashes releasing the session
         // (0x609AC7 under 0x46236B): the game itself always unloads the track first. Quit as a
         // killed process would, after ending the VR session; the launcher restores its files.
-        Log("window: closing in game state %d: %sthe process ends (the game's shutdown only runs from the menus)", state,
+        Log("window: closing in game state %d: %sthe process ends", state,
             GetConfig().vr ? "the VR session ends, then " : "");
+        rumble::Stop();
         vr::Shutdown();
         LogFlush();
         TerminateProcess(GetCurrentProcess(), 0);
@@ -89,6 +93,7 @@ int __fastcall HookPump(void* self, void* edx) {
 }
 
 LRESULT CALLBACK GameWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    if(chase::HandleMouse(hwnd, message, wParam, lParam)) return 0;
     const bool keepActive = GetConfig().keepActive;
     switch(message) {
     case WM_CLOSE:

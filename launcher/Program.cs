@@ -64,7 +64,7 @@ internal static class Program
         try
         {
             ApplicationConfiguration.Initialize();
-            Application.SetColorMode(SystemColorMode.System);
+            Application.SetColorMode(LauncherSettings.Load().ModernInterface ? SystemColorMode.Dark : SystemColorMode.System);
             using var window = new MainForm();
             Application.Run(window);
             return 0;
@@ -156,7 +156,7 @@ internal static class Program
             var choices = LauncherSettings.Load();
             if (startMode is not null) choices = choices with { Start = startMode };
             var request = LaunchPlan.Request(game, profile, vr, content, rfm, vehicle, scene, choices, ModPresets.Load(), environment);
-            if (GameSession.Problem(request, vr ? GameSession.ProxySource() : null) is { } refused) { Console.Error.WriteLine(refused); return 1; }
+            if (GameSession.Problem(request, GameSession.ProxySource()) is { } refused) { Console.Error.WriteLine(refused); return 1; }
             if (dryRun)
             {
                 Console.WriteLine($"Would launch {rfm}: {vehicle} on {scene}{(vr ? " in VR" : "")}, profile {profile}, start {request.Start}.");

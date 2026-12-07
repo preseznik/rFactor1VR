@@ -1,7 +1,10 @@
 #include "common.h"
+#include "chase_camera.h"
 #include "vr_screen.h"
 #include "stereo.h"
 #include "seat_panel.h"
+#include "pad_rumble.h"
+#include "video_mode.h"
 #include <MinHook.h>
 #include <d3d9on12.h>
 #include <filesystem>
@@ -39,7 +42,8 @@ static FARPROC RealOrdinal(unsigned short ordinal) {
 using ExitProcessFn = void(WINAPI*)(UINT);
 static ExitProcessFn realExitProcess{};
 static void WINAPI HookExitProcess(UINT code) {
-    rf1vr::vr::Shutdown();
+    rf1vr::rumble::Stop();
+    if(rf1vr::GetConfig().vr) rf1vr::vr::Shutdown();
     realExitProcess(code);
 }
 
@@ -55,10 +59,10 @@ static void OnGameCodeReady() {
         unsigned(host.textEnd));
     Log("config vr=%d on12=%d skipIntro=%d start=%u dump=%d traceFrame=%u x%u shots=%u log=%ls", config.vr, config.on12,
         config.skipIntro, config.startMode, config.dumpImage, config.traceFrame, config.traceFrames, config.shotCount, config.logDir);
-    Log("config seat (%.2f %.2f %.2f) m, hud %.2f m ahead, %.2f m down, %.2f m wide, %.2f m right; recenter key %02x mods %u%s, mirrors once %d, shadows once %d",
+    Log("config seat (%.2f %.2f %.2f) m, hud %.2f m ahead, %.2f m down, %.2f m wide, %.2f m right; recenter key %02x mods %u%s, mirrors once %d, shadows once %d, near clip %.3f m, pad rumble %u%%",
         config.seat[0], config.seat[1], config.seat[2], config.hudDistance, config.hudDrop, config.hudWidth, config.hudRight, config.recenterKey,
         config.recenterMods, config.recenterEvent[0] ? " + controller button" : "",
-        config.rearviewOnce, config.shadowsOnce);
+        config.rearviewOnce, config.shadowsOnce, config.nearClip, config.padRumble);
     if(config.vr)
         Log("config seat panel: keys %u %u %u %u %u %u %u %u %u %u, controller %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx, wheel %d; seat for '%ls', HUD for '%ls'",
             config.panelKeys[0], config.panelKeys[1], config.panelKeys[2], config.panelKeys[3], config.panelKeys[4], config.panelKeys[5],
@@ -71,11 +75,11 @@ static void OnGameCodeReady() {
     Log("command line: %ls", command);
     const MH_STATUS status = MH_Initialize();
     if(status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) Log("MinHook init failed: %d", status);
-    if(config.vr) {
+    if(config.vr || (config.padRumble && host.isGame)) {
         void* target = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "ExitProcess"));
         MH_STATUS hook = MH_CreateHook(target, reinterpret_cast<void*>(&HookExitProcess), reinterpret_cast<void**>(&realExitProcess));
         if(hook == MH_OK) hook = MH_EnableHook(target);
-        Log("ExitProcess hook for VR shutdown: %s", MH_StatusToString(hook));
+        Log("ExitProcess hook for the VR shutdown and the rumble motors: %s", MH_StatusToString(hook));
     }
     if(!host.isGame) {
         Log("not rFactor.exe: observing D3D9 only");
@@ -87,10 +91,13 @@ static void OnGameCodeReady() {
     if(config.raceWatch) InstallRaceWatch();
     if(config.autoDrive) InstallAutoDrive();
     InstallGameStart();
+    InstallVideoMode();
     InstallGameClose();
+    chase::Install();
     if(config.traceFrame || config.traceSecond || config.stereoTest || config.vr) InstallViewWatch();
     stereo::Install();
-    if(config.vr) panel::InstallInputFilter();
+    if(config.vr || config.steerGain > 1.f) panel::InstallInputFilter();
+    rumble::Install();
     LogFlush();
 }
 

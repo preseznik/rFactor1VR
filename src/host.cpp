@@ -129,18 +129,58 @@ Config LoadConfig() {
     };
     list(L"RF1VR_SHOT_FRAMES", c.shotFrames, c.shotCount);
     list(L"RF1VR_SHOT_SECONDS", c.shotSeconds, c.shotSecondCount);
+    c.showroomPreview = EnvNumber(L"RF1VR_SHOWROOM_PREVIEW", 0) != 0;
+    wchar_t video[80]{};
+    EnvText(L"RF1VR_VIDEO_MODE", video);
+    unsigned adapter{}, width{}, height{}, refresh{}, bits{}, windowed{}, samples{};
+    if(swscanf_s(video, L"%u,%u,%u,%u,%u,%u,%u", &adapter, &width, &height, &refresh, &bits, &windowed, &samples) == 7 &&
+       adapter < 32 && width >= 640 && width <= 7680 && height >= 480 && height <= 4320 && refresh <= 1000 &&
+       (bits == 16 || bits == 32) && windowed <= 1 && (samples == 0 || samples == 2 || samples == 4 || samples == 8)) {
+        c.videoWidth = width;
+        c.videoHeight = height;
+        c.videoRefresh = refresh;
+        c.videoBits = bits;
+        c.videoWindowed = windowed != 0;
+        c.videoSamples = samples;
+    }
     c.traceSecond = EnvNumber(L"RF1VR_TRACE_SECOND", 0);
     c.raceWatch = EnvFlag(L"RF1VR_RACE_WATCH");
     c.keepActive = EnvNumber(L"RF1VR_KEEP_ACTIVE", c.vr ? 1 : 0) != 0;
     c.shadowsOnce = EnvNumber(L"RF1VR_SHADOWS_ONCE", 1) != 0;
     c.rearviewOnce = EnvNumber(L"RF1VR_REARVIEW_ONCE", 1) != 0;
     c.mirror = EnvNumber(L"RF1VR_MIRROR", 1) != 0;
+    const unsigned chaseMouse = EnvNumber(L"RF1VR_CHASE_MOUSE", 0);
+    if(chaseMouse <= unsigned(ChaseMouse::Always)) c.chaseMouse = static_cast<ChaseMouse>(chaseMouse);
+    c.chaseMouseSensitivity = std::clamp(EnvNumber(L"RF1VR_CHASE_MOUSE_SENS", 100), 25u, 300u) / 100.f;
+    c.chaseStickSensitivity = std::clamp(EnvNumber(L"RF1VR_CHASE_STICK_SENS", 100), 25u, 300u) / 100.f;
+    c.chaseInvertVertical = EnvFlag(L"RF1VR_CHASE_INVERT_Y");
+    c.chaseHorizontalOnly = EnvFlag(L"RF1VR_CHASE_HORIZONTAL");
+    c.chaseMaxDistance = static_cast<float>(std::min(EnvNumber(L"RF1VR_CHASE_MAX_M", 0), 100u));
     c.recenterKey = EnvNumber(L"RF1VR_RECENTER_KEY", VK_DELETE) & 0xFF;
     c.recenterMods = EnvNumber(L"RF1VR_RECENTER_MODS", 1) & 7;
     {
         const DWORD length = GetEnvironmentVariableW(L"RF1VR_RECENTER_EVENT", c.recenterEvent, _countof(c.recenterEvent));
         if(length >= _countof(c.recenterEvent) || wcsncmp(c.recenterEvent, L"Local\\rFactor1VR.", 17) != 0) c.recenterEvent[0] = 0;
     }
+    c.padRumble = EnvNumber(L"RF1VR_PAD_RUMBLE", 0);
+    if(c.padRumble) c.padRumble = std::clamp(c.padRumble, 100u, 400u);
+    wchar_t steer[80]{};
+    EnvText(L"RF1VR_STEER_INPUT", steer);
+    if(wchar_t* axis = wcschr(steer, L',')) {
+        *axis++ = 0;
+        wchar_t* gain = nullptr;
+        const unsigned long index = wcstoul(axis, &gain, 10);
+        if(gain != axis && *gain == L',' && index < 8 && SUCCEEDED(CLSIDFromString(steer, &c.steerDevice))) {
+            wchar_t* end = nullptr;
+            const float scale = wcstof(gain + 1, &end);
+            if(end != gain + 1 && !*end && scale >= 1.f && scale <= 20.f) {
+                c.steerAxis = index;
+                c.steerGain = scale;
+            }
+        }
+    }
+    float nearClip = 0;
+    if(EnvFloats(L"RF1VR_NEAR_CM", &nearClip, 1)) c.nearClip = std::clamp(nearClip, 1.0f, 50.0f) / 100;
     float seat[3]{};
     if(EnvFloats(L"RF1VR_SEAT_CM", seat, 3))
         for(int i = 0; i < 3; ++i) c.seat[i] = std::clamp(seat[i], -50.0f, 50.0f) / 100;

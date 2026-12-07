@@ -34,7 +34,6 @@ internal sealed partial class MainForm : LauncherForm
     private readonly Button removeInstall = Button("Remove", "RemoveInstall");
     private readonly ComboBox profile = Combo("Profile");
     private readonly ComboBox mod = Combo("Mod");
-    private readonly Label modSummary = TextLabel("");
     private readonly ComboBox car = Combo("Car");
     private readonly ComboBox track = Combo("Track");
     private readonly CheckBox skipIntro = Check("SkipIntro", "Skip the intro videos");
@@ -69,6 +68,7 @@ internal sealed partial class MainForm : LauncherForm
     private readonly Button launchDesktop = Button("Launch", "Launch");
     private readonly Button launchVr = Button("Launch VR", "LaunchVR");
     private readonly Button save = Button("Save settings", "SaveSettings");
+    private readonly Button updateButton = new() { Name = "UpdateAvailable", AutoSize = true, Visible = false, Anchor = AnchorStyles.Right, Margin = new Padding(8, 0, 8, 0), Padding = new Padding(5, 2, 5, 2), UseMnemonic = false };
     private readonly Button restore = Button("Restore original files", "RestoreFiles");
     private readonly Button openLogs = Button("Open logs", "OpenLogs");
     private readonly Button endSession = Button("End session", "EndSession");
@@ -88,12 +88,12 @@ internal sealed partial class MainForm : LauncherForm
     {
         Text = Branding.Title + " — " + BuildInfo.Channel; Font = new Font("Segoe UI", 10);
         KeyPreview = true; AutoScaleMode = AutoScaleMode.Dpi; MinimumSize = new Size(560, 540);
-        ClientSize = new Size(900, 720); StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(1080, 720); StartPosition = FormStartPosition.CenterScreen;
         LauncherAppearance.Modern = choices.ModernInterface;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 1, RowCount = 5 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 16, 12), ColumnCount = 1, RowCount = 3 };
         layout.ColumnStyles.Add(new(SizeType.Percent, 100));
-        foreach (var size in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize })
+        foreach (var size in new[] { SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize })
             layout.RowStyles.Add(new(size, size == SizeType.Percent ? 100 : 0));
         var title = TextLabel(Branding.Title); title.Font = new Font(Font.FontFamily, 20, FontStyle.Bold);
         var channel = TextLabel(BuildInfo.Channel + " " + BuildInfo.Version); channel.Name = "Channel"; channel.Tag = "hint";
@@ -101,32 +101,39 @@ internal sealed partial class MainForm : LauncherForm
         help.Click += (_, _) => ShowAbout();
         HelpRequested += (_, e) => { e.Handled = true; ShowAbout(); }; // F1
         tips.SetToolTip(help, "Help / About, with updates. You can also press F1.");
+        updateButton.Click += (_, _) => ShowAbout(); // as in GRID2VR and DIRT3VR: beside ?, while a newer release exists
         Shown += async (_, _) =>
         {
             if (SelfTesting) return;
             _ = Task.Run(() => Updates.CleanDownloads(DateTime.UtcNow, BuildInfo.Version)); // installers already installed
             await CheckUpdatesAtStartup();
         };
-        layout.Controls.Add(new LauncherHeader(Branding.Logo(64), title, channel, new Panel { Size = Size.Empty, Margin = Padding.Empty }, help));
-        state.Margin = new Padding(0, 8, 0, 16); layout.Controls.Add(state);
+        layout.Controls.Add(new LauncherHeader(Branding.Logo(44), title, channel, updateButton, help));
         Tabs = new ModernTabs { Name = "LauncherTabs", Dock = DockStyle.Fill };
-        layout.Controls.Add(Tabs);
+        layout.Controls.Add(Tabs, 0, 1);
 
         BuildDrivePage();
         BuildModsPage();
+        BuildVideoPage();
         BuildVrPage();
         BuildControlsPage();
         BuildAdvancedPage();
         BuildLogsPage();
 
-        notice.Margin = new Padding(0, 10, 0, 8); layout.Controls.Add(notice);
+        notice.Margin = new Padding(0, 0, 0, 6);
         endSession.Visible = false;
-        layout.Controls.Add(new LauncherFooter(launchDesktop, launchVr, save, restore, openLogs, endSession));
+        var actionArea = new TableLayoutPanel { ColumnCount = 1, RowCount = 2, Dock = DockStyle.Fill, AutoSize = true, Margin = Padding.Empty };
+        actionArea.ColumnStyles.Add(new(SizeType.Percent, 100));
+        actionArea.RowStyles.Add(new(SizeType.AutoSize));
+        actionArea.RowStyles.Add(new(SizeType.AutoSize));
+        actionArea.Controls.Add(notice, 0, 0);
+        actionArea.Controls.Add(new LauncherFooter(launchDesktop, launchVr, save, restore, openLogs, endSession), 0, 1);
+        layout.Controls.Add(actionArea, 0, 2);
         Controls.Add(layout);
         void FitStatusLabels()
         {
             var width = Math.Max(1, layout.ClientSize.Width - layout.Padding.Horizontal);
-            state.FitWidth(width); notice.FitWidth(width);
+            notice.FitWidth(width);
         }
         layout.SizeChanged += (_, _) => FitStatusLabels(); FitStatusLabels();
 
@@ -137,6 +144,7 @@ internal sealed partial class MainForm : LauncherForm
         openLogs.Click += (_, _) => OpenFolder(Installations.LogDirectory);
         endSession.Click += async (_, _) =>
         {
+            if (previewBatch is not null) { StopPreviewBatch(); return; }
             if (sessionGame is not { } game) return;
             endSession.Enabled = false;
             notice.Text = "Asking rFactor to close…";
@@ -148,35 +156,7 @@ internal sealed partial class MainForm : LauncherForm
     }
 
     // ---- pages ----
-    private void BuildDrivePage()
-    {
-        var page = Page(Tabs, "Drive");
-        Section(page, "rFactor install");
-        var installButtons = Row(addInstall, removeInstall);
-        Field(page, "Game folder", install);
-        page.Controls.Add(installButtons);
-        Field(page, "Profile", profile);
-        page.Controls.Add(Hint("Your rFactor driver profile (UserData folder). The game uses its settings, controls and career."));
-        Section(page, "Mod, car and track");
-        Field(page, "Mod", mod);
-        page.Controls.Add(modSummary);
-        Field(page, "Car", car);
-        Field(page, "Track", track);
-        page.Controls.Add(Hint("Your choice stays in the profile, as if picked in the game."));
-        Section(page, "Start-up");
-        Field(page, "Start", start);
-        page.Controls.Add(Hint("Practice and Race load the track with your car and put you in the cockpit, past the menus and the monitor: alone, or in rFactor's quick race with your profile's opponents and laps. Main menu starts rFactor as usual."));
-        page.Controls.Add(skipIntro);
-        page.Controls.Add(Hint("No ISI logo or pre-game film. Both work for Launch and Launch VR, but not alongside another mod's d3d9.dll."));
-
-        install.SelectedIndexChanged += (_, _) => { if (!filling) InstallChanged(); };
-        profile.SelectedIndexChanged += (_, _) => { if (!filling) RememberSelection(); };
-        mod.SelectedIndexChanged += (_, _) => { if (!filling) ModChanged(); };
-        car.SelectedIndexChanged += (_, _) => { if (!filling) { CarChanged(); RememberSelection(); } };
-        track.SelectedIndexChanged += (_, _) => { if (!filling) RememberSelection(); };
-        addInstall.Click += (_, _) => AddInstall();
-        removeInstall.Click += (_, _) => RemoveInstall();
-    }
+    private readonly NumericUpDown cockpitNear = Number("CockpitNear", 1, 10);
 
     private void BuildVrPage()
     {
@@ -188,13 +168,14 @@ internal sealed partial class MainForm : LauncherForm
         runtime.SelectedIndexChanged += (_, _) => runtimeSummary.Text = OpenXrRuntimes.Describe(Selected(runtime) ?? OpenXrRuntimes.Default);
 
         Section(page, "In the cockpit");
+        Field(page, "Cockpit near clip (cm)", cockpitNear);
+        tips.SetToolTip(cockpitNear, "Lower values keep the dashboard and wheel visible closer to your eyes. Applies in VR.");
         page.Controls.Add(Hint("Recentring happens each time you get into the car, and with the shortcut or controller button set on the Controls tab (Ctrl+Delete unless changed there)."));
         page.Controls.Add(comfort);
         page.Controls.Add(desktopMirror);
 
         Section(page, "Mirrors and shadows");
         for (var i = 0; i < Choices.MirrorLabels.Length; ++i) mirrors.Items.Add(new Option(i.ToString(), Choices.MirrorLabels[i]));
-        foreach (var (value, label) in StartModes.All) start.Items.Add(new Option(value, label));
         Field(page, "Mirrors", mirrors);
         page.Controls.Add(Hint("Sets the game's Rearview option and its Quality preset to Custom for VR sessions (the Normal preset turns mirrors off). Both are put back afterwards."));
         page.Controls.Add(mirrorsOnce);
@@ -278,6 +259,7 @@ internal sealed partial class MainForm : LauncherForm
             SelectValue(runtime, choices.Runtime);
             SelectValue(mirrors, choices.Mirrors.ToString());
             comfort.Checked = choices.VrComfort;
+            cockpitNear.Value = choices.CockpitNearCm;
             desktopMirror.Checked = choices.DesktopMirror;
             mirrorsOnce.Checked = choices.MirrorsOnce;
             shadowsOnce.Checked = choices.ShadowsOnce;
@@ -301,8 +283,11 @@ internal sealed partial class MainForm : LauncherForm
             SeatPanelKeys = PanelKeysChoice,
             SeatPanelPad = PanelPadChoice,
             SeatPanelWheel = PanelWheelChoice,
+            ChaseCamera = ChaseCameraChoice,
+            PadRumble = PadRumbleChoice,
             Mirrors = int.TryParse(Selected(mirrors), out var mirror) ? mirror : 1,
             VrComfort = comfort.Checked,
+            CockpitNearCm = (int)cockpitNear.Value,
             DesktopMirror = desktopMirror.Checked,
             MirrorsOnce = mirrorsOnce.Checked,
             ShadowsOnce = shadowsOnce.Checked,
@@ -311,7 +296,7 @@ internal sealed partial class MainForm : LauncherForm
             SelectedInstall = SelectedInstall(),
         };
         if (SelectedInstall() is { } game)
-            current = current.With(new InstallChoice(game, Selected(profile), Selected(mod), Selected(car), Selected(track)));
+            current = current.With(new InstallChoice(game, Selected(profile), Selected(mod), Selected(car), Selected(track), CurrentVideo()));
         return current;
     }
 
@@ -334,8 +319,9 @@ internal sealed partial class MainForm : LauncherForm
     private void RememberSelection()
     {
         if (SelectedInstall() is { } game)
-            choices = choices.With(new InstallChoice(game, Selected(profile), Selected(mod), Selected(car), Selected(track)));
+            choices = choices.With(new InstallChoice(game, Selected(profile), Selected(mod), Selected(car), Selected(track), choices.For(game).Video));
         LoadPreset();
+        RefreshDrivePreviews();
     }
 
     // ---- installs ----
@@ -384,18 +370,22 @@ internal sealed partial class MainForm : LauncherForm
 
     private void InstallChanged()
     {
+        ++contentVersion;
         var game = SelectedInstall();
+        try { LoadVideo(game); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { LoadVideo(null); }
         removeInstall.Enabled = game is not null && !game.Equals(steamFolder, StringComparison.OrdinalIgnoreCase);
         content = null;
         filling = true;
         try
         {
             profile.Items.Clear(); mod.Items.Clear(); car.Items.Clear(); track.Items.Clear();
-            modSummary.Text = "";
         }
         finally { filling = false; }
+        RefreshDrivePreviews();
         if (game is null)
         {
+            if (driveInstallSection is not null) driveInstallSection.Collapsed = false;
             state.Text = "rFactor was not found. Use Add folder… to choose the folder that contains rFactor.exe.";
             EnableActions();
             return;
@@ -417,7 +407,7 @@ internal sealed partial class MainForm : LauncherForm
         finally { filling = false; }
         state.Text = profile.Items.Count == 0
             ? "No rFactor profile yet: start rFactor once from Steam and create your driver, then come back."
-            : $"rFactor {Installations.BuildName(game)} in {game}. Reading mods…";
+            : $"rFactor {Installations.BuildName(game)}  ·  Reading installed content…";
         LoadContent(game);
         RefreshArchiveList();
         EnableActions();
@@ -445,7 +435,8 @@ internal sealed partial class MainForm : LauncherForm
         }
         content = loaded;
         FillMods(choices.For(game));
-        state.Text = $"rFactor {Installations.BuildName(game)} in {game}: {loaded.Summary}";
+        state.Text = $"rFactor {Installations.BuildName(game)}  ·  {loaded.DriveSummary}";
+        tips.SetToolTip(state, game);
         RefreshModList();
         EnableActions();
     }
@@ -470,7 +461,7 @@ internal sealed partial class MainForm : LauncherForm
     {
         if (content is null || Selected(mod) is not { } file) return;
         saved ??= choices.For(SelectedInstall() ?? "");
-        modSummary.Text = content.Describe(file);
+        tips.SetToolTip(mod, content.Describe(file));
         filling = true;
         try
         {
@@ -540,15 +531,8 @@ internal sealed partial class MainForm : LauncherForm
         try
         {
             var request = LaunchPlan.Request(game, profileName, vr, content, Selected(mod)!, Selected(car), Selected(track), choices, presets, driving: controls);
-            if (GameSession.Problem(request, vr ? GameSession.ProxySource() : null) is { } problem) { notice.Text = problem; return; }
-            GameSession.WriteRequest(request);
-            var start = new ProcessStartInfo(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "rFactor1VR.exe")) { UseShellExecute = false, CreateNoWindow = true };
-            start.ArgumentList.Add("--play");
-            start.ArgumentList.Add(GameSession.RequestPath(game));
-            supervisor = Process.Start(start) ?? throw new IOException("The session could not start.");
-            sessionGame = game;
+            StartSession(request);
             notice.Text = vr ? "Starting rFactor in VR…" : "Starting rFactor…";
-            sessionTimer.Start();
             EnableActions();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception)
@@ -557,34 +541,60 @@ internal sealed partial class MainForm : LauncherForm
         }
     }
 
+    private void StartSession(SessionRequest request)
+    {
+        if (GameSession.Problem(request, GameSession.ProxySource()) is { } problem) throw new IOException(problem);
+        GameSession.WriteRequest(request);
+        var start = new ProcessStartInfo(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "rFactor1VR.exe")) { UseShellExecute = false, CreateNoWindow = true };
+        start.ArgumentList.Add("--play");
+        start.ArgumentList.Add(GameSession.RequestPath(request.Game));
+        supervisor = Process.Start(start) ?? throw new IOException("The session could not start.");
+        sessionGame = request.Game;
+        sessionTimer.Start();
+    }
+
     private void PollSession()
     {
         if (sessionGame is not { } game) { sessionTimer.Stop(); return; }
-        if (GameSession.ReadStatus(game) is { } status) notice.Text = status.Message;
+        var status = GameSession.ReadStatus(game);
+        if (previewBatch is { } batch) notice.Text = batch.Progress;
+        else if (status is not null) notice.Text = status.Message;
         if (PresetsWriteTime() != presetsWritten) ReloadPresets(); // the in-game seat panel saved
         if (supervisor is { HasExited: true })
         {
             sessionTimer.Stop();
-            if (GameSession.ReadStatus(game) is { } last) notice.Text = last.Message;
+            var last = GameSession.ReadStatus(game);
+            var exitCode = supervisor.ExitCode;
             supervisor.Dispose();
             supervisor = null;
             sessionGame = null;
             ShowLastLog();
+            if (previewBatch is not null) CompletePreview(last, exitCode);
+            else if (last is not null) notice.Text = last.Message;
         }
         EnableActions();
     }
 
     private void EnableActions()
     {
-        var running = supervisor is { HasExited: false };
+        var running = supervisor is not null || findingPreviews || previewBatch is not null;
         var game = SelectedInstall();
         var ready = !running && game is not null && content is not null && profile.SelectedItem is not null && mod.SelectedItem is not null &&
                     car.SelectedItem is not null && track.SelectedItem is not null;
         launchDesktop.Enabled = ready;
         launchVr.Enabled = ready;
+        if (driveCarCard is not null) driveCarCard.CaptureButton.Enabled = ready;
+        generatePreviews.Enabled = ready;
         restore.Enabled = !running && game is not null;
-        endSession.Visible = running;
-        endSession.Enabled = running && GameSession.ReadStatus(sessionGame ?? "") is { State: SessionStatus.Running };
+        var endText = previewBatch is null ? "End session" : "Stop after this car";
+        if (endSession.Text != endText)
+        {
+            endSession.Text = endText;
+            endSession.Parent?.PerformLayout();
+        }
+        endSession.Visible = supervisor is not null || previewBatch is not null;
+        endSession.Enabled = previewBatch is { Stop: false } ||
+            (previewBatch is null && supervisor is not null && GameSession.ReadStatus(sessionGame ?? "") is { State: SessionStatus.Running });
         install.Enabled = addInstall.Enabled = !running;
         installArchive.Enabled = !running && game is not null;
         uninstallArchive.Enabled = !running && receipts.SelectedItems.Count > 0;
@@ -716,6 +726,13 @@ internal sealed partial class MainForm : LauncherForm
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (e.CloseReason == CloseReason.UserClosing && previewBatch is not null)
+        {
+            e.Cancel = true;
+            closeAfterPreview = true;
+            StopPreviewBatch();
+            return;
+        }
         if (windowLoaded)
         {
             var maximized = WindowState == FormWindowState.Maximized;
@@ -729,21 +746,33 @@ internal sealed partial class MainForm : LauncherForm
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { sessionTimer.Dispose(); supervisor?.Dispose(); tips.Dispose(); }
+        if (disposing) { sessionTimer.Dispose(); supervisor?.Dispose(); tips.Dispose(); drivePreviewMenu?.Dispose(); }
         base.Dispose(disposing);
     }
 
     internal void ApplyCollapsedSections(string? collapsedTitles)
     {
         var collapsed = (window with { CollapsedSections = collapsedTitles }).Collapsed();
-        foreach (var header in sectionHeaders) header.Collapsed = collapsed.Contains(header.Title);
+        foreach (var header in sectionHeaders)
+            header.Collapsed = collapsed.Contains(header.Title) && (header != driveInstallSection || SelectedInstall() is not null);
     }
 
     // Help / About (? or F1): version, links, updates and the README (Updates.cs).
     private void ShowAbout()
     {
         using var about = new AboutForm(SelectedInstall(), supervisor is not { HasExited: false } && !SelfTesting);
+        about.UpdateAvailable += ShowUpdate; // each check there: a newer release, or none
         about.ShowDialog(this);
+    }
+
+    // The header's update button, beside Help / About: shown while a newer release is known.
+    internal void ShowUpdate(AppRelease? release)
+    {
+        if (IsDisposed) return;
+        updateButton.Visible = release is not null;
+        updateButton.Text = release is null ? "" : "Update available: " + release.Tag;
+        updateButton.AccessibleDescription = release is null ? "" : $"{Branding.Title} {release.Tag} is available. Click to download and install it.";
+        tips.SetToolTip(updateButton, updateButton.AccessibleDescription);
     }
 
     // At startup (Help / About → Check for updates at startup): a quiet check that only reports a
@@ -756,8 +785,7 @@ internal sealed partial class MainForm : LauncherForm
             if (!prefs.CheckAtStartup) return;
             using var http = Updates.CreateClient();
             var release = await new Updates(http).Check(prefs.Experimental, CancellationToken.None);
-            if (release is not null && !IsDisposed && supervisor is not { HasExited: false })
-                notice.Text = $"Update available: {release.Tag}. Open Help / About (? or F1) to download and install it.";
+            if (release is not null) ShowUpdate(release);
         }
         catch (Exception error) when (error is IOException or System.Net.Http.HttpRequestException or System.Text.Json.JsonException or TaskCanceledException
                                           or KeyNotFoundException or InvalidOperationException or UnauthorizedAccessException) { }
@@ -805,11 +833,12 @@ internal sealed partial class MainForm : LauncherForm
         return stack;
     }
 
-    private void Section(Control parent, string title)
+    private SectionHeader Section(Control parent, string title)
     {
         var header = new SectionHeader(title) { Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 12, 0, 8) };
         header.CollapsedChanged += (_, _) => window = window.WithCollapsed(sectionHeaders.Where(h => h.Collapsed).Select(h => h.Title).Distinct());
         sectionHeaders.Add(header); parent.Controls.Add(header);
+        return header;
     }
 
     private static void Field(Control parent, string title, Control control) => parent.Controls.Add(new SettingRow(title, control));

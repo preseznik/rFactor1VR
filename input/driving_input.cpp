@@ -7,9 +7,15 @@
 // controllers, Xbox pads included (it reads them through DirectInput: one Z axis for both
 // triggers). So this reader lists exactly that, in that order, and keeps a device it cannot open
 // in the list (unreadable) so that the numbers still match the game's.
+//
+// An Xbox controller (XInput's HID driver: "IG_" in its device path) has no DirectInput force
+// feedback: its test is a rumble through XInputSetState, on every connected XInput controller (an
+// Xbox controller's DirectInput device does not say which XInput slot it is).
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
 #include <dinput.h>
+#include <xinput.h>
+#include <cwctype>
 #include <algorithm>
 #include <array>
 #include <memory>
@@ -36,6 +42,7 @@ struct Device {
     IDirectInputDevice8W* input{};
     GUID instance{};
     std::wstring id, name, product;
+    bool xbox{};
     unsigned axes{};
     AxisLayout layout;
     std::unique_ptr<Feedback> feedback;
@@ -65,6 +72,12 @@ BOOL CALLBACK Enumerate(const DIDEVICEINSTANCEW* info, void* user) {
         device->input->Release(); device->input=nullptr;
     }
     if(device->input) {
+        DIPROPGUIDANDPATH path{};
+        path.diph.dwSize=sizeof(path);path.diph.dwHeaderSize=sizeof(path.diph);path.diph.dwHow=DIPH_DEVICE;
+        if(SUCCEEDED(device->input->GetProperty(DIPROP_GUIDANDPATH,&path.diph))) {
+            for(auto& c:path.wszPath) c=static_cast<wchar_t>(std::towupper(c));
+            device->xbox=wcsstr(path.wszPath,L"IG_")!=nullptr;
+        }
         device->layout=ReadAxes(device->input); device->axes=device->layout.mask;
         device->input->Acquire();
     }
@@ -93,16 +106,40 @@ extern "C" __declspec(dllexport) int __cdecl CaptureName(void* capture,unsigned 
     const auto& device=*static_cast<Capture*>(capture)->devices[index];
     return wcscpy_s(id,idCount,device.id.c_str())==0 && wcscpy_s(name,nameCount,device.name.c_str())==0;
 }
+// 1 for an Xbox controller (rumble through XInput), 0 otherwise.
+extern "C" __declspec(dllexport) int __cdecl CaptureXbox(void* capture,unsigned index) {
+    if(!capture || index>=CaptureCount(capture)) return 0;
+    return static_cast<Capture*>(capture)->devices[index]->xbox ? 1 : 0;
+}
 extern "C" __declspec(dllexport) int __cdecl CaptureProduct(void* capture,unsigned index,wchar_t* product,unsigned count) {
     if(!capture || index>=CaptureCount(capture) || !product) return 0;
     return wcscpy_s(product,count,static_cast<Capture*>(capture)->devices[index]->product.c_str())==0;
 }
 
 // Plays a short test effect: a 10 Hz sine shake on a wheel's first force-feedback axis (or the
-// next shape the driver accepts). milliseconds==0 stops it.
+// next shape the driver accepts), or both rumble motors of an Xbox controller at half speed until
+// stopped. milliseconds==0 stops it.
 enum FeedbackResult { FeedbackStarted=1, FeedbackInvalid=0, FeedbackUnsupported=-1, FeedbackBusy=-2, FeedbackFailed=-3 };
 enum FeedbackStep : unsigned { StepNone, StepCapabilities, StepCreateDevice, StepDataFormat, StepCooperativeLevel,
-    StepAcquire, StepCreateEffect, StepStart };
+    StepAcquire, StepCreateEffect, StepStart, StepXInput };
+
+// The session supervisor uses a fresh handle after rFactor exits. Unlike the
+// Live Input test, acquiring it in the background does not move focus or play a force.
+extern "C" __declspec(dllexport) long __cdecl CaptureStopWheelFeedback(void* capture, unsigned index) {
+    if(!capture || index >= CaptureCount(capture)) return E_INVALIDARG;
+    auto& owner = *static_cast<Capture*>(capture);
+    auto& device = *owner.devices[index];
+    if(device.xbox) return DIERR_UNSUPPORTED;
+    Feedback feedback;
+    HRESULT hr = owner.input->CreateDevice(device.instance, &feedback.device, nullptr);
+    if(SUCCEEDED(hr)) hr = feedback.device->SetDataFormat(&c_dfDIJoystick2);
+    if(SUCCEEDED(hr)) hr = feedback.device->SetCooperativeLevel(owner.window, DISCL_EXCLUSIVE | DISCL_BACKGROUND);
+    if(SUCCEEDED(hr)) hr = feedback.device->Acquire();
+    if(FAILED(hr)) return hr;
+    const HRESULT stopped = feedback.device->SendForceFeedbackCommand(DISFFC_STOPALL);
+    const HRESULT reset = feedback.device->SendForceFeedbackCommand(DISFFC_RESET);
+    return FAILED(reset) ? stopped : reset;
+}
 BOOL CALLBACK FirstActuator(const DIDEVICEOBJECTINSTANCEW* object, void* user) {
     *static_cast<DWORD*>(user)=object->dwOfs; return DIENUM_STOP;
 }
@@ -112,6 +149,18 @@ extern "C" __declspec(dllexport) int __cdecl CaptureFeedback(void* capture,unsig
     auto& device=*owner.devices[index];
     owner.feedbackStep=StepNone;owner.feedbackResult=S_OK;owner.feedbackShapes={};owner.feedbackShapeCount=0;
     const auto fail=[&](FeedbackStep step,HRESULT result,int code){owner.feedbackStep=step;owner.feedbackResult=result;return code;};
+    if(device.xbox) {
+        XINPUT_VIBRATION motors{};
+        if(milliseconds) motors.wLeftMotorSpeed=motors.wRightMotorSpeed=32768;
+        DWORD result=ERROR_DEVICE_NOT_CONNECTED;
+        for(DWORD user=0;user<XUSER_MAX_COUNT;++user) {
+            XINPUT_STATE state{};
+            if(XInputGetState(user,&state)!=ERROR_SUCCESS) continue;
+            const DWORD sent=XInputSetState(user,&motors);
+            if(result!=ERROR_SUCCESS) result=sent;
+        }
+        return result==ERROR_SUCCESS ? FeedbackStarted : fail(StepXInput,HRESULT_FROM_WIN32(result),FeedbackFailed);
+    }
     device.feedback.reset();
     if(!milliseconds) return FeedbackStarted;
     if(!device.input) return fail(StepCreateDevice,E_FAIL,FeedbackFailed);

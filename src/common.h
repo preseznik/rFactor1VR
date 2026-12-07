@@ -11,6 +11,8 @@
 
 namespace rf1vr {
 
+enum class ChaseMouse { Right, Left, Always };
+
 struct Config {
     bool active{};          // RF1VR_ACTIVE=1: the proxy does anything at all
     bool on12{};            // RF1VR_D3D9ON12=1: create the D3D9 object through Direct3DCreate9On12
@@ -26,12 +28,24 @@ struct Config {
     unsigned autoDrive{};   // RF1VR_AUTO_DRIVE=N: N s after the first present, once at the track, press Race (dev tests)
     bool pointerCovered{};  // RF1VR_POINTER_COVERED=1: draw the mouse pointer over the game window even where another window covers it (dev tests)
     bool skipIntro{};       // RF1VR_SKIP_INTRO=1: no intro videos (Steam 1.255)
+    bool showroomPreview{}; // RF1VR_SHOWROOM_PREVIEW=1: one back-buffer capture at the main menu
+    unsigned videoWidth{}, videoHeight{}, videoRefresh{}, videoBits{}, videoSamples{};
+    bool videoWindowed{};   // RF1VR_VIDEO_MODE, from the launcher's Video tab
     unsigned startMode{};   // RF1VR_START=1|2: from the main menu straight into the car, alone (1) or in a quick race (2)
     bool raceWatch{};       // RF1VR_RACE_WATCH=1: log AIW loads and failed game file opens (Steam 1.255)
     bool keepActive{};      // RF1VR_KEEP_ACTIVE (default: on with RF1VR_VR): withhold window focus loss
     bool shadowsOnce{true}; // RF1VR_SHADOWS_ONCE (default 1): stereo draws the shadow maps in the first eye only
     bool rearviewOnce{true}; // RF1VR_REARVIEW_ONCE (default 1): stereo draws the rear-view mirror in the first eye only
     bool mirror{true};      // RF1VR_MIRROR (default 1): the game window shows the left eye in the cockpit
+    ChaseMouse chaseMouse{ChaseMouse::Right};
+    float chaseMouseSensitivity{1.f}, chaseStickSensitivity{1.f};
+    bool chaseInvertVertical{}, chaseHorizontalOnly{};
+    float chaseMaxDistance{}; // metres; zero uses the car's Swingman radius limit
+    unsigned padRumble{};   // RF1VR_PAD_RUMBLE=PERCENT (100-400): Xbox controller rumble from rFactor's force feedback (pad_rumble.cpp); unset or 0 off
+    GUID steerDevice{};
+    unsigned steerAxis{};
+    float steerGain{1.f};  // RF1VR_STEER_INPUT={instance GUID},axis index,linear gain
+    float nearClip{0.01f};  // RF1VR_NEAR_CM (default 1, 1..50): VR cockpit near plane, capped at the game's own distance
     unsigned recenterKey{}; // RF1VR_RECENTER_KEY: virtual-key code that recentres (default VK_DELETE, 0 = none)
     unsigned recenterMods{1}; // RF1VR_RECENTER_MODS: modifiers held with it, exactly: Ctrl 1, Alt 2, Shift 4 (default Ctrl)
     wchar_t recenterEvent[64]{}; // RF1VR_RECENTER_EVENT: a named event the launcher signals for its controller button
@@ -84,6 +98,7 @@ void MirrorWatchTick(unsigned frame) noexcept;                 // early_watch.cp
 void InstallAutoDrive() noexcept;       // early_watch.cpp (menu idle ignores input, RF1VR_AUTO_DRIVE)
 void InstallGameStart() noexcept;       // game_start.cpp (RF1VR_SKIP_INTRO, RF1VR_START)
 void GameStartTick() noexcept;          // game_start.cpp (render thread, every present)
+bool ShowroomPreviewReady() noexcept;   // game_start.cpp: one capture once the main menu is rendered
 void InstallRaceWatch() noexcept;       // early_watch.cpp (auto-race diagnostics, RF1VR_RACE_WATCH=1)
 void InstallD3DXHooks() noexcept;       // d3dx_hooks.cpp
 void InstallGameClose() noexcept;       // window_focus.cpp (Alt+F4 / X quit through the game's own shutdown)

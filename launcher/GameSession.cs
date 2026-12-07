@@ -39,7 +39,13 @@ internal sealed record SessionRequest(
     DrivingBinding? RecenterButton = null,
     DrivingControls? Driving = null,
     SeatPanelTarget? SeatPanel = null,
-    DrivingBinding?[]? SeatPanelWheel = null);
+    DrivingBinding?[]? SeatPanelWheel = null,
+    int PadRumble = 0,
+    VideoSettings? Video = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Showroom => ProxyEnvironment?.GetValueOrDefault("RF1VR_SHOWROOM_PREVIEW") == "1";
+}
 
 // The supervisor's progress for the launcher window (status.json beside the journal).
 internal sealed record SessionStatus(string State, string Message, int ProcessId, DateTime UpdatedUtc, string? LogFolder)
@@ -56,6 +62,9 @@ internal static class GameSession
     public const string SessionConfigName = "RF1VR_Session.ini";
     // The VR settings for a game Steam starts by itself (src/session_file.cpp reads it).
     public const string SessionEnvName = "RF1VR_Session.env";
+    public const string ShowroomFrame = "showroom-preview.bmp";
+    public const string VideoSetupBlocked = "video-setup-blocked.txt";
+    private const string VideoSetupMessage = "rFactor opened Video Setup before the showroom. Apply your graphics settings in rF Config.exe, then try the preview again.";
     // A game that exits this soon never got past SteamStub's check (a real session lasts minutes)...
     private static readonly TimeSpan HandOffWindow = TimeSpan.FromSeconds(5);
     // ...and Steam starts it again within seconds (longer when it shows a dialog first).
@@ -82,17 +91,14 @@ internal static class GameSession
     public static IReadOnlyList<(string Key, string Value)> SessionPlayerKeys(SessionRequest request) =>
         request.Vr ? VrPlayerKeys(request) : [];
 
-    // The renderer (d3d9.dll) runs for VR, and without VR for Skip intro and a Practice or Race start.
-    public static bool UsesRenderer(SessionRequest request) => request.Vr || request.SkipIntro || request.Start != StartModes.Menu;
-
-    // Without VR the renderer is optional: another mod's d3d9.dll (or a missing renderer) only costs
-    // Skip intro and the Practice or Race start. With VR, Problem refuses both.
+    // On desktop, keep the game's launch available when the renderer is missing or another mod owns d3d9.dll.
     public static string? RendererSkipped(SessionRequest request, string? proxy)
     {
-        if (request.Vr || !UsesRenderer(request)) return null;
-        if (proxy is null) return "The renderer (renderer\\d3d9.dll) is missing next to rFactor1VR.exe, so rFactor starts with its intro and menus.";
+        if (request.Vr) return null;
+        const string fallback = "rFactor starts with its standard intro, menus and camera controls.";
+        if (proxy is null) return $"The renderer (renderer\\d3d9.dll) is missing next to rFactor1VR.exe. {fallback}";
         var staged = Path.Combine(request.Game, ProxyName);
-        return File.Exists(staged) ? $"Another d3d9.dll is in the game folder ({staged}), so rFactor starts with its intro and menus." : null;
+        return File.Exists(staged) ? $"Another d3d9.dll is in the game folder ({staged}). {fallback}" : null;
     }
 
     public static string RequestPath(string game) => Path.Combine(Installations.DataFolder(game), "request.json");
@@ -132,6 +138,16 @@ internal static class GameSession
     {
         if (Installations.Problem(request.Game) is { } install) return install;
         if (Installations.IsRunning(request.Game)) return "rFactor is already running from this folder. Close it first.";
+        using var videoSetup = Installations.VideoSetup(request.Game);
+        if (videoSetup is not null) return "Close rFactor Video Setup (rF Config.exe) before starting a session.";
+        if (request.Video is { Valid: false }) return "Choose valid display settings in the Video tab.";
+        if (request.Video is not null && !request.Vr)
+        {
+            if (proxy is null) return "Launcher video settings need the renderer (renderer\\d3d9.dll). Reinstall rFactor 1 VR.";
+            if (File.Exists(Path.Combine(request.Game, ProxyName)))
+                return "Launcher video settings need the rFactor 1 VR renderer. Use Restore original files, or move an existing third-party d3d9.dll out of the game folder.";
+        }
+        if (request.Showroom && RendererSkipped(request, proxy) is { } unavailable) return unavailable;
         if (!Installations.ValidProfile(request.Profile) || !File.Exists(Installations.PlayerFilePath(request.Game, request.Profile)))
             return $"The profile \"{request.Profile}\" was not found. Start rFactor once and create a profile, then choose it here.";
         if (!Installations.SteamRunning()) return "Start Steam and sign in first: rFactor needs it running.";
@@ -155,6 +171,9 @@ internal static class GameSession
         var journal = SessionJournal.Load(game);
         if (journal is null) return false;
         if (Installations.IsRunning(game)) throw new IOException("rFactor is still running from this folder. Close it, then restore the original files.");
+        using var videoSetup = Installations.VideoSetup(game);
+        if (videoSetup is not null) throw new IOException("Close rFactor Video Setup (rF Config.exe), then restore the original files.");
+        DrivingInput.StopSessionFeedback(journal.LogFolder);
         kept = journal.Restore();
         SessionJournal.Delete(game);
         return true;
@@ -177,7 +196,9 @@ internal static class GameSession
             Report(game, SessionStatus.Failed, "A session is already running for this rFactor folder.");
             return 2;
         }
-        var logFolder = Path.Combine(Installations.LogDirectory, $"{DateTime.Now:yyyyMMdd-HHmmss}-{(request.Vr ? "vr" : "flat")}");
+        var logFolder = Path.Combine(Installations.LogDirectory, request.Showroom
+            ? $"{DateTime.Now:yyyyMMdd-HHmmss-fff}-showroom-{Environment.ProcessId}"
+            : $"{DateTime.Now:yyyyMMdd-HHmmss}-{(request.Vr ? "vr" : "flat")}");
         Directory.CreateDirectory(logFolder);
         using var log = new StreamWriter(Path.Combine(logFolder, "launcher.log"), false, new UTF8Encoding(false)) { AutoFlush = true };
         void Note(string text) { lock (log) log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {text}"); } // the recentre watcher notes from its thread
@@ -190,13 +211,13 @@ internal static class GameSession
                 Note("Restored the files of an earlier session first.");
                 foreach (var line in leftovers) Note("  " + line);
             }
-            var proxy = UsesRenderer(request) ? ProxySource() : null;
+            var proxy = ProxySource();
             if (Problem(request, proxy) is { } problem) throw new IOException(problem);
             var journal = new SessionJournal(SessionJournal.CurrentVersion, game, DateTime.UtcNow, request.Vr, request.Profile,
                 SessionJournal.Staging, 0, logFolder, [], [], []);
             journal.Save();
             var warnings = new List<string>();
-            var start = Stage(request, journal, proxy, logFolder, Note, warnings);
+            var start = Stage(request, ref journal, proxy, logFolder, Note, warnings);
             // A controller button that recentres: watched here, signalled to the renderer (RF1VR_RECENTER_EVENT).
             using var recenterRequest = request.Vr && request.RecenterButton is not null
                 ? new EventWaitHandle(false, EventResetMode.AutoReset, DeviceRecenter.EventName(Environment.ProcessId)) : null;
@@ -212,16 +233,19 @@ internal static class GameSession
             journal.Save();
             Note($"Started {start.FileName} {string.Join(' ', start.ArgumentList)} as process {process.Id}.");
             Report(game, SessionStatus.Running, runningMessage, process.Id, logFolder);
-            process.WaitForExit();
+            if (request.Showroom) WaitForShowroom(process, logFolder, Note);
+            else process.WaitForExit();
             Note($"rFactor exited with code {process.ExitCode}.");
-            if (running.Elapsed < HandOffWindow)
+            CheckVideoStartup(logFolder);
+            if (request.Showroom) CheckShowroomVideoSetup(game, journal.StartedUtc, Note);
+            if (running.Elapsed < HandOffWindow && !(request.Showroom && File.Exists(Path.Combine(logFolder, ShowroomFrame))))
             {
                 // SteamStub could not verify the direct start and had Steam start the game instead (steam -applaunch,
                 // exit code 53). That copy finds this session's files still in place, and the VR settings in
                 // RF1VR_Session.env: follow it as the session's game.
                 Note($"rFactor closed at once, as when SteamStub hands the start to Steam; waiting up to {SteamStartWait.TotalSeconds:0} s for the rFactor Steam starts.");
                 Report(game, SessionStatus.Preparing, "Steam is starting rFactor…", 0, logFolder);
-                using var steamStarted = WaitForSteamStart(game, process.Id, SteamStartWait);
+                using var steamStarted = WaitForSteamStart(game, process.Id, SteamStartWait, journal.StartedUtc, logFolder, request.Showroom ? Note : null);
                 if (steamStarted is null)
                 {
                     Note("Steam did not start rFactor.");
@@ -235,16 +259,24 @@ internal static class GameSession
                 journal.Save();
                 Note($"Steam started rFactor as process {steamStarted.Id}; following it.");
                 Report(game, SessionStatus.Running, request.Vr ? "rFactor is running in VR (started by Steam)." : "rFactor is running (started by Steam).", steamStarted.Id, logFolder);
-                steamStarted.WaitForExit();
+                if (request.Showroom)
+                {
+                    WaitForShowroom(steamStarted, logFolder, Note);
+                    CheckShowroomVideoSetup(game, journal.StartedUtc, Note);
+                }
+                else steamStarted.WaitForExit();
                 Note($"rFactor exited{ExitCodeText(steamStarted)}.");
+                CheckVideoStartup(logFolder);
             }
             panelWheel?.Dispose();
             panelSaves?.Dispose(); // its last look at seat-panel.txt
             Report(game, SessionStatus.Restoring, "Restoring the original files…", 0, logFolder);
             var kept = RestoreAfter(game, journal, Note);
             var saved = panelSaves is { Saves: > 0 } ? " Your seat and HUD changes from the in-game panel are saved." : "";
+            var videoFallback = File.Exists(Path.Combine(logFolder, "video-windowed-fallback.txt"))
+                ? " The selected fullscreen mode was unavailable. rFactor opened in a window." : "";
             Report(game, SessionStatus.Finished, (kept.Count == 0 ? "Session ended; the original files are back." :
-                "Session ended. " + string.Join(" ", kept)) + saved, 0, logFolder);
+                "Session ended. " + string.Join(" ", kept)) + saved + videoFallback, 0, logFolder);
             return 0;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException or ArgumentException)
@@ -266,6 +298,12 @@ internal static class GameSession
         }
     }
 
+    private static void CheckVideoStartup(string logFolder)
+    {
+        if (File.Exists(Path.Combine(logFolder, VideoSetupBlocked)))
+            throw new IOException("rFactor could not use the selected display mode. Choose a windowed resolution or another adapter in the launcher's Video tab.");
+    }
+
     // After the game exited: puts the original files back and ends the journal. Returns what was kept.
     private static IReadOnlyList<string> RestoreAfter(string game, SessionJournal journal, Action<string> note)
     {
@@ -273,6 +311,7 @@ internal static class GameSession
         for (var wait = 0; wait < 50 && Installations.IsRunning(game); ++wait) Thread.Sleep(200);
         journal = journal with { State = SessionJournal.Restoring };
         journal.Save();
+        foreach (var line in DrivingInput.StopSessionFeedback(journal.LogFolder)) note(line);
         var kept = journal.Restore();
         SessionJournal.Delete(game);
         foreach (var line in kept) note("Kept: " + line);
@@ -281,7 +320,7 @@ internal static class GameSession
     }
 
     // The rFactor that Steam starts from this folder after a hand-off (any but the one that handed off), or null.
-    private static Process? WaitForSteamStart(string game, int handedOff, TimeSpan wait)
+    private static Process? WaitForSteamStart(string game, int handedOff, TimeSpan wait, DateTime started, string logFolder, Action<string>? showroomNote)
     {
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < wait)
@@ -290,9 +329,48 @@ internal static class GameSession
             var found = running.FirstOrDefault(p => p.Id != handedOff);
             foreach (var other in running) if (!ReferenceEquals(other, found)) other.Dispose();
             if (found is not null) return found;
+            CheckVideoStartup(logFolder);
+            if (showroomNote is not null) CheckShowroomVideoSetup(game, started, showroomNote);
             Thread.Sleep(250);
         }
         return null;
+    }
+
+    private static void WaitForShowroom(Process process, string logFolder, Action<string> note)
+    {
+        var frame = Path.Combine(logFolder, ShowroomFrame);
+        var elapsed = Stopwatch.StartNew();
+        while (!process.WaitForExit(200))
+        {
+            if (!File.Exists(frame) && elapsed.Elapsed < TimeSpan.FromSeconds(35)) continue;
+            if (!File.Exists(frame)) note("Timed out waiting for a showroom frame.");
+            CloseGameProcess(process, TimeSpan.FromSeconds(5));
+            process.WaitForExit();
+            return;
+        }
+    }
+
+    private static void CheckShowroomVideoSetup(string game, DateTime started, Action<string> note)
+    {
+        // The preflight excludes an already open setup window. The game's own helper can
+        // outlive rFactor and hold the session DLL open, so ask it to close before restoring.
+        using var setup = Installations.VideoSetup(game);
+        if (setup is null) return;
+        var message = VideoSetupMessage + (SystemInformation.TerminalServerSession
+            ? " This is a Remote Desktop session. If Video Setup offers no usable modes, run the launcher from the PC's local display." : "");
+        note(message);
+        if (!setup.HasExited && setup.StartTime.ToUniversalTime() >= started)
+        {
+            // rFactor can exit before the helper has created its dialog.
+            var elapsed = Stopwatch.StartNew();
+            while (!setup.HasExited && elapsed.Elapsed < TimeSpan.FromSeconds(6))
+            {
+                setup.Refresh();
+                setup.CloseMainWindow();
+                if (setup.WaitForExit(250)) break;
+            }
+        }
+        throw new IOException(message);
     }
 
     // " with code N" for a process this one did not start, when Windows still tells.
@@ -302,7 +380,7 @@ internal static class GameSession
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return ""; }
     }
 
-    private static ProcessStartInfo Stage(SessionRequest request, SessionJournal journal, string? proxy, string logFolder, Action<string> note, List<string> warnings)
+    private static ProcessStartInfo Stage(SessionRequest request, ref SessionJournal journal, string? proxy, string logFolder, Action<string> note, List<string> warnings)
     {
         var game = request.Game;
         var playerRelative = Path.Combine("UserData", request.Profile, request.Profile + ".PLR");
@@ -377,13 +455,18 @@ internal static class GameSession
         }
 
         // The Controls tab: bindings and steering, in the profile's controller file for this session.
+        string? steeringInput = null;
         if (request.Driving is { } driving && driving.AppliesTo(request.Vr))
-            ApplyControls(request, driving, journal, note, warnings, driving.Enabled && driving.Bindings.Any(b => b.Controller) ? DrivingInput.Connected() : []);
+        {
+            var usesController = (driving.Enabled && driving.Bindings.Any(b => b.Controller)) ||
+                (driving.UseSteering && driving.Steering.WheelRange is not null);
+            steeringInput = ApplyControls(request, driving, journal, note, warnings, usesController ? DrivingInput.Connected() : []);
+        }
 
-        // The renderer: VR, Skip intro, Practice or Race start.
+        // Desktop chase controls also need the renderer for a start through the game menu.
         var skipped = RendererSkipped(request, proxy);
         if (skipped is not null) note(skipped);
-        var renderer = UsesRenderer(request) && proxy is not null && skipped is null;
+        var renderer = proxy is not null && skipped is null;
         if (renderer && proxy is not null)
         {
             var bytes = File.ReadAllBytes(proxy);
@@ -397,8 +480,21 @@ internal static class GameSession
         start.ArgumentList.Add("+profile");
         start.ArgumentList.Add(request.Profile);
 
-        // VR needs a window: a copy of Config.ini with WindowedMode=1 when the player's runs full screen.
-        if (request.Vr && SessionConfig(game) is { } config)
+        var video = request.Video?.ForSession(request.Vr, request.Showroom);
+        if (video is not null)
+        {
+            var path = SessionJournal.CheckRelative(game, "Config.ini");
+            if (File.Exists(path) && new FileInfo(path).Length > 1 << 20) throw new IOException("Config.ini is too large to stage video settings.");
+            var original = File.Exists(path) ? File.ReadAllBytes(path) : null;
+            var config = video.Apply(original);
+            // Steam may restart the executable without our arguments. It must see the
+            // same video settings and component paths as a direct launcher start.
+            journal = journal with { VideoConfig = new JournalVideoConfig(original, SafeFiles.Sha256(config)) };
+            journal.Save();
+            SafeFiles.WriteAtomically(path, config);
+            note($"Staged Config.ini video settings ({video.Width}×{video.Height}, {(video.Windowed ? "windowed" : "fullscreen")}).");
+        }
+        else if (request.Vr && SessionConfig(game) is { } config)
         {
             journal.Files.Add(new JournalFile(SessionConfigName, SafeFiles.Sha256(config)));
             journal.Save();
@@ -420,6 +516,7 @@ internal static class GameSession
             start.Environment["RF1VR_LOG_DIR"] = logFolder;
             start.Environment["RF1VR_SKIP_INTRO"] = request.SkipIntro ? "1" : "0";
             start.Environment["RF1VR_START"] = StartModes.RendererValue(request.Start);
+            if (video is not null) start.Environment["RF1VR_VIDEO_MODE"] = video.NativeMode;
             if (request.Vr)
             {
                 start.Environment["RF1VR_VR"] = "1";
@@ -431,6 +528,8 @@ internal static class GameSession
                 start.Environment["RF1VR_SHADOWS_ONCE"] = request.ShadowsOnce ? "1" : "0";
                 start.Environment["RF1VR_REARVIEW_ONCE"] = request.MirrorsOnce ? "1" : "0";
             }
+            if (request.PadRumble > 0) start.Environment["RF1VR_PAD_RUMBLE"] = request.PadRumble.ToString(CultureInfo.InvariantCulture);
+            if (steeringInput is not null) start.Environment["RF1VR_STEER_INPUT"] = steeringInput;
             foreach (var (name, value) in request.ProxyEnvironment ?? [])
                 if (name.StartsWith("RF1VR_", StringComparison.Ordinal) && name != "RF1VR_LOG_DIR") start.Environment[name] = value;
             if (request.Vr) OpenXrRuntimes.Apply(start, request.Runtime);
@@ -449,7 +548,7 @@ internal static class GameSession
     // The Controls tab's keys in the profile's controller file (UserData\<profile>\<Current Control File>.ini),
     // each journaled before the file is written, put back afterwards unless the player changed it in the game.
     // connected: the controllers in rFactor's order (DrivingInput.Connected).
-    internal static void ApplyControls(SessionRequest request, DrivingControls driving, SessionJournal journal, Action<string> note, List<string> warnings,
+    internal static string? ApplyControls(SessionRequest request, DrivingControls driving, SessionJournal journal, Action<string> note, List<string> warnings,
         IReadOnlyList<DrivingControls.Slot> connected)
     {
         driving.Validate();
@@ -458,11 +557,12 @@ internal static class GameSession
         {
             note("The profile has no controller file yet; the launcher's controls were not applied.");
             warnings.Add("Your launcher controls apply from the next launch: rFactor creates the profile's controller file the first time it runs.");
-            return;
+            return null;
         }
         var relative = Path.GetRelativePath(request.Game, path);
         SessionJournal.CheckRelative(request.Game, relative);
         var file = GameTextFile.Load(path);
+        var physical = (int)Math.Clamp(DrivingControls.ReadNumber(file, "Steering Wheel Range") ?? 270, 90, 1800);
         var notes = new List<string>();
         note($"Controllers in rFactor's order: {(connected.Count == 0 ? "none" : string.Join(", ", connected.Select(c => $"JOY{c.Index + 1} {c.Name}")))}.");
         var keys = driving.ControllerKeys(connected, file, notes);
@@ -475,11 +575,18 @@ internal static class GameSession
             journal.Keys.Add(new JournalKey(relative, key, original, value));
             applied.Add((key, value));
         }
-        if (applied.Count == 0) return;
-        journal.Save();
-        foreach (var (key, value) in applied) file.Set(key, value);
-        SafeFiles.WriteAtomically(path, file.ToBytes());
-        note($"{relative}: {string.Join(", ", applied.Select(p => $"{p.Key}=\"{p.Value}\""))}.");
+        if (applied.Count > 0)
+        {
+            journal.Save();
+            foreach (var (key, value) in applied) file.Set(key, value);
+            SafeFiles.WriteAtomically(path, file.ToBytes());
+            note($"{relative}: {string.Join(", ", applied.Select(p => $"{p.Key}=\"{p.Value}\""))}.");
+        }
+        var steeringInput = driving.SteeringInput(file, connected, physical);
+        if (steeringInput is not null) note("Steering input gain: " + steeringInput);
+        else if (driving.UseSteering && driving.Steering.WheelRange < (driving.Steering.PhysicalWheelRange ?? physical))
+            warnings.Add("The steering range needs both directions bound to a dedicated, centred wheel or stick axis.");
+        return steeringInput;
     }
 
     // RF1VR_Session.env: UTF-16 lines NAME=VALUE with the renderer's settings and the supervisor's process id.
@@ -528,9 +635,19 @@ internal static class GameSession
         {
             var exe = Path.Combine(journal.Game, Installations.GameExe);
             if (Installations.ImagePath(process) is not { } image || !image.Equals(exe, StringComparison.OrdinalIgnoreCase)) return false;
-            process.CloseMainWindow();
-            if (!process.WaitForExit(grace)) process.Kill();
+            CloseGameProcess(process, grace);
             return true;
+        }
+    }
+
+    private static void CloseGameProcess(Process process, TimeSpan grace)
+    {
+        if (process.HasExited) return;
+        process.CloseMainWindow();
+        if (!process.WaitForExit(grace))
+        {
+            try { process.Kill(); }
+            catch (InvalidOperationException) when (process.HasExited) { }
         }
     }
 }

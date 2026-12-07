@@ -1,4 +1,5 @@
 #include "vr_screen.h"
+#include "desktop_mirror.h"
 #include "seat_panel.h"
 #include <d3d12.h>
 #include <d3d11_4.h>
@@ -77,6 +78,8 @@ struct State {
     Plane screen{"screen"};
     Plane eyes[2]{{"left eye"}, {"right eye"}};
     Plane hud{"hud"};
+    ComPtr<IDirect3DStateBlock9> mirrorState;
+    bool mirrorDrawn{}, mirrorFailure{};
     // The frame begun at the last Present, which the game is rendering now.
     bool frameBegun{}, shouldRender{}, viewsValid{}, headValid{}, stereoFrame{};
     XrTime displayTime{};
@@ -572,17 +575,19 @@ bool StageBackBuffer(IDirect3DDevice9* device, Plane& plane) {
 }
 
 // Desktop mirror for a stereo frame: the left eye, cropped to the back buffer's aspect around
-// the point straight ahead, replaces the HUD-only back buffer once the HUD has been staged.
+// the point straight ahead. Draw opaque pixels after the eye textures have been
+// returned by D3D9On12. A surface copy can fail for a multisampled back buffer
+// and it also copies the eye's undefined alpha into the desktop swap chain.
 void MirrorLeftEye(IDirect3DDevice9* device) {
     const Plane& eye = s.eyes[0];
     ComPtr<IDirect3DSurface9> back;
-    if(!eye.surface || FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) return;
+    if(!eye.texture || FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) return;
     D3DSURFACE_DESC desc{};
-    back->GetDesc(&desc);
-    if(!desc.Width || !desc.Height) return;
+    if(FAILED(back->GetDesc(&desc)) || !desc.Width || !desc.Height) return;
     const XrFovf& fov = s.views[0].fov;
     const float tl = std::tan(fov.angleLeft), tr = std::tan(fov.angleRight), tu = std::tan(fov.angleUp),
                 td = std::tan(fov.angleDown);
+    if(!(tl < tr && td < tu)) return;
     const float cx = -tl / (tr - tl) * float(eye.width), cy = tu / (tu - td) * float(eye.height);
     const float aspect = float(desc.Width) / float(desc.Height);
     LONG w = LONG(eye.width), h = LONG(float(eye.width) / aspect);
@@ -592,7 +597,15 @@ void MirrorLeftEye(IDirect3DDevice9* device) {
     source.top = std::clamp(LONG(cy) - h / 2, 0L, LONG(eye.height) - h);
     source.right = source.left + w;
     source.bottom = source.top + h;
-    device->StretchRect(eye.surface.Get(), &source, back.Get(), nullptr, D3DTEXF_LINEAR);
+    const HRESULT result = DrawDesktopMirror(device, back.Get(), desc, eye.texture.Get(),
+        eye.width, eye.height, source, s.mirrorState);
+    if(SUCCEEDED(result) && !s.mirrorDrawn) {
+        s.mirrorDrawn = true;
+        Log("VR desktop mirror: drew the opaque left eye at %ux%u (format %d, MSAA %u)", desc.Width, desc.Height, desc.Format, desc.MultiSampleType);
+    } else if(FAILED(result) && !s.mirrorFailure) {
+        s.mirrorFailure = true;
+        Log("VR desktop mirror: left-eye draw failed: %08lx", result);
+    }
 }
 
 // The cursor's image as premultiplied BGRA: drawn by Windows over black (colour * alpha) and over
@@ -905,9 +918,10 @@ void EndFrame(IDirect3DDevice9* device) {
         // The back buffer holds only the HUD, drawn over transparent black after the eye pass.
         s.hud.hud = true;
         const bool hud = StageBackBuffer(device, s.hud);
-        if(GetConfig().mirror) MirrorLeftEye(device);
         Plane* planes[] = {&s.eyes[0], &s.eyes[1], &s.hud};
-        if(CopyPlanes(planes, hud ? 3 : 2)) {
+        const bool copied = CopyPlanes(planes, hud ? 3 : 2);
+        if(GetConfig().mirror && !s.failed) MirrorLeftEye(device);
+        if(copied) {
             for(int i = 0; i < 2; ++i) {
                 projected[i].pose = s.views[i].pose;
                 projected[i].fov = s.views[i].fov;
@@ -1080,6 +1094,7 @@ void Shutdown() noexcept {
 void OnReset() noexcept {
     if(!s.prepared) return;
     if(s.fence12) WaitForGpu();
+    s.mirrorState.Reset();
     for(Plane* plane : {&s.screen, &s.eyes[0], &s.eyes[1], &s.hud}) ReleasePlane(*plane);
     Log("VR: released device resources before Reset");
 }

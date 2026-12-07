@@ -11,6 +11,7 @@ internal sealed record JournalKey(string File, string Key, string Original, stri
 
 // A line a session added to a list file (UserData\KnownRFMs.ini), removed again afterwards.
 internal sealed record JournalLine(string File, string Line);
+internal sealed record JournalVideoConfig(byte[]? Original, string AppliedSha256);
 
 // The record of everything a session changed, saved (atomically) before each change is made, so a
 // crash, a killed launcher or a power cut can always be undone: by the session itself when the game
@@ -29,7 +30,8 @@ internal sealed record SessionJournal(
     string? LogFolder,
     List<JournalFile> Files,
     List<JournalKey> Keys,
-    List<JournalLine>? Lines = null)
+    List<JournalLine>? Lines = null,
+    JournalVideoConfig? VideoConfig = null)
 {
     public const int CurrentVersion = 1;
     public const string Staging = "staging", Running = "running", Restoring = "restoring";
@@ -106,6 +108,16 @@ internal sealed record SessionJournal(
             if (!File.Exists(path)) continue;
             if (SafeFiles.Sha256(path).Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase)) File.Delete(path);
             else kept.Add($"{entry.Path} was replaced during the session; it was left in place.");
+        }
+        if (VideoConfig is { } config)
+        {
+            var path = CheckRelative(Game, "Config.ini");
+            if (File.Exists(path) && SafeFiles.Sha256(path).Equals(config.AppliedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                if (config.Original is null) File.Delete(path);
+                else SafeFiles.WriteAtomically(path, config.Original);
+            }
+            else if (File.Exists(path)) kept.Add("Config.ini was changed during the session and was left in place.");
         }
         return kept;
     }

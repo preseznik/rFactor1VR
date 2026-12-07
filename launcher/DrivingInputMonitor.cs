@@ -1,5 +1,5 @@
 // Controls -> Live input…: what each controller sends, named as rFactor names it (JOY1 X+, JOY2 B5),
-// and a force-feedback test. After GRIDAUTOSPORTVR/launcher/DrivingInputMonitor.cs.
+// and a force-feedback test (a rumble on an Xbox controller). After GRIDAUTOSPORTVR/launcher/DrivingInputMonitor.cs.
 using System.Globalization;
 
 namespace RFactor1VR;
@@ -46,7 +46,11 @@ internal sealed class DrivingInputMonitor : LauncherForm
         CancelButton = close; Wide(close);
         Controls.Add(layout);
         refresh.Click += (_, _) => Open();
-        devices.SelectedIndexChanged += (_, _) => { previous = DrivingInput.Sample.Empty(); last.Text = ""; };
+        devices.SelectedIndexChanged += (_, _) =>
+        {
+            previous = DrivingInput.Sample.Empty(); last.Text = "";
+            feedback.Text = devices.SelectedItem is DrivingInput.Device { Xbox: true } ? "Test rumble" : "Test force feedback";
+        };
         feedback.Click += (_, _) => TestFeedback();
         timer.Tick += (_, _) => Poll();
         Shown += (_, _) => Open();
@@ -98,7 +102,7 @@ internal sealed class DrivingInputMonitor : LauncherForm
         var games = System.Diagnostics.Process.GetProcessesByName("rFactor");
         var running = games.Length > 0;
         foreach (var game in games) game.Dispose();
-        if (running) { status.Text = "Close rFactor first: the test takes the wheel for a second."; return; }
+        if (running && !device.Xbox) { status.Text = "Close rFactor first: the test takes the wheel for a second."; return; }
         var result = input.Feedback(device, 1000);
         status.Text = DrivingInput.FeedbackMessage(device, result, input.FeedbackError(), input.FeedbackShapeResults());
         if (result == 1) feedbackUntil = Environment.TickCount64 + 1200;

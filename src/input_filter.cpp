@@ -5,6 +5,8 @@
 #include <cstring>
 #include <cwchar>
 #include <iterator>
+#include <algorithm>
+#include <cmath>
 
 // What rFactor must not see while the in-game seat panel is open (seat_panel.cpp decides: its keys,
 // the open key in the cockpit, controller buttons and hats). rFactor reads the keyboard and its
@@ -34,6 +36,7 @@ struct Device {
     Kind kind;
     bool frozen;
     BYTE axes[32];  // DIJOYSTATE lX..rglSlider[2] when the panel opened (Xbox controllers)
+    LONG steerMin, steerMax;
 };
 Device devices[24]{};
 SRWLOCK devicesLock = SRWLOCK_INIT;
@@ -70,6 +73,28 @@ Device* Find(IDirectInputDevice8A* device) {
             if(wcsstr(path.wszPath, L"IG_")) kind = XboxController;
         }
     }
+    const Config& config = GetConfig();
+    if((kind == Controller || kind == XboxController) && config.steerGain > 1.f) {
+        DIDEVICEINSTANCEA instance{sizeof instance};
+        IDirectInputDevice8A* ansi = nullptr;
+        if(SUCCEEDED(device->QueryInterface(IID_IDirectInputDevice8A, reinterpret_cast<void**>(&ansi)))) {
+            ansi->GetDeviceInfo(&instance);
+            ansi->Release();
+        }
+        if(IsEqualGUID(instance.guidInstance, config.steerDevice)) {
+            DIPROPRANGE range{};
+            range.diph.dwSize = sizeof range;
+            range.diph.dwHeaderSize = sizeof range.diph;
+            range.diph.dwHow = DIPH_BYOFFSET;
+            range.diph.dwObj = config.steerAxis * sizeof(LONG);
+            if(SUCCEEDED(device->GetProperty(DIPROP_RANGE, &range.diph)) && range.lMin < range.lMax &&
+               range.lMin != DIPROPRANGE_NOMIN && range.lMax != DIPROPRANGE_NOMAX) {
+                found->steerMin = range.lMin;
+                found->steerMax = range.lMax;
+                Log("steering input: axis %u, %ld..%ld, gain %.3f", config.steerAxis, range.lMin, range.lMax, config.steerGain);
+            }
+        }
+    }
     found->kind = kind;
     static const char* names[] = {"unknown", "keyboard", "controller", "Xbox controller", "other"};
     Log("input filter: device %p is a %s (type %02x)", static_cast<void*>(device), names[kind], unsigned(GET_DIDEVICE_TYPE(caps.dwDevType)));
@@ -103,13 +128,25 @@ void FilterController(Device& d, BYTE* data, DWORD size) {
     memcpy(data, d.axes, sizeof d.axes);
 }
 
+void ScaleSteering(const Device& device, BYTE* data) {
+    if(device.steerMin >= device.steerMax) return;
+    const Config& config = GetConfig();
+    auto axis = reinterpret_cast<LONG*>(data + config.steerAxis * sizeof(LONG));
+    const double center = (double(device.steerMin) + device.steerMax) * 0.5;
+    const double value = center + (*axis - center) * config.steerGain;
+    *axis = static_cast<LONG>(std::lround(std::clamp(value, double(device.steerMin), double(device.steerMax))));
+}
+
 template<int Wide> HRESULT STDMETHODCALLTYPE HookGetState(IDirectInputDevice8A* self, DWORD size, LPVOID data) {
     const HRESULT result = realGetState[Wide](self, size, data);
     if(FAILED(result) || !data) return result;
     if(size == 256 || size == sizeof(DIJOYSTATE) || size == sizeof(DIJOYSTATE2)) {
         if(Device* d = Find(self)) {
             if(d->kind == Keyboard && size == 256) FilterKeyboard(static_cast<BYTE*>(data));
-            else if((d->kind == Controller || d->kind == XboxController) && size != 256) FilterController(*d, static_cast<BYTE*>(data), size);
+            else if((d->kind == Controller || d->kind == XboxController) && size != 256) {
+                ScaleSteering(*d, static_cast<BYTE*>(data));
+                FilterController(*d, static_cast<BYTE*>(data), size);
+            }
         }
     }
     return result;

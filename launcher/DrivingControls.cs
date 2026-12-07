@@ -49,8 +49,9 @@ internal sealed record DrivingWizardBatch(string Name, string Summary, string[] 
 // Launcher steering and force-feedback values; null keeps the profile's.
 internal sealed record SteeringSettings
 {
-    public int? WheelRange { get; init; }          // Steering Wheel Range, degrees
-    public decimal? SpeedSensitive { get; init; }  // Speed Sensitive Steering, 0..1
+    public int? WheelRange { get; init; }          // Desired lock-to-lock input travel and cockpit wheel animation, degrees
+    public int? PhysicalWheelRange { get; init; }  // Full hardware travel before scaling, degrees
+    public decimal? SpeedSensitive { get; init; }  // Speed Sensitive Steering, 0..1 (defaults to off)
     public int? FeedbackType { get; init; }        // FFB Device Type: 0 none, 1 wheel, 2 stick / custom, 3 rumble pad
     public int? FeedbackLevel { get; init; }       // FFB Effects Level: 0 none .. 4 full, 5 custom
     public decimal? FeedbackGain { get; init; }    // FFB Gain, 0..1
@@ -185,7 +186,7 @@ internal sealed class DrivingControls
             if (axis.Select(b => (b.Rest, b.DeadZone, b.Sensitivity)).Distinct().Count() > 1)
                 throw new IOException($"{string.Join(" and ", axis.Select(b => b.Action))} share an axis but not its settings.");
         var s = Steering;
-        if (s.WheelRange is < 90 or > 1800 || s.SpeedSensitive is < 0 or > 1 || s.FeedbackType is < 0 or > 3 || s.FeedbackLevel is < 0 or > 5 || s.FeedbackGain is < 0 or > 1)
+        if (s.WheelRange is < 90 or > 1800 || s.PhysicalWheelRange is < 90 or > 1800 || s.SpeedSensitive is < 0 or > 1 || s.FeedbackType is < 0 or > 3 || s.FeedbackLevel is < 0 or > 5 || s.FeedbackGain is < 0 or > 1)
             throw new IOException("Steering or force-feedback setting out of range.");
     }
 
@@ -308,7 +309,7 @@ internal sealed class DrivingControls
         {
             var s = Steering;
             if (s.WheelRange is { } range) keys.Add(("Steering Wheel Range", range.ToString(CultureInfo.InvariantCulture)));
-            if (s.SpeedSensitive is { } speed) keys.Add(("Speed Sensitive Steering", Number(speed)));
+            keys.Add(("Speed Sensitive Steering", Number(s.SpeedSensitive ?? 0)));
             if (s.FeedbackType is { } type) keys.Add(("FFB Device Type", type.ToString(CultureInfo.InvariantCulture)));
             if (s.FeedbackLevel is { } level) keys.Add(("FFB Effects Level", level.ToString(CultureInfo.InvariantCulture)));
             if (s.FeedbackGain is { } gain) keys.Add(("FFB Gain", Number(gain)));
@@ -322,6 +323,28 @@ internal sealed class DrivingControls
     }
 
     internal static string Number(decimal value) => value.ToString("0.00000", CultureInfo.InvariantCulture);
+
+    // Both halves of a centred axis must steer; shared pedal axes and digital bindings are left alone.
+    internal string? SteeringInput(GameTextFile applied, IReadOnlyList<Slot> connected, int originalRange)
+    {
+        if (!UseSteering || Steering.WheelRange is not { } target) return null;
+        var physical = Steering.PhysicalWheelRange ?? originalRange;
+        if (physical <= target) return null;
+        var bindings = ProfileBindings(applied);
+        if (bindings.GetValueOrDefault("Steer Left") is not (ControllerCodes.JoystickDevice, var leftCode) ||
+            bindings.GetValueOrDefault("Steer Right") is not (ControllerCodes.JoystickDevice, var rightCode) ||
+            ControllerCodes.Joystick(leftCode) is not { } left || ControllerCodes.Joystick(rightCode) is not { } right ||
+            left.Joy != right.Joy || leftCode == rightCode) return null;
+        var axis = ControllerCodes.AxisIndex(left.Input);
+        if (axis < 0 || axis != ControllerCodes.AxisIndex(right.Input)) return null;
+        if (bindings.Any(x => x.Key is not ("Steer Left" or "Steer Right") &&
+            x.Value.Device == ControllerCodes.JoystickDevice && ControllerCodes.Joystick(x.Value.Code) is { } other &&
+            other.Joy == left.Joy && ControllerCodes.AxisIndex(other.Input) == axis)) return null;
+        if (connected.FirstOrDefault(x => x.Index + 1 == left.Joy) is not { } slot || !Guid.TryParse(slot.Id, out var guid)) return null;
+        var centerKey = string.Create(CultureInfo.InvariantCulture, $"Axis [{left.Joy - 1:00}, {axis:00}] Center");
+        if (ReadNumber(applied, centerKey) is { } center && center != 0.5m) return null;
+        return string.Create(CultureInfo.InvariantCulture, $"{guid:B},{axis},{(decimal)physical / target:0.00000}");
+    }
 
     // ---- the profile's controller file ----
     public static string? ControllerFilePath(string game, string profile)

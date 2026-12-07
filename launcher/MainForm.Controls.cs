@@ -8,7 +8,7 @@ namespace RFactor1VR;
 //   Driving controls: launcher bindings for rFactor's controls (DrivingControlsForm), the binding
 //     wizard, live input and when they apply.
 //   Steering and force feedback: the profile's wheel range, speed-sensitive steering and force feedback
-//     for launcher sessions.
+//     for launcher sessions, and the Xbox controller's rumble (Choices.PadRumble, src/pad_rumble.cpp).
 // Bindings and steering are written into the profile's controller file for the session only
 // (GameSession.ApplyControls); the game's own Controls menu stays the place for everything else.
 internal sealed partial class MainForm
@@ -33,17 +33,28 @@ internal sealed partial class MainForm
 
     private readonly CheckBox useSteering = Check("UseSteering", "Use these steering and force-feedback settings");
     private readonly NumericUpDown wheelRange = Number("WheelRange", 90, 1800);
+    private readonly NumericUpDown physicalWheelRange = Number("PhysicalWheelRange", 90, 1800);
     private readonly NumericUpDown speedSensitive = Number("SpeedSensitive", 0, 100);
     private readonly ComboBox feedbackType = Combo("FeedbackType");
     private readonly ComboBox feedbackLevel = Combo("FeedbackLevel");
     private readonly NumericUpDown feedbackGain = Number("FeedbackGain", 0, 100);
     private readonly CheckBox feedbackReversed = Check("FeedbackReversed", "Reverse the force feedback (the wheel pulls the wrong way)");
     private readonly Label profileSteering = Hint("");
+    private readonly NumericUpDown padRumble = Number("PadRumble", 0, Choices.MaxPadRumble);
+    private readonly Label padRumbleNote = Hint("");
     private bool loadingControls;
+    internal const string PadRumbleHelp = "An Xbox controller has no force feedback of its own, so rFactor never rumbled it. With rumble on, " +
+        "rFactor's force feedback effects (kerbs, the engine, bumps and jolts) rumble the controller. rFactor's own effects are weak on a controller: " +
+        "above 100% weak rumble is about that many times stronger and strong rumble rises towards full. 0 turns it off. Not with a force-feedback wheel connected: " +
+        "rFactor's force feedback stays on the wheel. The controller rumbles only while you drive with it.";
+
+    // 0 off, else 100..400 in steps of 10.
+    private int PadRumbleChoice => padRumble.Value <= 0 ? 0 : (int)Math.Clamp(Math.Round(padRumble.Value / 10m) * 10, Choices.MinPadRumble, Choices.MaxPadRumble);
 
     private void BuildControlsPage()
     {
         var page = Page(Tabs, "Controls");
+        BuildChaseCameraControls(page);
         Section(page, "Recentre in VR");
         recenterKey.ShortcutChanged += (_, _) => RecenterChanged();
         Field(page, "Keyboard", Row(recenterKey, recenterNone));
@@ -77,7 +88,8 @@ internal sealed partial class MainForm
 
         Section(page, "Steering and force feedback");
         page.Controls.Add(useSteering);
-        Field(page, "Steering wheel range (°)", wheelRange);
+        Field(page, "Physical wheel range (°)", physicalWheelRange);
+        Field(page, "Steering range at full lock (°)", wheelRange);
         Field(page, "Speed-sensitive steering (%)", speedSensitive);
         foreach (var (label, index) in DrivingControls.FeedbackTypes.Select((l, i) => (l, i))) feedbackType.Items.Add(new Option(index.ToString(CultureInfo.InvariantCulture), label));
         foreach (var (label, index) in DrivingControls.FeedbackLevels.Select((l, i) => (l, i))) feedbackLevel.Items.Add(new Option(index.ToString(CultureInfo.InvariantCulture), label));
@@ -86,10 +98,15 @@ internal sealed partial class MainForm
         Field(page, "Force feedback strength (%)", feedbackGain);
         page.Controls.Add(feedbackReversed);
         page.Controls.Add(profileSteering);
-        page.Controls.Add(Hint("Set the wheel range to your wheel's rotation (as in its driver software) so the wheel in the cockpit turns with yours. " +
-                               "Speed-sensitive steering 0% is the wheel's full lock at every speed."));
+        page.Controls.Add(Hint("Set the physical range to the rotation configured in your wheel driver. A smaller full-lock range makes steering reach full lock sooner. " +
+                               "On a gamepad, reduce the full-lock range relative to the physical range to use less stick travel. Speed-sensitive steering defaults to 0%."));
+        padRumble.Increment = 10;
+        Field(page, "Xbox controller rumble (%)", padRumble);
+        page.Controls.Add(padRumbleNote);
+        page.Controls.Add(Hint(PadRumbleHelp));
+        padRumble.ValueChanged += (_, _) => { if (!loadingControls) UpdatePadRumbleNote(); };
         useSteering.CheckedChanged += (_, _) => { if (!loadingControls) StoreSteering(); };
-        foreach (var number in new[] { wheelRange, speedSensitive, feedbackGain }) number.ValueChanged += (_, _) => { if (!loadingControls) StoreSteering(); };
+        foreach (var number in new[] { wheelRange, physicalWheelRange, speedSensitive, feedbackGain }) number.ValueChanged += (_, _) => { if (!loadingControls) StoreSteering(); };
         foreach (var combo in new[] { feedbackType, feedbackLevel }) combo.SelectedIndexChanged += (_, _) => { if (!loadingControls) StoreSteering(); };
         feedbackReversed.CheckedChanged += (_, _) => { if (!loadingControls) StoreSteering(); };
 
@@ -107,11 +124,13 @@ internal sealed partial class MainForm
             bindingsEnabled.Checked = controls.Enabled;
             SelectValue(controlsScope, controls.AlsoFlat ? "both" : "vr");
             useSteering.Checked = controls.UseSteering;
+            padRumble.Value = Choices.ValidPadRumble(choices.PadRumble) ? choices.PadRumble : Choices.DefaultPadRumble;
         }
         finally { loadingControls = false; }
         LoadSteeringFields();
         RecenterChanged();
         LoadPanelControls();
+        LoadChaseCameraControls();
     }
 
     // The profile's controller file and the connected controllers (read when the tab is shown).
@@ -152,18 +171,33 @@ internal sealed partial class MainForm
             int ProfileInt(string key, int fallback) => DrivingControls.ReadNumber(file, key) is { } v ? (int)Math.Round(v) : fallback;
             var range = s.WheelRange ?? ProfileInt("Steering Wheel Range", 270);
             wheelRange.Value = Math.Clamp(range, (int)wheelRange.Minimum, (int)wheelRange.Maximum);
-            speedSensitive.Value = Math.Clamp(Math.Round((s.SpeedSensitive ?? DrivingControls.ReadNumber(file, "Speed Sensitive Steering") ?? 0.6m) * 100), 0, 100);
+            physicalWheelRange.Value = Math.Clamp(s.PhysicalWheelRange ?? ProfileInt("Steering Wheel Range", 270), 90, 1800);
+            speedSensitive.Value = Math.Clamp(Math.Round((s.SpeedSensitive ?? 0m) * 100), 0, 100);
             SelectValue(feedbackType, (s.FeedbackType ?? Math.Clamp(ProfileInt("FFB Device Type", 0), 0, 3)).ToString(CultureInfo.InvariantCulture));
             SelectValue(feedbackLevel, (s.FeedbackLevel ?? Math.Clamp(ProfileInt("FFB Effects Level", 0), 0, 5)).ToString(CultureInfo.InvariantCulture));
             feedbackGain.Value = Math.Clamp(Math.Round((s.FeedbackGain ?? DrivingControls.ReadNumber(file, "FFB Gain") ?? 1m) * 100), 0, 100);
             feedbackReversed.Checked = s.FeedbackReversed ?? DrivingControls.ReadNumber(file, "FFB steer force input max") is < 0;
-            foreach (Control control in new Control[] { wheelRange, speedSensitive, feedbackType, feedbackLevel, feedbackGain, feedbackReversed }) control.Enabled = useSteering.Checked;
+            foreach (Control control in new Control[] { wheelRange, physicalWheelRange, speedSensitive, feedbackType, feedbackLevel, feedbackGain, feedbackReversed }) control.Enabled = useSteering.Checked;
             profileSteering.Text = file is null ? "The profile's own values could not be read (choose a profile on the Drive tab; rFactor creates its controller file on the first start)."
                 : $"The profile's own: wheel range {ProfileInt("Steering Wheel Range", 270)}°, speed-sensitive {Math.Round((DrivingControls.ReadNumber(file, "Speed Sensitive Steering") ?? 0) * 100)}%, " +
                   $"force feedback {DrivingControls.FeedbackTypes[Math.Clamp(ProfileInt("FFB Device Type", 0), 0, 3)].ToLowerInvariant()}, " +
                   $"{DrivingControls.FeedbackLevels[Math.Clamp(ProfileInt("FFB Effects Level", 0), 0, 5)].ToLowerInvariant()}, strength {Math.Round((DrivingControls.ReadNumber(file, "FFB Gain") ?? 1) * 100)}%.";
         }
         finally { loadingControls = false; loadingSteeringFields = false; }
+        UpdatePadRumbleNote();
+    }
+
+    // rFactor plays force feedback on the controller only with a force feedback device and effects set.
+    private void UpdatePadRumbleNote()
+    {
+        var file = Context().ProfileFile;
+        int ProfileInt(string key) => DrivingControls.ReadNumber(file, key) is { } v ? (int)Math.Round(v) : 0;
+        var type = useSteering.Checked ? int.Parse(Selected(feedbackType) ?? "0", CultureInfo.InvariantCulture) : ProfileInt("FFB Device Type");
+        var level = useSteering.Checked ? int.Parse(Selected(feedbackLevel) ?? "0", CultureInfo.InvariantCulture) : ProfileInt("FFB Effects Level");
+        padRumbleNote.Text = PadRumbleChoice == 0 ? "Rumble is off."
+            : type == 0 || level == 0 ? "⚠ rFactor's force feedback is off in this profile, so the controller will not rumble. Tick the box above and choose Rumble pad as the force feedback device, with effects (High or Full)."
+            : "";
+        padRumbleNote.Visible = padRumbleNote.Text.Length > 0;
     }
 
     private void StoreSteering()
@@ -173,6 +207,7 @@ internal sealed partial class MainForm
             ? new SteeringSettings
             {
                 WheelRange = (int)wheelRange.Value,
+                PhysicalWheelRange = (int)physicalWheelRange.Value,
                 SpeedSensitive = speedSensitive.Value / 100m,
                 FeedbackType = int.Parse(Selected(feedbackType) ?? "0", CultureInfo.InvariantCulture),
                 FeedbackLevel = int.Parse(Selected(feedbackLevel) ?? "0", CultureInfo.InvariantCulture),
@@ -180,7 +215,8 @@ internal sealed partial class MainForm
                 FeedbackReversed = feedbackReversed.Checked,
             }
             : new SteeringSettings();
-        foreach (Control control in new Control[] { wheelRange, speedSensitive, feedbackType, feedbackLevel, feedbackGain, feedbackReversed }) control.Enabled = useSteering.Checked;
+        foreach (Control control in new Control[] { wheelRange, physicalWheelRange, speedSensitive, feedbackType, feedbackLevel, feedbackGain, feedbackReversed }) control.Enabled = useSteering.Checked;
+        UpdatePadRumbleNote();
     }
 
     private void RecenterChanged()

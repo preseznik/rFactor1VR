@@ -148,6 +148,19 @@ internal static partial class Installations
         return running.Count > 0;
     }
 
+    public static Process? VideoSetup(string folder)
+    {
+        var exe = Path.Combine(Normalize(folder), "rF Config.exe");
+        Process? found = null;
+        foreach (var process in Process.GetProcessesByName("rF Config"))
+        {
+            if (found is null && ImagePath(process) is { } path && path.Equals(exe, StringComparison.OrdinalIgnoreCase))
+                found = process;
+            else process.Dispose();
+        }
+        return found;
+    }
+
     public static bool SteamRunning()
     {
         var processes = Process.GetProcessesByName("steam");

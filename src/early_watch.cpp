@@ -1,4 +1,5 @@
 #include "common.h"
+#include "video_mode.h"
 #include "stereo.h"
 #include <MinHook.h>
 #include <intrin.h>
@@ -164,12 +165,14 @@ BOOL WINAPI HookCreateProcessA(LPCSTR application, LPSTR command, LPSECURITY_ATT
                                BOOL inherit, DWORD flags, LPVOID environment, LPCSTR directory,
                                LPSTARTUPINFOA startup, LPPROCESS_INFORMATION process) {
     LogLaunch("CreateProcessA", application, command, static_cast<void* const*>(_AddressOfReturnAddress()));
+    if(BlocksVideoSetup(application, command)) { SetLastError(ERROR_CANCELLED); return FALSE; }
     return realCreateProcessA(application, command, pa, ta, inherit, flags, environment, directory, startup, process);
 }
 
 HINSTANCE WINAPI HookShellExecuteA(HWND window, LPCSTR operation, LPCSTR file, LPCSTR parameters, LPCSTR directory,
                                    INT show) {
     LogLaunch("ShellExecuteA", file, parameters, static_cast<void* const*>(_AddressOfReturnAddress()));
+    if(BlocksVideoSetup(file, nullptr)) return reinterpret_cast<HINSTANCE>(SE_ERR_ACCESSDENIED);
     return realShellExecuteA(window, operation, file, parameters, directory, show);
 }
 

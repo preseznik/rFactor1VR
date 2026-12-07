@@ -32,7 +32,10 @@
 //     placed in the world at +0x58 by bit 2), radius +0xA0, read at cull time. The radius is raised
 //     to cover the eye's frustum for the whole eye pass and restored after it.
 //   - Projection (0x5FA0A0 output): the x/y terms (_11, _22, _31, _32) come from the eye's field
-//     of view, the depth terms stay the game's (near/far, and the sky's flag 0x800 rewrite).
+//     of view, the depth terms stay the game's (far, and the sky's flag 0x800 rewrite) except the
+//     near clip of the world pass (near/far at view +0x24/+0x28: 0.175..1500 in the cockpit), which
+//     comes nearer (RF1VR_NEAR_CM, default 5 cm): a head leaning towards the door or a pillar saw
+//     through the car. The near culling plane (the fifth at +0xB0: 0, 0, -1, near) comes with it.
 //   - Shadows (RF1VR_SHADOWS_ONCE, default on): 0x61C430 draws the shadow maps (0x606760 per caster)
 //     between the camera's 0x5FCB40 updates with bits 6 and 0x118, when view flag 0x40 is set. In
 //     the second eye that flag is cleared over that span, so the first eye's shadow maps are reused.
@@ -67,7 +70,8 @@ BYTE* keptView{};                // VR: the main camera whose V holds the eye un
 float baseMatrix[16]{};          // the game's own V and the eye's V written in its place
 float keptMatrix[16]{};
 unsigned keptPasses = 0;
-float savedPlanes[16]{};
+float savedPlanes[20]{};          // left, right, top, bottom and near
+unsigned nearProjections = 0;
 struct SavedRadius { BYTE* view; float radius; };
 SavedRadius savedRadii[4]{};     // frustum sphere radii raised for the eye pass
 int savedRadiusCount = 0;
@@ -295,7 +299,8 @@ void RaiseRadius(BYTE* view, const vr::Eye& e) {
         ++savedRadiusCount;
     }
     const auto centre = reinterpret_cast<const float*>(view + 0x4C);
-    const float depths[2] = {*reinterpret_cast<const float*>(view + 0x24), *reinterpret_cast<const float*>(view + 0x28)};
+    float depths[2] = {*reinterpret_cast<const float*>(view + 0x24), *reinterpret_cast<const float*>(view + 0x28)};
+    if(depths[0] < 0.5f) depths[0] = (std::min)(depths[0], GetConfig().nearClip); // the world pass's nearer clip
     float farthest = 0;
     for(float d : depths)
         for(float x : {e.tanLeft * d, e.tanRight * d})
@@ -366,6 +371,7 @@ void BeforeViewUpdate(BYTE* view, unsigned bits) noexcept {
         plane(1, 1, 0, -e.tanRight);  // right
         plane(2, 0, 1, -e.tanUp);     // top
         plane(3, 0, -1, e.tanDown);   // bottom
+        if(float& nearD = planes[19]; nearD > GetConfig().nearClip && nearD < 0.5f) nearD = GetConfig().nearClip; // world pass
         RaiseRadius(view, e);
     } else {
         matrix[12] -= (eye == 0 ? -0.5f : 0.5f) * kIpd; // camera moves +/- IPD/2 along its right vector
@@ -394,6 +400,14 @@ void AfterBuildProjection(BYTE* view, float* m) noexcept {
     m[5] = 2 / (e.tanUp - e.tanDown);
     m[8] = (e.tanLeft + e.tanRight) / (e.tanLeft - e.tanRight);
     m[9] = (e.tanUp + e.tanDown) / (e.tanDown - e.tanUp);
+    // World pass (not the sky's 1..10000 with its flag 0x800 rewrite): nearer clip, same far.
+    const float zn = *reinterpret_cast<const float*>(view + 0x24), zf = *reinterpret_cast<const float*>(view + 0x28);
+    const float n = GetConfig().nearClip;
+    if(!(*reinterpret_cast<const unsigned*>(view) & 0x800) && zn > n && zn < 0.5f && zf > zn) {
+        m[10] = zf / (zf - n);
+        m[14] = -n * zf / (zf - n);
+        if(++nearProjections == 1) Log("stereo: near clip of the cockpit view %.3f -> %.3f m (far %.0f m)", zn, n, zf);
+    }
 }
 
 IDirect3DSurface9* FilterRenderTarget(DWORD index, IDirect3DSurface9* surface) noexcept {

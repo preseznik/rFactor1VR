@@ -34,8 +34,9 @@ internal static class SelfTests
             ModArchiveTests.Run(Directory.CreateDirectory(Path.Combine(data, "archives")).FullName, (condition, detail) => Check(condition, detail));
             ControlsTests.Run(Directory.CreateDirectory(Path.Combine(data, "controls")).FullName, (condition, detail) => Check(condition, detail), game is null ? null : Installations.Normalize(game));
             ApplicationConfiguration.Initialize();
-            Application.SetColorMode(SystemColorMode.System);
+            Application.SetColorMode(SystemColorMode.Dark);
             UpdateTests.Run(output, (condition, detail) => Check(condition, detail));
+            Previews(data);
             Window(output);
             if (game is not null) Install(output, Installations.Normalize(game));
         }
@@ -52,6 +53,15 @@ internal static class SelfTests
     private static void Settings()
     {
         Check(LauncherSettings.Load() == new Choices(), "no settings file gives the defaults");
+        var chase = new ChaseCameraSettings("left", 125, 150, InvertVertical: true, HorizontalOnly: true, MaxDistance: 8);
+        LauncherSettings.Save(new Choices(ChaseCamera: chase));
+        var chaseEnvironment = new Dictionary<string, string>();
+        LauncherSettings.Load().ChaseCamera?.AddTo(chaseEnvironment);
+        Check(LauncherSettings.Load().ChaseCamera == chase && chaseEnvironment.Count == 6 &&
+              chaseEnvironment["RF1VR_CHASE_MOUSE"] == "1" && chaseEnvironment["RF1VR_CHASE_MOUSE_SENS"] == "125" &&
+              chaseEnvironment["RF1VR_CHASE_STICK_SENS"] == "150" && chaseEnvironment["RF1VR_CHASE_INVERT_Y"] == "1" &&
+              chaseEnvironment["RF1VR_CHASE_HORIZONTAL"] == "1" && chaseEnvironment["RF1VR_CHASE_MAX_M"] == "8",
+            "chase camera settings round-trip and reach the renderer in the requested units");
         var saved = new Choices(Runtime: OpenXrRuntimes.SteamVr, RecenterKey: 0x24, Mirrors: 3, AddedInstalls: [@"D:\rF copy"], SelectedInstall: @"D:\rF copy")
             .With(new InstallChoice(@"D:\rF copy", "Player", "SRGrandPrix05.rfm", @"GAMEDATA\VEHICLES\X.VEH", @"GAMEDATA\LOCATIONS\Y.GDB"));
         LauncherSettings.Save(saved);
@@ -195,6 +205,26 @@ internal static class SelfTests
             "a full-screen Config.ini gets a windowed session copy, otherwise unchanged");
         File.WriteAllText(Path.Combine(game, "Config.ini"), "WindowedMode=1\r\n");
         Check(GameSession.SessionConfig(game) is null, "a windowed Config.ini needs no session copy");
+        var video = new VideoSettings(Width: 1280, Height: 720, Refresh: 60, Windowed: false,
+            Shader: 2, Samples: 4, VSync: true, MultiView: true, Language: "French.dic");
+        var originalVideo = Encoding.ASCII.GetBytes("[INSTALL]\r\nWindowedMode=0\r\n[COMPONENTS]\r\nTracksDir=GameData\\Locations\\\r\nShaderLevel=3 // quality\r\n");
+        var stagedVideo = video.ForSession(vr: true, showroom: false);
+        var staged = stagedVideo.Apply(originalVideo);
+        var stagedText = Encoding.ASCII.GetString(staged);
+        Check(stagedVideo.NativeMode == "0,1280,720,0,32,1,4" && !stagedVideo.MultiView && !video.Windowed,
+            "VR keeps the selected resolution and forces windowed mode for that session only");
+        Check(stagedText.Contains("[INSTALL]\r\nWindowedMode=0\r\n") && stagedText.Contains("TracksDir=GameData\\Locations\\") &&
+            stagedText.Contains("ShaderLevel=2 // quality") && stagedText.Contains("LanguagesFile=French.dic") &&
+            stagedText.Contains("SubViews=0") && stagedText.Contains("WindowedMode=1"), "video staging preserves component paths and updates only the video keys");
+        var cfg = Path.Combine(game, "Config.ini");
+        File.WriteAllBytes(cfg, staged);
+        var journal = new SessionJournal(SessionJournal.CurrentVersion, game, DateTime.UtcNow, true, "Tester", SessionJournal.Running,
+            0, null, [], [], VideoConfig: new(originalVideo, SafeFiles.Sha256(staged)));
+        journal.Restore();
+        Check(File.ReadAllBytes(cfg).SequenceEqual(originalVideo), "the session restores the exact original Config.ini");
+        File.AppendAllText(cfg, "CustomKey=value\r\n");
+        Check(journal.Restore().Single().Contains("changed during the session") && File.ReadAllText(cfg).Contains("CustomKey=value"),
+            "a Config.ini changed during the session is retained");
         var request = new SessionRequest(game, "Tester", true, [], Mirrors: 2, VrComfort: false);
         var keys = GameSession.VrPlayerKeys(request);
         Check(keys.Count == 2 && keys.Contains(("Rearview", "2")) && keys.Contains(("Basic Display", "0")), "without comfort, VR sets only the mirror keys");
@@ -202,12 +232,19 @@ internal static class SelfTests
         var flat = request with { Vr = false };
         Check(GameSession.SessionPlayerKeys(flat).Count == 0, "a desktop launch sets no session keys in the player file");
         Check(GameSession.SessionPlayerKeys(request).SequenceEqual(keys), "a VR launch sets only the VR keys");
-        Check(GameSession.UsesRenderer(flat) && GameSession.UsesRenderer(flat with { SkipIntro = false }) && GameSession.UsesRenderer(flat with { Start = StartModes.Menu }) &&
-              !GameSession.UsesRenderer(flat with { SkipIntro = false, Start = StartModes.Menu }) && GameSession.UsesRenderer(request with { SkipIntro = false, Start = StartModes.Menu }),
-            "the renderer runs for VR, Skip intro or Start on the track");
+        var menuOnly = flat with { SkipIntro = false, Start = StartModes.Menu };
+        Check(GameSession.RendererSkipped(menuOnly, "renderer") is null &&
+              GameSession.RendererSkipped(menuOnly, null) is { } fallback && fallback.Contains("camera controls"),
+            "desktop menu launches use the renderer for chase controls and report fallback if it is missing");
         Check(GameSession.RendererSkipped(flat, null) is not null && GameSession.RendererSkipped(flat, "renderer") is null &&
-              GameSession.RendererSkipped(request, null) is null && GameSession.RendererSkipped(flat with { SkipIntro = false, Start = StartModes.Menu }, null) is null,
-            "without VR a missing renderer only skips the start-up options");
+              GameSession.RendererSkipped(request, null) is null,
+            "desktop starts can fall back to the game when the renderer is missing");
+        Check(new Choices().PadRumble == Choices.DefaultPadRumble && new Choices().Valid && new Choices(PadRumble: 0).Valid && new Choices(PadRumble: 400).Valid &&
+              !new Choices(PadRumble: 50).Valid && !new Choices(PadRumble: 410).Valid, "rumble is 300% by default, 0 (off) or 100 to 400");
+        var xbox = new DrivingInput.Device(0, "{X}", "Controller (Xbox One For Windows)", "{P}", Xbox: true);
+        Check(DrivingInput.FeedbackMessage(xbox, 1) == "Rumbling Controller (Xbox One For Windows) for one second." &&
+              DrivingInput.FeedbackMessage(xbox, -3, (8u, unchecked((int)0x8007048F))).Contains("XInputSetState returned 0x8007048F"),
+            "an Xbox controller's test is a rumble through XInput, not force feedback");
         File.WriteAllBytes(Path.Combine(game, GameSession.ProxyName), [1, 2, 3]);
         Check(GameSession.RendererSkipped(flat, "renderer") is { } foreign && foreign.Contains("Another d3d9.dll"), "without VR another mod's d3d9.dll is left alone and named");
         File.Delete(Path.Combine(game, GameSession.ProxyName));
@@ -248,11 +285,24 @@ internal static class SelfTests
             Application.DoEvents();
             Check(form.SectionHeaders.Count >= 10, "every page has collapsible sections");
             Check(form.SectionHeaders.Select(h => h.Title).Distinct().Count() == form.SectionHeaders.Count, "section titles are unique (they key the remembered state)");
-            Check(form.Tabs.TabPages.Cast<TabPage>().Select(p => p.Text).SequenceEqual(["Drive", "Mods", "VR", "Controls", "Advanced", "Logs"]) &&
+            var start = (ComboBox)form.Controls.Find("Start", true).Single();
+            var launchRace = (RadioButton)form.Controls.Find("Start-race", true).Single();
+            launchRace.Checked = true;
+            Check(start.SelectedItem is Option { Value: StartModes.Race }, "the Drive mode buttons update the existing startup choice");
+            start.SelectedIndex = 0;
+            Check(form.Controls.Find("Start-practice", true).Single() is RadioButton { Checked: true }, "restoring the startup choice selects the corresponding Drive mode button");
+            Check(form.Tabs.TabPages.Cast<TabPage>().Select(p => p.Text).SequenceEqual(["Drive", "Mods", "Video", "VR", "Controls", "Advanced", "Logs"]) &&
                   new[] { "Recentre in VR", "In-game seat and HUD panel", "Driving controls", "Steering and force feedback" }.All(t => form.SectionHeaders.Any(h => h.Title == t)),
                 "the Controls tab follows VR, with collapsible Recentre, Driving controls and Steering sections");
             Check(form.Controls.Find("RecenterShortcut", true).FirstOrDefault() is ShortcutBox { Text: "Ctrl+Delete" } && form.Controls.Find("RecenterKey", true).Length == 0,
                 "the recentre shortcut moved to the Controls tab (Ctrl+Delete by default)");
+            var invertVertical = (CheckBox)form.Controls.Find("ChaseInvertVertical", true).Single();
+            var horizontalOnly = (CheckBox)form.Controls.Find("ChaseHorizontalOnly", true).Single();
+            horizontalOnly.Checked = true;
+            Check(form.SectionHeaders.Any(h => h.Title == "Chase camera") && !invertVertical.Enabled &&
+                  form.Controls.Find("ChaseMaxDistance", true).Single() is NumericUpDown { Value: 0 },
+                "the Chase camera section exposes the stock zoom limit and disables inversion in horizontal mode");
+            horizontalOnly.Checked = false;
             foreach (TabPage page in form.Tabs.TabPages)
             {
                 form.Tabs.SelectedTab = page;
@@ -273,6 +323,21 @@ internal static class SelfTests
             form.CapturePanelKey(Keys.Return);
             form.CapturePanelKey(Keys.Escape);
             Check(changed && panelKey.Text == "W", "a panel key changes by clicking it and pressing the new key; Enter (the panel's save) is refused");
+            var update = (Button)form.Controls.Find("UpdateAvailable", true).Single();
+            var hiddenFirst = !update.Visible;
+            form.ShowUpdate(new AppRelease("v9.9.9", new ReleaseVersion(9, 9, 9, ""), new Uri("https://github.com/preseznik/rFactor1VR/releases/tag/v9.9.9"), null));
+            Application.DoEvents();
+            var shown = update is { Visible: true, Text: "Update available: v9.9.9" } && update.Parent?.Name == "LauncherHeader" &&
+                        update.Right <= form.Controls.Find("HelpAbout", true).Single().Left;
+            using (var bitmap = new Bitmap(form.Width, form.Height))
+            {
+                form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+                bitmap.Save(Path.Combine(output, "launcher-update.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+            form.ShowUpdate(null);
+            Check(hiddenFirst && shown && !update.Visible, "a newer release shows an Update available button in the header, left of ?; none hides it");
+            var rumble = (NumericUpDown)form.Controls.Find("PadRumble", true).Single();
+            Check(rumble.Value == Choices.DefaultPadRumble && rumble.Increment == 10, "Controls shows the Xbox controller rumble at 300%");
             var headset = form.SectionHeaders.First(h => h.Title == "Headset");
             headset.Collapsed = true;
             form.Close();
@@ -286,6 +351,34 @@ internal static class SelfTests
             Check(reopened.SectionHeaders.All(h => !h.Text.StartsWith(h.Title, StringComparison.Ordinal)), "headings show a collapse marker, not plain bold text");
             reopened.Close();
         }
+    }
+
+    private static void Previews(string data)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(data, "preview-fixture")).FullName;
+        var track = new PreviewSource(Path.Combine(folder, "test.scn"), true);
+        var car = new PreviewSource(Path.Combine(folder, "fixture-car.veh"), false);
+        var header = new byte[18];
+        header[2] = 10; header[12] = 2; header[14] = 1; header[16] = 24; header[17] = 32;
+        var tga = Path.Combine(folder, "testThmb.tga");
+        File.WriteAllBytes(tga, [.. header, 0x81, 8, 24, 61]);
+        using (var loaded = track.Load(folder))
+            Check(loaded is Bitmap b && b.Size == new Size(2, 1) && b.GetPixel(1, 0).ToArgb() == Color.FromArgb(61, 24, 8).ToArgb(),
+                "the selected track decodes its native run-length-encoded thumbnail");
+        File.WriteAllBytes(Path.Combine(folder, "test_preview.png"), [0]);
+        using (var fallback = track.Load(folder))
+            Check(fallback is { Width: 2, Height: 1 }, "a corrupt preview falls back to the installed thumbnail");
+        Check(!car.HasPreview(folder) && track.HasPreview(folder), "the preview scan finds missing artwork and preserves installed thumbnails");
+        car.Import(folder, tga);
+        using (var overridden = car.Load(folder))
+            Check(overridden is { Width: 2, Height: 1 } && car.OverridePath(folder) != track.OverridePath(folder), "an imported image applies only to its selected content entry");
+        var existing = SafeFiles.Sha256(car.OverridePath(folder));
+        var kept = false;
+        try { car.Import(folder, tga, replace: false); } catch (IOException) { kept = true; }
+        Check(kept && car.HasPreview(folder) && SafeFiles.Sha256(car.OverridePath(folder)) == existing,
+            "a bulk capture cannot replace artwork added before its image is saved");
+        Check(DriveContentPicker.Matches(new Option(@"GameData\Vehicles\WRC\07267.veh", "Subaru Impreza"), "SUBARU 07267") &&
+              !DriveContentPicker.Matches(new Option("07267.veh", "Subaru Impreza"), "SUBARU Civic"), "the picker filters by both display name and filename");
     }
 
     // A real install: the catalog behind the Drive tab, every mod's launch plan, and the window with it.
@@ -307,7 +400,8 @@ internal static class SelfTests
             Check(plan.Selection["Vehicle File"] == car.Path && plan.Selection["Scene File"] == track.Path &&
                   plan.Selection["Game Description"].Equals(item.File, StringComparison.OrdinalIgnoreCase), $"{item.Label}: the plan picks {car.Label} on {track.Label}");
             if (item.File == DriveContent.QuickDrive)
-                Check(plan.QuickRfmName == QuickDriveRfm.FileName && plan.QuickRfm is { Length: > 0 } && QuickDriveRfm.IsQuickDrive(plan.QuickRfm) && plan.CareerFile is null,
+                Check(plan.QuickRfmName == QuickDriveRfm.FileName && plan.QuickRfm is { Length: > 0 } && QuickDriveRfm.IsQuickDrive(plan.QuickRfm) &&
+                      plan.CareerFile == Path.Combine("UserData", profile ?? "Player", "RF1VR_Quick.cch") && plan.CareerVehicle == car.Path,
                     "a quick drive brings its own mod file");
             else
                 Check(plan.QuickRfm is null && plan.CareerFile == Path.Combine("UserData", profile ?? "Player", Path.GetFileNameWithoutExtension(item.File) + ".cch") && plan.CareerVehicle == car.Path,
@@ -317,6 +411,9 @@ internal static class SelfTests
             Check(vr.ProxyEnvironment is { } panel && panel["RF1VR_PANEL_KEYS"] == PanelKeys.Default && panel["RF1VR_PANEL_WHEEL"] == "0" &&
                   panel["RF1VR_SEAT_FOR"] == SeatPanelTarget.Text("All cars of " + item.Label) && vr.SeatPanel?.SeatKey == ModPresets.ModKey(item.File),
                 $"{item.Label}: a VR launch gives the seat panel its keys and what it saves for");
+            Check(vr.PadRumble == Choices.DefaultPadRumble &&
+                  LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path, new Choices(PadRumble: 0), [], driving: new DrivingControls()).PadRumble == 0,
+                $"{item.Label}: launches carry the rumble setting");
         }
 
         LauncherSettings.Save(new Choices(AddedInstalls: [game], SelectedInstall: game));

@@ -151,4 +151,18 @@ void GameStartTick() noexcept {
     LogFlush();
 }
 
+bool ShowroomPreviewReady() noexcept {
+    static const BYTE name[] = {0x8B, 0x41, 0x18, 0x85, 0xC0, 0x74, 0x18};
+    static const bool supported = GetHost().supported && Matches(pageName, name, sizeof name);
+    static ULONGLONG since = 0;
+    static bool requested = false;
+    if(!supported || requested) return false;
+    if(!OnMainMenu()) { since = 0; return false; }
+    const auto now = GetTickCount64();
+    if(!since) since = now;
+    if(now - since < 1500) return false;
+    requested = true;
+    return true;
+}
+
 } // namespace rf1vr

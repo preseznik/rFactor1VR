@@ -119,8 +119,18 @@ internal static class ModCatalogTests
             $"fixture: VehiclesDir/TracksDir redirect honoured ({Names(redirect.Cars)} / {Scenes(redirect.Tracks)})");
         var andMod = Mod("AndMod.rfm");
         check(Names(andMod.Cars) == "g1" && Scenes(andMod.Tracks) == "Beta_Ring,Star_Track", $"fixture: AND:, & and ! filters ({Names(andMod.Cars)} / {Scenes(andMod.Tracks)})");
-        var dev = Mod("Dev.rfm");
+        var dev = Mod("ANY_DEV_ONLY.rfm");
         check(dev.IsCatchAll && dev.Cars.Count == 10 && dev.Tracks.Count == 5, $"fixture: catch-all mod sees every drivable car/track of the default folders ({dev.Cars.Count}/{dev.Tracks.Count})");
+        var drive = DriveContent.Load(game);
+        var racePlan = drive.Plan(dev.FileName, a1.Path, alphaRing.ScnPath, "Player", StartModes.Race);
+        var practicePlan = drive.Plan(dev.FileName, a1.Path, alphaRing.ScnPath, "Player", StartModes.Practice);
+        var menuPlan = drive.Plan(dev.FileName, a1.Path, alphaRing.ScnPath, "Player");
+        var seriesPlan = drive.Plan(alpha.FileName, a1.Path, alphaRing.ScnPath, "Player", StartModes.Race);
+        check(racePlan.QuickRfm is { } classRace && RfText.Get(RfText.Parse(RfText.Decode(classRace)), "Vehicle Filter") == "AND: Alpha 2005 AlphaCar" &&
+              racePlan.CareerFile == Path.Combine("UserData", "Player", "RF1VR_Quick.cch") && racePlan.CareerVehicle == racePlan.Selection["Vehicle File"] &&
+              practicePlan.Selection["Game Description"] == QuickDriveRfm.FileName && practicePlan.CareerVehicle == practicePlan.Selection["Vehicle File"] &&
+              menuPlan.Selection["Game Description"] == dev.FileName && seriesPlan.Selection["Game Description"] == alpha.FileName,
+              "drive: direct stock catch-all launches use the selected car and class while menu and series choices retain their mod");
         var broken = Mod("Broken.rfm");
         check(broken is { Name: "Österreich Cup", Version: "" } && Names(broken.Cars) == "o1" && Scenes(broken.Tracks) == "Alpha_Ring,Beta_Ring,Star_Track" &&
               broken.Seasons.SequenceEqual(["Unclosed"]), $"fixture: messy 1252 mod with mixed line ends, quoted filter, stray/missing braces ({Names(broken.Cars)} / {Scenes(broken.Tracks)})");
@@ -144,6 +154,31 @@ internal static class ModCatalogTests
 
         QuickDrives(game, catalog, Car, Track, check);
         Cache(game, cacheDir, check);
+
+        Write(Path.Combine(game, @"rFm\Nested.rfm"), """
+            Mod Name = Nested Series
+            Track Filter = *
+            Vehicle Filter = NestedCar
+            ConfigOverrides
+            {
+              VehiclesDir=GAMEDATA\VEHICLES\Nested
+            }
+            """);
+        var nestedCar = Path.Combine(game, @"GameData\Vehicles\Nested\Team\123.veh");
+        Write(nestedCar, "Classes = NestedCar");
+        var nestedPlan = DriveContent.Load(game).Plan(dev.FileName, nestedCar, alphaRing.ScnPath, "Player", StartModes.Practice);
+        var nestedRfm = RfText.Parse(RfText.Decode(nestedPlan.QuickRfm ?? []));
+        check(nestedPlan.Selection["Vehicle File"] == @"GAMEDATA\VEHICLES\NESTED\TEAM\123.VEH" &&
+              RfText.Block(nestedRfm, "ConfigOverrides") is { } nestedOverrides &&
+              string.Equals(RfText.Get(nestedOverrides, "VehiclesDir"), @"GAMEDATA\VEHICLES\NESTED\", StringComparison.OrdinalIgnoreCase),
+            "drive: direct practice uses the owning series' nested vehicle root and the exact selected car");
+        Write(nestedCar, "Classes = NestedCar\nGraphics = Team.gen");
+        Write(Path.Combine(game, @"GameData\Vehicles\Nested\Team.gen"), @"SearchPath=<VEHDIR>\Nested\Team");
+        var prefixedPlan = DriveContent.Load(game).Plan(dev.FileName, nestedCar, alphaRing.ScnPath, "Player", StartModes.Practice);
+        var prefixedRfm = RfText.Parse(RfText.Decode(prefixedPlan.QuickRfm ?? []));
+        check(RfText.Block(prefixedRfm, "ConfigOverrides") is { } prefixedOverrides &&
+              RfText.Get(prefixedOverrides, "VehiclesDir") is null,
+            "drive: a GEN that already includes the series folder keeps the default vehicle root");
     }
 
     private static void QuickDrives(string game, ModCatalog catalog, Func<string, CarInfo> car, Func<string, TrackInfo> track, Action<bool, string> check)
@@ -382,7 +417,7 @@ internal static class ModCatalogTests
         WriteRaw(P(@"rFm\Alpha.tga"), [0, 0, 2]);
         Write(P(@"rFm\Redirect.rfm"), "Mod Name = \"Redirect Racing\"\nVehicle Filter = Redir\nTrack Filter = RedirTrack\nConfigOverrides\n{\n  VehiclesDir = GameData\\RedirectCars\\\n  TracksDir=GAMEDATA\\REDIRECTTRACKS\\\n}\n", lf: true);
         Write(P(@"rFm\AndMod.rfm"), "Mod Name = And Mod\nVehicle Filter = AND: Gamma, GT\nTrack Filter = &Oval !Night\n", lf: true);
-        Write(P(@"rFm\Dev.rfm"), "Mod Name = All Tracks and Vehicles\nTrack Filter   = *  // any track\nVehicle Filter = *  // any vehicle\n");
+        Write(P(@"rFm\ANY_DEV_ONLY.rfm"), "Mod Name = All Tracks and Vehicles\nTrack Filter   = *  // any track\nVehicle Filter = *  // any vehicle\n");
         Write(P(@"rFm\Broken.rfm"), "Mod Name = Österreich Cup\r\nMod Version =\nVehicle Filter = Austria\rTrack Filter = \"AlphaTrack\"\n}\nSeason = Unclosed\n{\n  SceneOrder\n  {\n    Star_Track\n", lf: true);
         Write(P(@"rFm\RF1VR_Quick.rfm"), QuickDriveRfm.Marker + " v1\nMod Name = Leftover\nVehicle Filter = *\nTrack Filter = *\n");
         Write(P(@"rFm\readme.txt"), "not a mod\n");

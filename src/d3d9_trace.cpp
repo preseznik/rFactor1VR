@@ -1,6 +1,7 @@
 #include "common.h"
 #include "vr_screen.h"
 #include "stereo.h"
+#include "video_mode.h"
 #include <MinHook.h>
 #include <initguid.h>  // defines IID_IDirect3DDevice9On12 in this file
 #include <d3d9on12.h>
@@ -11,6 +12,7 @@
 #include <iterator>
 #include <cstdio>
 #include <mutex>
+#include <vector>
 
 extern "C" {
 extern const unsigned rf1vr_slot_d3d9_CreateDevice, rf1vr_slot_dev_Reset, rf1vr_slot_dev_Present,
@@ -142,7 +144,7 @@ bool RequestAlphaBackBuffer(const char* what, D3DPRESENT_PARAMETERS* p, D3DFORMA
     return true;
 }
 
-bool WriteBmp(const wchar_t* path, const D3DLOCKED_RECT& locked, UINT width, UINT height) {
+bool WriteBmp(const wchar_t* path, const D3DLOCKED_RECT& locked, UINT width, UINT height, D3DFORMAT format) {
     BITMAPFILEHEADER file{};
     BITMAPINFOHEADER info{};
     info.biSize = sizeof info;
@@ -159,13 +161,25 @@ bool WriteBmp(const wchar_t* path, const D3DLOCKED_RECT& locked, UINT width, UIN
     if(handle == INVALID_HANDLE_VALUE) return false;
     DWORD written = 0;
     bool ok = WriteFile(handle, &file, sizeof file, &written, nullptr) && WriteFile(handle, &info, sizeof info, &written, nullptr);
-    for(UINT y = 0; ok && y < height; ++y)
-        ok = WriteFile(handle, static_cast<const BYTE*>(locked.pBits) + size_t(y) * locked.Pitch, width * 4, &written, nullptr) != FALSE;
+    std::vector<DWORD> rgb565;
+    if(format == D3DFMT_R5G6B5) rgb565.resize(width);
+    for(UINT y = 0; ok && y < height; ++y) {
+        const void* row = static_cast<const BYTE*>(locked.pBits) + size_t(y) * locked.Pitch;
+        if(!rgb565.empty()) {
+            const auto* source = static_cast<const uint16_t*>(row);
+            for(UINT x = 0; x < width; ++x) {
+                const DWORD r = (source[x] >> 11) & 31, g = (source[x] >> 5) & 63, b = source[x] & 31;
+                rgb565[x] = 0xff000000 | ((r * 255 / 31) << 16) | ((g * 255 / 63) << 8) | (b * 255 / 31);
+            }
+            row = rgb565.data();
+        }
+        ok = WriteFile(handle, row, width * 4, &written, nullptr) != FALSE;
+    }
     CloseHandle(handle);
     return ok;
 }
 
-void SaveBackBuffer(IDirect3DDevice9* device, unsigned frameNumber) {
+void SaveBackBuffer(IDirect3DDevice9* device, unsigned frameNumber, const wchar_t* name = nullptr) {
     IDirect3DSurface9* back = nullptr;
     if(FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) { Log("shot f%u: no back buffer", frameNumber); return; }
     D3DSURFACE_DESC desc{};
@@ -178,14 +192,15 @@ void SaveBackBuffer(IDirect3DDevice9* device, unsigned frameNumber) {
         source = resolved;
     }
     IDirect3DSurface9* copy = nullptr;
-    bool ok = (desc.Format == D3DFMT_X8R8G8B8 || desc.Format == D3DFMT_A8R8G8B8) &&
+    bool ok = (desc.Format == D3DFMT_X8R8G8B8 || desc.Format == D3DFMT_A8R8G8B8 || desc.Format == D3DFMT_R5G6B5) &&
               SUCCEEDED(device->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &copy, nullptr)) &&
               SUCCEEDED(device->GetRenderTargetData(source, copy));
     D3DLOCKED_RECT locked{};
     wchar_t path[MAX_PATH]{};
-    swprintf_s(path, L"%s\\shot-f%05u.bmp", GetConfig().logDir, frameNumber);
+    if(name) swprintf_s(path, L"%s\\%s", GetConfig().logDir, name);
+    else swprintf_s(path, L"%s\\shot-f%05u.bmp", GetConfig().logDir, frameNumber);
     if(ok && SUCCEEDED(copy->LockRect(&locked, nullptr, D3DLOCK_READONLY))) {
-        ok = WriteBmp(path, locked, desc.Width, desc.Height);
+        ok = WriteBmp(path, locked, desc.Width, desc.Height, desc.Format);
         copy->UnlockRect();
     } else {
         ok = false;
@@ -253,9 +268,18 @@ bool on12Requested = false;
 #define STACK static_cast<void* const*>(_AddressOfReturnAddress())
 
 HRESULT STDMETHODCALLTYPE HookReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* p) {
+    ApplyWindowedVideo(p);
     LogPresentParameters("Reset request", p);
     D3DFORMAT original = D3DFMT_UNKNOWN;
     const bool alpha = RequestAlphaBackBuffer("Reset", p, original);
+    if(GetConfig().videoSamples) {
+        IDirect3D9* api{};
+        D3DDEVICE_CREATION_PARAMETERS creation{};
+        if(SUCCEEDED(device->GetCreationParameters(&creation)) && SUCCEEDED(device->GetDirect3D(&api))) {
+            ApplyVideoSamples(api, creation.AdapterOrdinal, creation.DeviceType, p);
+            api->Release();
+        }
+    }
     vr::OnReset();
     stereo::OnReset();
     HRESULT hr = realReset(device, p);
@@ -273,12 +297,16 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
     const Config& config = GetConfig();
     const unsigned number = frameIndex + 1;
     observedDevice = device;
-    for(unsigned i = 0; i < config.shotCount; ++i)
-        if(config.shotFrames[i] == number) SaveBackBuffer(device, number);
+    if(config.showroomPreview && ShowroomPreviewReady()) SaveBackBuffer(device, number, L"showroom-preview.bmp");
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
     if(!firstPresent.QuadPart) firstPresent = now;
     const double seconds = double(now.QuadPart - firstPresent.QuadPart) / double(frequency.QuadPart);
+    FlushDraws();
+    vr::OnPresent(device);
+    // Capture the same back buffer the player gets, after drawing the desktop mirror.
+    for(unsigned i = 0; i < config.shotCount; ++i)
+        if(config.shotFrames[i] == number) SaveBackBuffer(device, number);
     for(unsigned i = 0; i < config.shotSecondCount; ++i)
         if(!(shotSecondsDone & (1u << i)) && seconds >= config.shotSeconds[i]) {
             shotSecondsDone |= 1u << i;
@@ -286,8 +314,6 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
             SaveBackBuffer(device, number);
             stereo::OnTimedShot(device, number);
         }
-    FlushDraws();
-    vr::OnPresent(device);
     LARGE_INTEGER before{}, after{};
     QueryPerformanceCounter(&before);
     const HRESULT hr = realPresent(device, a, b, w, r);
@@ -509,13 +535,23 @@ HRESULT STDMETHODCALLTYPE HookCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEV
     Log("CreateDevice adapter %u '%s' driver %s type %d focus %p (%ld,%ld)-(%ld,%ld) style %08lx behavior %08lx",
         adapter, id.Description, id.Driver, type, static_cast<void*>(focus), rect.left, rect.top, rect.right, rect.bottom,
         focus ? static_cast<unsigned long>(GetWindowLongW(focus, GWL_STYLE)) : 0ul, behavior);
+    ApplyWindowedVideo(p);
     LogPresentParameters("CreateDevice request", p);
     D3DFORMAT original = D3DFMT_UNKNOWN;
     const bool alpha = RequestAlphaBackBuffer("CreateDevice", p, original);
+    ApplyVideoSamples(d3d, adapter, type, p);
     HRESULT hr = realCreateDevice(d3d, adapter, type, focus, behavior, p, out);
     if(FAILED(hr) && alpha) {
         Log("CreateDevice with A8R8G8B8 -> %08lx; again with the game's fmt %d (the VR HUD will be opaque)", hr, original);
         p->BackBufferFormat = original;
+        hr = realCreateDevice(d3d, adapter, type, focus, behavior, p, out);
+    }
+    if(FAILED(hr) && p && ManagedWindowedVideo() &&
+       (p->BackBufferFormat != D3DFMT_UNKNOWN || p->MultiSampleType != D3DMULTISAMPLE_NONE)) {
+        Log("video: CreateDevice %08lx; retrying with the desktop format and no anti-aliasing", hr);
+        p->BackBufferFormat = D3DFMT_UNKNOWN;
+        p->MultiSampleType = D3DMULTISAMPLE_NONE;
+        p->MultiSampleQuality = 0;
         hr = realCreateDevice(d3d, adapter, type, focus, behavior, p, out);
     }
     InterlockedIncrement(&GetCounters().deviceCreates);

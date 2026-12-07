@@ -356,6 +356,7 @@ internal sealed class AboutForm : LauncherForm
 {
     private readonly UpdatesPanel updates;
     public AppRelease? AvailableUpdate => updates.AvailableUpdate;
+    public event Action<AppRelease?>? UpdateAvailable { add => updates.UpdateAvailable += value; remove => updates.UpdateAvailable -= value; }
 
     public AboutForm(string? gameFolder, bool sessionIdle, Func<bool, CancellationToken, Task<AppRelease?>>? releaseCheck = null, bool checkNow = true)
     {

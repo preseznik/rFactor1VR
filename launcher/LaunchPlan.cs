@@ -9,12 +9,14 @@ internal static class LaunchPlan
     {
         driving ??= DrivingControls.Load(); // the Controls tab's saved bindings and steering
         var preset = ModPresets.Resolve(presets, rfm, vehicle);
-        var plan = content.Plan(rfm, vehicle, track, profile);
+        var plan = content.Plan(rfm, vehicle, track, profile, choices.Start);
         var environment = preset.ProxyEnvironment();
+        (choices.ChaseCamera ?? new ChaseCameraSettings()).AddTo(environment);
         SeatPanelTarget? seatPanel = null;
         DrivingBinding?[]? seatPanelWheel = null;
         if (vr)
         {
+            environment["RF1VR_NEAR_CM"] = choices.CockpitNearCm.ToString(System.Globalization.CultureInfo.InvariantCulture);
             // The in-game seat and HUD panel: its controls, and what its saves apply to.
             var modLabel = content.Mods.FirstOrDefault(m => m.File.Equals(rfm, StringComparison.OrdinalIgnoreCase))?.Label ?? rfm;
             var carLabel = vehicle is null ? null : content.Cars(rfm).FirstOrDefault(c => c.Path.Equals(vehicle, StringComparison.OrdinalIgnoreCase))?.Label;
@@ -35,7 +37,8 @@ internal static class LaunchPlan
         return new SessionRequest(game, profile, vr, plan.Selection, plan.CareerFile, plan.CareerVehicle, plan.QuickRfmName, plan.QuickRfm,
             preset.Mirrors ?? choices.Mirrors, choices.VrComfort, choices.MirrorsOnce, choices.ShadowsOnce, choices.DesktopMirror,
             choices.RecenterKey, choices.Runtime, choices.DiagnosticLogging, environment, choices.SkipIntro,
-            choices.Start, choices.RecenterModifiers, choices.RecenterButton, driving.AppliesTo(vr) ? driving.Copy() : null, seatPanel, seatPanelWheel);
+            choices.Start, choices.RecenterModifiers, choices.RecenterButton, driving.AppliesTo(vr) ? driving.Copy() : null, seatPanel, seatPanelWheel,
+            choices.PadRumble, choices.For(game).Video ?? VideoSettings.Read(game));
     }
 
     // A car or track named on the command line: its player-file path, or just its file name.

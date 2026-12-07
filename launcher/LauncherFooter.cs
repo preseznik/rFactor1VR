@@ -1,8 +1,7 @@
 // Ported from GRIDAUTOSPORTVR/launcher/LauncherFooter.cs (2026-12-05), via GRID2VR.
 namespace RFactor1VR;
 
-// Same two launch actions on the left and utility actions on the right as
-// DiRT2VR/launcher/ResponsiveLayout.vb. Wrap utilities below on narrow windows.
+// Utility actions on the left, with the two launch actions grouped at the trailing edge.
 internal sealed class LauncherFooter : Panel
 {
     private readonly Button launch, vr, save, recover, logs;
@@ -28,11 +27,13 @@ internal sealed class LauncherFooter : Panel
             var row = Controls.OfType<Button>().Max(b => b.Height);
             var ending = end is { Visible: true } ? end.Width + gap : 0;
             var compact = Width < launch.Width + vr.Width + ending + save.Width + recover.Width + logs.Width + gap * 5;
-            launch.Location = Point.Empty; vr.Location = new Point(launch.Right + gap, 0);
-            if (end is not null) end.Location = new Point(vr.Right + gap, 0);
-            logs.Location = new Point(Width - logs.Width, compact ? row + gap : 0);
-            recover.Location = new Point(logs.Left - gap - recover.Width, logs.Top);
-            save.Location = new Point(compact ? Width - save.Width : recover.Left - gap - save.Width, 0);
+            save.Location = Point.Empty;
+            recover.Location = new Point(save.Right + gap, 0);
+            logs.Location = new Point(recover.Right + gap, 0);
+            var launchRow = compact ? row + gap : 0;
+            vr.Location = new Point(Width - vr.Width, launchRow);
+            launch.Location = new Point(vr.Left - gap - launch.Width, launchRow);
+            if (end is not null) end.Location = new Point(launch.Left - gap - end.Width, launchRow);
             Height = row * (compact ? 2 : 1) + (compact ? gap : 0) + gap / 2;
         }
         finally { arranging = false; }
