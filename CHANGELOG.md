@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.8 (Experimental)
 
 - **Diagnostic logging, for bug reports.** Logs → **Diagnostic logging** turns on extra logging for tracking down a crash, each part with its own switch: **Trace rFactor** starts rFactor with `+trace=5` (its own most detailed log) and copies `UserData\LOG\trace.txt` into the session's log folder; **Full-memory crash dump** writes `rFactor-<process id>.dmp` with all of rFactor's memory into the session's log folder when it crashes (often over 1 GB: the newest three are kept); **Log the last 64 files rFactor opened** lists them in the log when rFactor crashes, which shows the track or car file it was loading. It is off by default.
 
