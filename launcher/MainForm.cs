@@ -47,6 +47,10 @@ internal sealed partial class MainForm : LauncherForm
     private readonly ComboBox mirrors = Combo("Mirrors");
     private readonly CheckBox mirrorsOnce = Check("MirrorsOnce", "Draw the mirrors once per frame (faster; no depth between the eyes)");
     private readonly CheckBox shadowsOnce = Check("ShadowsOnce", "Draw the shadows once per frame (faster)");
+    private readonly CheckBox diagnosticLogging = Check("DiagnosticLogging", "Diagnostic logging, for bug reports");
+    private readonly CheckBox traceRFactor = SubCheck("TraceRFactor", "Trace rFactor: its own detailed log (+trace=5), trace.txt copied into the session's log folder");
+    private readonly CheckBox crashDump = SubCheck("CrashDump", "Full-memory crash dump into the session's log folder when rFactor crashes");
+    private readonly CheckBox fileOpenLog = SubCheck("FileOpenLog", "Log the last 64 files rFactor opened when it crashes");
     private readonly ComboBox presetScope = Combo("PresetScope");
     private readonly NumericUpDown seatRight = Number("SeatRight", -ModPreset.SeatLimit, ModPreset.SeatLimit);
     private readonly NumericUpDown seatUp = Number("SeatUp", -ModPreset.SeatLimit, ModPreset.SeatLimit);
@@ -82,6 +86,7 @@ internal sealed partial class MainForm : LauncherForm
 
     internal ModernTabs Tabs { get; }
     internal IReadOnlyList<SectionHeader> SectionHeaders => sectionHeaders;
+    internal Choices CurrentChoicesForTest() => CurrentChoices();
     internal LauncherWindow WindowPreferences => window;
 
     public MainForm()
@@ -239,6 +244,16 @@ internal sealed partial class MainForm : LauncherForm
     private void BuildLogsPage()
     {
         var page = Page(Tabs, "Logs");
+        Section(page, "Diagnostic logging");
+        page.Controls.Add(diagnosticLogging);
+        page.Controls.Add(traceRFactor);
+        page.Controls.Add(crashDump);
+        page.Controls.Add(fileOpenLog);
+        page.Controls.Add(Hint("For tracking down a crash or a problem with a mod; leave it off otherwise. The trace slows loading a little. " +
+                               $"A crash dump is about as large as rFactor's memory, often over 1 GB: the newest {GameSession.CrashDumpsKept} are kept. " +
+                               "Everything goes into the session's folder under Open logs folder."));
+        diagnosticLogging.CheckedChanged += (_, _) => UpdateDiagnosticLogging();
+
         Section(page, "Last session");
         var refresh = Button("Refresh", "RefreshLog");
         refresh.Click += (_, _) => ShowLastLog();
@@ -264,10 +279,15 @@ internal sealed partial class MainForm : LauncherForm
             mirrorsOnce.Checked = choices.MirrorsOnce;
             shadowsOnce.Checked = choices.ShadowsOnce;
             skipIntro.Checked = choices.SkipIntro;
+            diagnosticLogging.Checked = choices.DiagnosticLogging;
+            traceRFactor.Checked = choices.TraceRFactor;
+            crashDump.Checked = choices.CrashDump;
+            fileOpenLog.Checked = choices.FileOpenLog;
             SelectValue(start, choices.Start);
         }
         finally { filling = false; }
         runtimeSummary.Text = OpenXrRuntimes.Describe(choices.Runtime);
+        UpdateDiagnosticLogging();
         InstallChanged();
         LoadControls();
     }
@@ -294,6 +314,10 @@ internal sealed partial class MainForm : LauncherForm
             MirrorsOnce = mirrorsOnce.Checked,
             ShadowsOnce = shadowsOnce.Checked,
             SkipIntro = skipIntro.Checked,
+            DiagnosticLogging = diagnosticLogging.Checked,
+            TraceRFactor = traceRFactor.Checked,
+            CrashDump = crashDump.Checked,
+            FileOpenLog = fileOpenLog.Checked,
             Start = Selected(start) ?? StartModes.Practice,
             SelectedInstall = SelectedInstall(),
         };
@@ -680,6 +704,12 @@ internal sealed partial class MainForm : LauncherForm
     }
 
     // ---- logs ----
+    // The diagnostic parts apply only with Diagnostic logging on.
+    private void UpdateDiagnosticLogging()
+    {
+        foreach (var part in new[] { traceRFactor, crashDump, fileOpenLog }) part.Enabled = diagnosticLogging.Checked;
+    }
+
     private void ShowLastLog()
     {
         try
@@ -815,6 +845,7 @@ internal sealed partial class MainForm : LauncherForm
 
     private static ComboBox Combo(string name) => new() { Name = name, DropDownStyle = ComboBoxStyle.DropDownList, MaxDropDownItems = 20 };
     private static CheckBox Check(string name, string text) => new() { Name = name, Text = text, AutoSize = true, Margin = new Padding(0, 4, 0, 6), UseMnemonic = false };
+    private static CheckBox SubCheck(string name, string text) { var box = Check(name, text); box.Margin = new Padding(24, 2, 0, 4); return box; }
     private static NumericUpDown Number(string name, int minimum, int maximum) => new() { Name = name, Minimum = minimum, Maximum = maximum, Width = 90 };
     private static Button Button(string text, string name) => new() { Text = text, Name = name, AutoSize = true, Padding = new Padding(5, 2, 5, 2), UseMnemonic = false };
     private static Label TextLabel(string text) => new() { Text = text, AutoSize = true, UseMnemonic = false, Margin = new Padding(0, 4, 0, 10) };

@@ -42,6 +42,7 @@ static FARPROC RealOrdinal(unsigned short ordinal) {
 using ExitProcessFn = void(WINAPI*)(UINT);
 static ExitProcessFn realExitProcess{};
 static void WINAPI HookExitProcess(UINT code) {
+    rf1vr::LogFileOpens("as rFactor closes");
     rf1vr::rumble::Stop();
     if(rf1vr::GetConfig().vr) rf1vr::vr::Shutdown();
     realExitProcess(code);
@@ -75,11 +76,11 @@ static void OnGameCodeReady() {
     Log("command line: %ls", command);
     const MH_STATUS status = MH_Initialize();
     if(status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) Log("MinHook init failed: %d", status);
-    if(config.vr || (config.padRumble && host.isGame)) {
+    if(config.vr || (config.padRumble && host.isGame) || (config.fileOpens && host.isGame)) {
         void* target = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "ExitProcess"));
         MH_STATUS hook = MH_CreateHook(target, reinterpret_cast<void*>(&HookExitProcess), reinterpret_cast<void**>(&realExitProcess));
         if(hook == MH_OK) hook = MH_EnableHook(target);
-        Log("ExitProcess hook for the VR shutdown and the rumble motors: %s", MH_StatusToString(hook));
+        Log("ExitProcess hook for the VR shutdown, the rumble motors and the file-open log: %s", MH_StatusToString(hook));
     }
     if(!host.isGame) {
         Log("not rFactor.exe: observing D3D9 only");

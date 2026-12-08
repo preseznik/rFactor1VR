@@ -33,6 +33,9 @@ struct Config {
     bool videoWindowed{};   // RF1VR_VIDEO_MODE, from the launcher's Video tab
     unsigned startMode{};   // RF1VR_START=1|2: from the main menu straight into the car, alone (1) or in a quick race (2)
     bool raceWatch{};       // RF1VR_RACE_WATCH=1: log AIW loads and failed game file opens (Steam 1.255)
+    bool fullDump{};        // RF1VR_FULL_DUMP=1: a full-memory dump into the log folder when rFactor crashes (crash_watch.cpp)
+    bool fileOpens{};       // RF1VR_FILE_OPENS=1: the last files opened, logged when rFactor crashes or closes (crash_watch.cpp)
+    unsigned crashTest{};   // RF1VR_CRASH_TEST=N: dev tests only, crash on purpose N s after the first present
     bool keepActive{};      // RF1VR_KEEP_ACTIVE (default: on with RF1VR_VR): withhold window focus loss
     bool shadowsOnce{true}; // RF1VR_SHADOWS_ONCE (default 1): stereo draws the shadow maps in the first eye only
     bool rearviewOnce{true}; // RF1VR_REARVIEW_ONCE (default 1): stereo draws the rear-view mirror in the first eye only
@@ -93,6 +96,9 @@ inline void DumpGameImage() noexcept {} // published builds write no image of th
 void LoadSessionFile() noexcept;        // session_file.cpp (from DllMain): RF1VR_Session.env for a game Steam started
 bool SessionFromFile() noexcept;
 void StartEarlyWatch() noexcept;        // early_watch.cpp (from DllMain)
+void StartCrashWatch() noexcept;        // crash_watch.cpp (early thread): RF1VR_FULL_DUMP, RF1VR_FILE_OPENS
+void LogFileOpens(const char* when) noexcept; // crash_watch.cpp: the last files opened (RF1VR_FILE_OPENS)
+void CrashTestTick(double secondsSinceFirstPresent) noexcept; // crash_watch.cpp (render thread, RF1VR_CRASH_TEST, dev tests)
 void InstallViewWatch() noexcept;       // early_watch.cpp (Gate 4: views in traced frames)
 void AutoDriveTick(double secondsSinceFirstPresent) noexcept; // early_watch.cpp (render thread)
 void MirrorWatchTick(unsigned frame) noexcept;                 // early_watch.cpp (render thread, raceWatch only)

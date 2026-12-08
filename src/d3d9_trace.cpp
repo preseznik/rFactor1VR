@@ -349,6 +349,7 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
     if(timedTraceLeft) { tracing = true; --timedTraceLeft; }
     if(tracing) Log("T ==== begin trace of frame %u ====", frameIndex + 1);
     if(config.autoDrive) AutoDriveTick(seconds);
+    if(config.crashTest) CrashTestTick(seconds);
     if(config.startMode) GameStartTick();
     if(config.raceWatch) MirrorWatchTick(number);
     if(frameIndex == 600 || frameIndex == 3000 || frameIndex % 6000 == 0) {

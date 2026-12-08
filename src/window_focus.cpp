@@ -84,6 +84,7 @@ int __fastcall HookPump(void* self, void* edx) {
         // killed process would, after ending the VR session; the launcher restores its files.
         Log("window: closing in game state %d: %sthe process ends", state,
             GetConfig().vr ? "the VR session ends, then " : "");
+        LogFileOpens("as rFactor closes"); // TerminateProcess skips the ExitProcess hook
         rumble::Stop();
         vr::Shutdown();
         LogFlush();

@@ -198,6 +198,7 @@ DWORD WINAPI EarlyThread(void*) {
     }
     HookExport(L"kernel32.dll", "CreateProcessA", &HookCreateProcessA, &realCreateProcessA);
     HookExport(L"shell32.dll", "ShellExecuteA", &HookShellExecuteA, &realShellExecuteA);
+    StartCrashWatch();
     LogFlush();
     return 0;
 }

@@ -20,6 +20,10 @@ internal sealed record InstallChoice(string Folder, string? Profile = null, stri
 // 0 off, 100 rFactor's own strength, up to 400 (weak rumble about that many times stronger).
 // PadEngine / PadBraking: with PadRumble on, the engine and braking rumble the mod adds from rFactor's
 // telemetry, 0 (off) to 100 percent in steps of 5.
+// DiagnosticLogging (Logs tab): extra logging for bug reports, each part on its own switch, all off while
+// DiagnosticLogging is off. TraceRFactor: rFactor's own trace (+trace=5, UserData\LOG\trace.txt copied into the
+// session's log folder). CrashDump: a full-memory dump into the log folder when rFactor crashes. FileOpenLog: the
+// renderer keeps the last files rFactor opened and logs them when it crashes (and when it closes).
 internal sealed record Choices(
     bool ModernInterface = true,
     string Runtime = OpenXrRuntimes.Default,
@@ -44,7 +48,10 @@ internal sealed record Choices(
     ChaseCameraSettings? ChaseCamera = null,
     int CockpitNearCm = 1,
     int PadEngine = Choices.DefaultPadEngine,
-    int PadBraking = Choices.DefaultPadBraking)
+    int PadBraking = Choices.DefaultPadBraking,
+    bool TraceRFactor = true,
+    bool CrashDump = true,
+    bool FileOpenLog = true)
 {
     public const int DefaultRecenterKey = 0x2E;
     public const int DefaultPadRumble = 300, MinPadRumble = 100, MaxPadRumble = 400;

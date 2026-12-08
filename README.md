@@ -150,6 +150,10 @@ startup** and **Include experimental releases** are in the same window.
 ## Help
 
 Use **Open logs** in the launcher and attach the newest session folder when you report a problem.
+For a crash, tick **Diagnostic logging** on the Logs tab and reproduce it: the session folder then
+also holds rFactor's own trace (`trace.txt`), the last files rFactor opened (in `proxy.log`) and a
+full-memory crash dump (`rFactor-<process id>.dmp`, often over 1 GB; only the newest three are kept).
+Each part can be turned off on its own.
 Settings, mod receipts and logs live in `%LOCALAPPDATA%\rFactor1VR`. They are kept when you update
 or uninstall.
 

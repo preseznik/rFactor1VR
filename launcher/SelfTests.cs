@@ -28,6 +28,7 @@ internal static class SelfTests
             TextFiles(data);
             Journal(data);
             SessionPlan(data);
+            Diagnostics(data);
             Presets();
             PanelTests.Run(Directory.CreateDirectory(Path.Combine(data, "panel")).FullName, (condition, detail) => Check(condition, detail));
             ModCatalogTests.Run(Directory.CreateDirectory(Path.Combine(data, "catalog")).FullName, (condition, detail) => Check(condition, detail));
@@ -48,6 +49,55 @@ internal static class SelfTests
         finally { LauncherSettings.UseDataDirectory(null); MainForm.SelfTesting = false; }
         Console.WriteLine(failures == 0 ? $"Self-test passed ({checks} checks)." : $"Self-test failed: {failures} of {checks} check(s).");
         return failures == 0 ? 0 : 1;
+    }
+
+    // The Logs tab's diagnostic logging: the switches, rFactor's trace copied after a session, and the
+    // crash dumps the renderer writes (only the newest kept).
+    private static void Diagnostics(string data)
+    {
+        var defaults = new Choices();
+        Check(!defaults.DiagnosticLogging && defaults.TraceRFactor && defaults.CrashDump && defaults.FileOpenLog,
+            "diagnostic logging is off by default; its three parts are ticked, for when it is turned on");
+        LauncherSettings.Save(new Choices(DiagnosticLogging: true, CrashDump: false));
+        Check(LauncherSettings.Load() is { DiagnosticLogging: true, TraceRFactor: true, CrashDump: false, FileOpenLog: true }, "the diagnostic switches are saved");
+        File.Delete(LauncherSettings.SettingsPath);
+        Check(GameSession.TraceArgument == "+trace=5", "Trace rFactor passes +trace=5");
+        Check(GameSession.IsCrashDumpName("rFactor-1234.dmp") && !GameSession.IsCrashDumpName("rFactor-.dmp") && !GameSession.IsCrashDumpName("rFactor-12a.dmp") &&
+              !GameSession.IsCrashDumpName("rFactor.exe.1234.dmp") && !GameSession.IsCrashDumpName("other-1234.dmp"), "only the renderer's own dump names count as crash dumps");
+
+        var game = Directory.CreateDirectory(Path.Combine(data, "diagnostics", "game")).FullName;
+        var logs = Directory.CreateDirectory(Path.Combine(data, "diagnostics", "sessions")).FullName;
+        var session = Directory.CreateDirectory(Path.Combine(logs, "20261208-120000-vr")).FullName;
+        var notes = new List<string>();
+        var started = DateTime.UtcNow;
+        GameSession.CopyGameTrace(game, session, started, notes.Add);
+        Check(notes.Count == 1 && notes[0].Contains("wrote no") && !File.Exists(Path.Combine(session, "trace.txt")), "no trace.txt: noted, nothing copied");
+        var trace = Path.Combine(Directory.CreateDirectory(Path.Combine(game, "UserData", "LOG")).FullName, "trace.txt");
+        File.WriteAllText(trace, "TRACE LEVEL = 5\r\n");
+        File.SetLastWriteTimeUtc(trace, started.AddMinutes(-10));
+        notes.Clear();
+        GameSession.CopyGameTrace(game, session, started, notes.Add);
+        Check(notes.Single().Contains("before this session") && !File.Exists(Path.Combine(session, "trace.txt")), "a trace.txt from an earlier run is not copied");
+        File.SetLastWriteTimeUtc(trace, started.AddSeconds(5));
+        notes.Clear();
+        GameSession.CopyGameTrace(game, session, started, notes.Add);
+        Check(File.ReadAllText(Path.Combine(session, "trace.txt")) == "TRACE LEVEL = 5\r\n" && File.Exists(trace) && notes.Single().StartsWith("Copied"),
+            "this session's trace.txt is copied into its log folder; the game's own copy stays");
+
+        var dumps = new List<string>();
+        for (var i = 0; i < 5; ++i)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(logs, $"2026120{i + 1}-120000-flat")).FullName;
+            var dump = Path.Combine(folder, $"rFactor-{100 + i}.dmp");
+            File.WriteAllText(dump, "dump");
+            File.SetLastWriteTimeUtc(dump, started.AddDays(i - 10));
+            dumps.Add(dump);
+        }
+        var werDump = Path.Combine(logs, "20261201-120000-flat", "rFactor.exe.100.dmp");
+        File.WriteAllText(werDump, "not ours");
+        var removed = GameSession.PruneCrashDumps(logs, session);
+        Check(removed.Count == 3 && dumps.Take(3).All(d => !File.Exists(d)) && dumps.Skip(3).All(File.Exists) && File.Exists(werDump),
+            $"a session that may write a crash dump keeps only the newest {GameSession.CrashDumpsKept - 1} earlier dumps, and no other files");
     }
 
     private static void Settings()
@@ -352,6 +402,16 @@ internal static class SelfTests
             rumble.Value = 0;
             Check(!engine.Enabled && !braking.Enabled, "engine and braking rumble are greyed out while rumble is off");
             rumble.Value = Choices.DefaultPadRumble;
+            var diagnostic = (CheckBox)form.Controls.Find("DiagnosticLogging", true).Single();
+            var parts = new[] { "TraceRFactor", "CrashDump", "FileOpenLog" }.Select(n => (CheckBox)form.Controls.Find(n, true).Single()).ToList();
+            Check(!diagnostic.Checked && parts.All(p => p.Checked && !p.Enabled) && form.SectionHeaders.Any(h => h.Title == "Diagnostic logging"),
+                "the Logs tab has Diagnostic logging, off, with its three parts greyed out");
+            diagnostic.Checked = true;
+            parts[1].Checked = false;
+            Check(parts.All(p => p.Enabled), "turning diagnostic logging on enables its parts");
+            Check(form.CurrentChoicesForTest() is { DiagnosticLogging: true, TraceRFactor: true, CrashDump: false, FileOpenLog: true }, "the window's choices carry the diagnostic switches");
+            parts[1].Checked = true;
+            diagnostic.Checked = false;
             var headset = form.SectionHeaders.First(h => h.Title == "Headset");
             headset.Collapsed = true;
             form.Close();
@@ -429,6 +489,10 @@ internal static class SelfTests
                   LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path, new Choices(PadRumble: 0), [], driving: new DrivingControls()).PadRumble == 0 &&
                   LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path, new Choices(PadEngine: 0, PadBraking: 25), [], driving: new DrivingControls()) is { PadEngine: 0, PadBraking: 25 },
                 $"{item.Label}: launches carry the rumble settings");
+            Check(vr is { TraceGame: false, FullDump: false, FileOpens: false } &&
+                  LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path, new Choices(DiagnosticLogging: true, FileOpenLog: false), [], driving: new DrivingControls())
+                      is { TraceGame: true, FullDump: true, FileOpens: false },
+                $"{item.Label}: launches carry the diagnostic switches, only with diagnostic logging on");
         }
 
         LauncherSettings.Save(new Choices(AddedInstalls: [game], SelectedInstall: game));

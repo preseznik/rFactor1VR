@@ -146,6 +146,9 @@ Config LoadConfig() {
     }
     c.traceSecond = EnvNumber(L"RF1VR_TRACE_SECOND", 0);
     c.raceWatch = EnvFlag(L"RF1VR_RACE_WATCH");
+    c.fullDump = EnvFlag(L"RF1VR_FULL_DUMP");
+    c.fileOpens = EnvFlag(L"RF1VR_FILE_OPENS");
+    c.crashTest = EnvNumber(L"RF1VR_CRASH_TEST", 0);
     c.keepActive = EnvNumber(L"RF1VR_KEEP_ACTIVE", c.vr ? 1 : 0) != 0;
     c.shadowsOnce = EnvNumber(L"RF1VR_SHADOWS_ONCE", 1) != 0;
     c.rearviewOnce = EnvNumber(L"RF1VR_REARVIEW_ONCE", 1) != 0;

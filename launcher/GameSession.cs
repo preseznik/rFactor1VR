@@ -15,6 +15,8 @@ namespace RFactor1VR;
 // into the profile's controller file for the session only.
 // SeatPanel: where the in-game seat panel's saves go (VR); SeatPanelWheel: its wheel buttons, watched by
 // the supervisor (the keys and Xbox buttons reach the renderer in ProxyEnvironment).
+// TraceGame / FullDump / FileOpens: the Logs tab's diagnostic logging (Choices.TraceRFactor, CrashDump, FileOpenLog,
+// each only with DiagnosticLogging on).
 internal sealed record SessionRequest(
     string Game,
     string Profile,
@@ -43,7 +45,10 @@ internal sealed record SessionRequest(
     int PadRumble = 0,
     VideoSettings? Video = null,
     int PadEngine = 0,
-    int PadBraking = 0)
+    int PadBraking = 0,
+    bool TraceGame = false,
+    bool FullDump = false,
+    bool FileOpens = false)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Showroom => ProxyEnvironment?.GetValueOrDefault("RF1VR_SHOWROOM_PREVIEW") == "1";
@@ -215,6 +220,7 @@ internal static class GameSession
             }
             var proxy = ProxySource();
             if (Problem(request, proxy) is { } problem) throw new IOException(problem);
+            if (request.FullDump) foreach (var line in PruneCrashDumps(Installations.LogDirectory, logFolder)) Note(line);
             var journal = new SessionJournal(SessionJournal.CurrentVersion, game, DateTime.UtcNow, request.Vr, request.Profile,
                 SessionJournal.Staging, 0, logFolder, [], [], []);
             journal.Save();
@@ -271,6 +277,7 @@ internal static class GameSession
                 Note($"rFactor exited{ExitCodeText(steamStarted)}.");
                 CheckVideoStartup(logFolder);
             }
+            if (request.TraceGame) CopyGameTrace(game, logFolder, journal.StartedUtc, Note);
             panelWheel?.Dispose();
             panelSaves?.Dispose(); // its last look at seat-panel.txt
             Report(game, SessionStatus.Restoring, "Restoring the original files…", 0, logFolder);
@@ -278,8 +285,14 @@ internal static class GameSession
             var saved = panelSaves is { Saves: > 0 } ? " Your seat and HUD changes from the in-game panel are saved." : "";
             var videoFallback = File.Exists(Path.Combine(logFolder, "video-windowed-fallback.txt"))
                 ? " The selected fullscreen mode was unavailable. rFactor opened in a window." : "";
+            var crashed = "";
+            if (Directory.GetFiles(logFolder, "rFactor-*.dmp").FirstOrDefault(f => IsCrashDumpName(Path.GetFileName(f))) is { } dump)
+            {
+                Note($"rFactor crashed: crash dump {Path.GetFileName(dump)} ({new FileInfo(dump).Length / 1048576.0:0} MB).");
+                crashed = " rFactor crashed; its crash dump is in the session's log folder (Open logs folder).";
+            }
             Report(game, SessionStatus.Finished, (kept.Count == 0 ? "Session ended; the original files are back." :
-                "Session ended. " + string.Join(" ", kept)) + saved + videoFallback, 0, logFolder);
+                "Session ended. " + string.Join(" ", kept)) + saved + videoFallback + crashed, 0, logFolder);
             return 0;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException or ArgumentException)
@@ -300,6 +313,59 @@ internal static class GameSession
             return 1;
         }
     }
+
+    public const string TraceArgument = "+trace=5";
+    public const int CrashDumpsKept = 3;
+
+    // rFactor's trace (UserData\LOG\trace.txt, and tracedyn.txt when it writes one) into the session's log
+    // folder, when this session wrote it. The game's own copy stays.
+    internal static void CopyGameTrace(string game, string logFolder, DateTime startedUtc, Action<string> note)
+    {
+        foreach (var name in new[] { "trace.txt", "tracedyn.txt" })
+        {
+            var source = Path.Combine(game, "UserData", "LOG", name);
+            try
+            {
+                var info = new FileInfo(source);
+                if (!info.Exists) { if (name == "trace.txt") note($"rFactor wrote no {Path.Combine("UserData", "LOG", name)}."); continue; }
+                if (info.LastWriteTimeUtc < startedUtc.AddSeconds(-2))
+                {
+                    note($"{Path.Combine("UserData", "LOG", name)} is from before this session (rFactor started without {TraceArgument}?); not copied.");
+                    continue;
+                }
+                File.Copy(source, Path.Combine(logFolder, name), true);
+                note($"Copied rFactor's {Path.Combine("UserData", "LOG", name)} ({info.Length / 1024.0:0.#} KB) into the log folder.");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                note($"Could not copy {source}: {error.Message}");
+            }
+        }
+    }
+
+    // Full-memory crash dumps are large (about as large as rFactor's memory, often over 1 GB): only the newest
+    // CrashDumpsKept - 1 stay when a session that may write one starts. Only the renderer's own dump files
+    // (rFactor-<process id>.dmp in a session's log folder) are ever removed.
+    internal static List<string> PruneCrashDumps(string logDirectory, string current)
+    {
+        var notes = new List<string>();
+        if (!Directory.Exists(logDirectory)) return notes;
+        var dumps = new DirectoryInfo(logDirectory).GetDirectories()
+            .Where(d => !d.FullName.Equals(current, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(d => d.GetFiles("rFactor-*.dmp"))
+            .Where(f => IsCrashDumpName(f.Name))
+            .OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+        foreach (var old in dumps.Skip(CrashDumpsKept - 1))
+        {
+            try { old.Delete(); notes.Add($"Removed an older crash dump, {old.FullName} ({old.Length / 1048576.0:0} MB)."); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { notes.Add($"Could not remove {old.FullName}: {error.Message}"); }
+        }
+        return notes;
+    }
+
+    internal static bool IsCrashDumpName(string name) =>
+        name.StartsWith("rFactor-", StringComparison.Ordinal) && name.EndsWith(".dmp", StringComparison.Ordinal) &&
+        name.Length > 12 && name[8..^4].All(char.IsAsciiDigit);
 
     private static void CheckVideoStartup(string logFolder)
     {
@@ -482,6 +548,9 @@ internal static class GameSession
         var start = new ProcessStartInfo(Path.Combine(game, Installations.GameExe)) { WorkingDirectory = game, UseShellExecute = false };
         start.ArgumentList.Add("+profile");
         start.ArgumentList.Add(request.Profile);
+        // Diagnostic logging: rFactor's own trace at its most detailed level, in UserData\LOG\trace.txt (copied
+        // into the log folder after the session, CopyGameTrace).
+        if (request.TraceGame) start.ArgumentList.Add(TraceArgument);
 
         var video = request.Video?.ForSession(request.Vr, request.Showroom);
         if (video is not null)
@@ -538,6 +607,8 @@ internal static class GameSession
                 start.Environment["RF1VR_PAD_BRAKING"] = request.PadBraking.ToString(CultureInfo.InvariantCulture);
             }
             if (steeringInput is not null) start.Environment["RF1VR_STEER_INPUT"] = steeringInput;
+            if (request.FullDump) start.Environment["RF1VR_FULL_DUMP"] = "1";
+            if (request.FileOpens) start.Environment["RF1VR_FILE_OPENS"] = "1";
             foreach (var (name, value) in request.ProxyEnvironment ?? [])
                 if (name.StartsWith("RF1VR_", StringComparison.Ordinal) && name != "RF1VR_LOG_DIR") start.Environment[name] = value;
             if (request.Vr) OpenXrRuntimes.Apply(start, request.Runtime);

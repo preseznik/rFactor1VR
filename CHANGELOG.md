@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Diagnostic logging, for bug reports.** Logs → **Diagnostic logging** turns on extra logging for tracking down a crash, each part with its own switch: **Trace rFactor** starts rFactor with `+trace=5` (its own most detailed log) and copies `UserData\LOG\trace.txt` into the session's log folder; **Full-memory crash dump** writes `rFactor-<process id>.dmp` with all of rFactor's memory into the session's log folder when it crashes (often over 1 GB: the newest three are kept); **Log the last 64 files rFactor opened** lists them in the log when rFactor crashes, which shows the track or car file it was loading. It is off by default.
+
 ## 0.1.7 (Experimental)
 
 - **Engine and braking rumble on an Xbox controller.** rFactor sends a controller no engine vibration and nothing for braking, so the mod now builds both from rFactor's own telemetry, as DiRT2VR does: the engine on the light motor, rising with the revs and pulsing at the rev limiter, and braking on the heavy motor, pulsing when a wheel locks. Set them under Controls → Steering and force feedback → **Engine rumble (%)** (40% by default) and **Braking rumble (%)** (60%); 0% turns each off. They work with **Xbox controller rumble (%)** on, even when rFactor's force feedback is off in the profile.
