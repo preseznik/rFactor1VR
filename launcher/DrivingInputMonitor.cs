@@ -105,7 +105,7 @@ internal sealed class DrivingInputMonitor : LauncherForm
         if (running && !device.Xbox) { status.Text = "Close rFactor first: the test takes the wheel for a second."; return; }
         var result = input.Feedback(device, 1000);
         status.Text = DrivingInput.FeedbackMessage(device, result, input.FeedbackError(), input.FeedbackShapeResults());
-        if (result == 1) feedbackUntil = Environment.TickCount64 + 1200;
+        if (result is 1 or 2) feedbackUntil = Environment.TickCount64 + 1200; // 2: rumbling every controller of that model
     }
 
     protected override void Dispose(bool disposing)

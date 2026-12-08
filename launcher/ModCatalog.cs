@@ -19,11 +19,12 @@ internal sealed record CarInfo(
 
 // A track layout: a .gdb with the .scn of the same name beside it (the game lists scenes, and skips
 // a scene without its .gdb). AiwPath is null when the AI file is missing. SceneName is the name at
-// the top of the .gdb, which SceneOrder lists refer to.
+// the top of the .gdb, which SceneOrder lists refer to. SettingsFolder is the .gdb's SettingsFolder:
+// the garage keeps setups in UserData\<profile>\Settings\<SettingsFolder>, and layouts may share one.
 internal sealed record TrackInfo(
     string GdbPath, string ScnPath, string? AiwPath, string SceneName,
     string TrackName, string VenueName, string EventName, string FilterProperties, string Location,
-    string TracksDir)
+    string TracksDir, string SettingsFolder)
 {
     // Player.PLR's Scene Description holds the GDB EventName ("Alabama 500" for Alabama500.scn).
     public string SceneDescription => ModCatalog.FirstNonEmpty(EventName, TrackName, SceneName, System.IO.Path.GetFileNameWithoutExtension(ScnPath));
@@ -73,9 +74,9 @@ internal sealed class ModCatalog
     public string? QuickDriveFile { get; init; }                        // our own .rfm, if one was left behind
     internal int ParsedFiles { get; init; }                             // .veh/.gdb files read by this scan
 
-    private const int SmallFileLimit = 256 * 1024, ModFileLimit = 4 * 1024 * 1024, CacheVersion = 1;
+    private const int SmallFileLimit = 256 * 1024, ModFileLimit = 4 * 1024 * 1024, CacheVersion = 2;
     private static readonly string[] VehKeys = ["Classes", "Description", "Team", "Number", "Driver", "Category"];
-    private static readonly string[] GdbKeys = ["Filter Properties", "TrackName", "VenueName", "EventName", "Location"];
+    private static readonly string[] GdbKeys = ["Filter Properties", "TrackName", "VenueName", "EventName", "Location", "SettingsFolder"];
     private static readonly Lock Gate = new();
     private static readonly Dictionary<string, GameState> States = new(StringComparer.OrdinalIgnoreCase);
     // Lists are shown to the player: "Österreich Cup" belongs next to O, not after Z. Invariant, so
@@ -245,7 +246,9 @@ internal sealed class ModCatalog
             gdbFacts[gdb.Path] = known;
             var f = known.Facts;
             trackList.Add(new TrackInfo(gdb.Path, scn.Path, aiw.Path, f.SceneName, f.TrackName, f.VenueName, f.EventName,
-                f.FilterProperties, f.Location, RootOf(scn.Path, tracksDir, trackRoots)));
+                f.FilterProperties, f.Location, RootOf(scn.Path, tracksDir, trackRoots),
+                // Every stock and add-on .gdb seen names one; without it, the scene's own name is a guess.
+                ModCatalog.FirstNonEmpty(f.SettingsFolder, Path.GetFileNameWithoutExtension(gdb.Path))));
         }
         var dirty = parsed > 0 || vehicles.Count != state.Vehicles.Count || gdbFacts.Count != state.Tracks.Count;
         state.Vehicles = vehicles;
@@ -360,7 +363,7 @@ internal sealed class ModCatalog
     private static GdbFacts ReadGdb(string path)
     {
         var v = ReadKeys(path, GdbKeys, true, out var sceneName);
-        return new GdbFacts(sceneName ?? Path.GetFileNameWithoutExtension(path), v[1] ?? "", v[2] ?? "", v[3] ?? "", v[0] ?? "", v[4] ?? "");
+        return new GdbFacts(sceneName ?? Path.GetFileNameWithoutExtension(path), v[1] ?? "", v[2] ?? "", v[3] ?? "", v[0] ?? "", v[4] ?? "", RfText.Unquote(v[5] ?? ""));
     }
 
     // First value of each key, at any depth. Stops reading once everything wanted was seen. firstWord
@@ -471,7 +474,7 @@ internal sealed class ModCatalog
                 if (v?.Path is not null && v.Facts is { Classes: not null, Description: not null, Team: not null, Number: not null, Driver: not null, Category: not null })
                     state.Vehicles[v.Path] = (v.Ticks, v.Length, v.Facts);
             foreach (var t in cache.Tracks ?? [])
-                if (t?.Path is not null && t.Facts is { SceneName: not null, TrackName: not null, VenueName: not null, EventName: not null, FilterProperties: not null, Location: not null })
+                if (t?.Path is not null && t.Facts is { SceneName: not null, TrackName: not null, VenueName: not null, EventName: not null, FilterProperties: not null, Location: not null, SettingsFolder: not null })
                     state.Tracks[t.Path] = (t.Ticks, t.Length, t.Facts);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException) { }
@@ -492,7 +495,7 @@ internal sealed class ModCatalog
 }
 
 internal sealed record VehFacts(string Classes, string Description, string Team, string Number, string Driver, string Category);
-internal sealed record GdbFacts(string SceneName, string TrackName, string VenueName, string EventName, string FilterProperties, string Location);
+internal sealed record GdbFacts(string SceneName, string TrackName, string VenueName, string EventName, string FilterProperties, string Location, string SettingsFolder);
 internal sealed record CachedVeh(string Path, long Ticks, long Length, VehFacts Facts);
 internal sealed record CachedGdb(string Path, long Ticks, long Length, GdbFacts Facts);
 internal sealed record CatalogCacheFile(int Version, string GameFolder, List<CachedVeh> Vehicles, List<CachedGdb> Tracks);

@@ -23,7 +23,9 @@ You need:
    to choose a game folder and driver. Pick a mod (or **None** for any car on any track), then
    choose a car, track and driving mode.
    - **Practice**: alone on the track.
-   - **Race**: rFactor's quick race against the AI, with your profile's opponents and laps.
+   - **Race**: rFactor's quick race against the AI. Set its opponents, laps, AI strength and the
+     rest under **Race settings**; what you change there is written into the profile when you
+     launch.
    - **Main menu**: rFactor's menus, as usual.
 4. Connect your headset and click **Launch VR**. rFactor skips its intro videos and, for Practice
    and Race, loads your track and puts you in the cockpit of your car. **Launch** does the same
@@ -49,6 +51,20 @@ level, desktop anti-aliasing, VSync, widescreen UI, multiview and game language.
 uses these settings in place of rFactor's Video Setup dialog. VR and showroom capture use
 windowed mode. If the selected fullscreen mode is unavailable, the launcher opens the game in
 a window and reports the fallback.
+
+## Modern and Classic interface
+
+The launcher opens in the **Modern** interface: pages grouped under **Drive**, **Results**,
+**Content**, **Media** and **Settings**. **Content → Cars** and **Content → Tracks** show every
+installed car and track as a picture, with a filter, a series list, the details of the selected one
+and your best laps with it. **Select for Quick drive** (or a double-click) puts it on Quick drive;
+**Change…** on Quick drive's car and track cards opens these pages.
+
+The **Classic** interface is the earlier window with tabs. Both use the same settings, presets,
+times and championships. Switch under **Settings → Advanced** (in Classic, on the **Advanced**
+tab); the launcher remembers the choice. `rFactor1VR.exe --classic` or `--modern` opens one for a
+single launch. The rest of this page names the tabs as Classic shows them; in Modern they are pages
+of the same names.
 
 ## In VR
 
@@ -121,6 +137,24 @@ The bindings and settings go into the profile's controller file for the session 
 back when rFactor closes. A change you make in rFactor's own Controls menu during the session is
 kept.
 
+## Times, setups, replays and championships
+
+- **Times** keeps a copy of every results file rFactor writes (rFactor itself keeps only its
+  newest few): your best lap with each car on each track, with its sectors and the optimal lap,
+  every session with its standings and laps, and driving statistics by car, track, class or
+  series. Only laps you drove yourself count. The Drive tab shows your best with the selected car
+  on the selected track.
+- **Drive → Save as…** keeps the series, car, track, session and race settings as a preset.
+- **Setups** lists the setups saved in rFactor's garage for each track, shows their values side by
+  side, and imports, exports, copies, renames and deletes them.
+- **Replays** lists the replays rFactor saved, with their track, cars and length. **Keep** renames
+  one that rFactor would otherwise replace with a newer replay of the same track. **Recording**
+  sets rFactor's replay options.
+- **Championships** runs a series of quick races in one car with a points system. Create one with
+  **New…** (it takes the Drive tab's series, car and race settings), add its tracks as rounds, and
+  click **Start round** (or **Start round in VR**). After each race the result is added to the round
+  and the standings are updated.
+
 ## Mods
 
 - **Mods → Install from an archive** takes a downloaded `.rar`, `.zip` or `.7z` car or track mod.
@@ -132,6 +166,9 @@ kept.
 - Cars and tracks that no mod lists (loose content) can be driven with **None: any car on any
   track** in the Drive tab's Mod list. In a race you race cars of your car's class on the track you
   pick; the mod file rFactor 1 VR adds for this is removed again after the session.
+- **Mods → Content check** lists what would keep rFactor from loading a car or track, such as files
+  a car names that are not installed (often a shared pack of the mod) or a track without an AI
+  path.
 - **Drive → Add folder…** adds another rFactor folder, for example a copy kept for one league's mods.
   Each folder keeps its own mod receipts and recovery data.
 

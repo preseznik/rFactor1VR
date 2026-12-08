@@ -33,13 +33,22 @@ internal static class SelfTests
             PanelTests.Run(Directory.CreateDirectory(Path.Combine(data, "panel")).FullName, (condition, detail) => Check(condition, detail));
             ModCatalogTests.Run(Directory.CreateDirectory(Path.Combine(data, "catalog")).FullName, (condition, detail) => Check(condition, detail));
             ModArchiveTests.Run(Directory.CreateDirectory(Path.Combine(data, "archives")).FullName, (condition, detail) => Check(condition, detail));
+            ResultsTests.Run(Directory.CreateDirectory(Path.Combine(data, "results")).FullName, (condition, detail) => Check(condition, detail));
+            PresetTests.Run(Directory.CreateDirectory(Path.Combine(data, "presets")).FullName, (condition, detail) => Check(condition, detail));
+            SetupTests.Run(Directory.CreateDirectory(Path.Combine(data, "setups")).FullName, (condition, detail) => Check(condition, detail));
+            ReplayTests.Run(Directory.CreateDirectory(Path.Combine(data, "replays")).FullName, (condition, detail) => Check(condition, detail));
+            ChampionshipTests.Run(Directory.CreateDirectory(Path.Combine(data, "championships")).FullName, (condition, detail) => Check(condition, detail));
+            ContentCheckTests.Run(Directory.CreateDirectory(Path.Combine(data, "content-check")).FullName, (condition, detail) => Check(condition, detail));
             ControlsTests.Run(Directory.CreateDirectory(Path.Combine(data, "controls")).FullName, (condition, detail) => Check(condition, detail), game is null ? null : Installations.Normalize(game));
             ApplicationConfiguration.Initialize();
             Application.SetColorMode(SystemColorMode.Dark);
             UpdateTests.Run(output, (condition, detail) => Check(condition, detail));
             Previews(data);
+            // A window exception fails the test.
+            Application.ThreadException += (_, e) => { ++failures; Console.Error.WriteLine("FAIL (window): " + e.Exception); };
             Window(output);
             if (game is not null) Install(output, Installations.Normalize(game));
+            ModernTests.Run(output, game is null ? null : Installations.Normalize(game), (condition, detail) => Check(condition, detail));
         }
         catch (Exception error)
         {
@@ -300,6 +309,7 @@ internal static class SelfTests
             "a Steam process id left by a steam.exe that has exited is set to the one running Steam before rFactor starts");
         var xbox = new DrivingInput.Device(0, "{X}", "Controller (Xbox One For Windows)", "{P}", Xbox: true);
         Check(DrivingInput.FeedbackMessage(xbox, 1) == "Rumbling Controller (Xbox One For Windows) for one second." &&
+              DrivingInput.FeedbackMessage(xbox, 2).StartsWith("Rumbling every connected controller like Controller (Xbox One For Windows)") &&
               DrivingInput.FeedbackMessage(xbox, -3, (8u, unchecked((int)0x8007048F))).Contains("XInputSetState returned 0x8007048F"),
             "an Xbox controller's test is a rumble through XInput, not force feedback");
         File.WriteAllBytes(Path.Combine(game, GameSession.ProxyName), [1, 2, 3]);
@@ -336,6 +346,7 @@ internal static class SelfTests
 
     private static void Window(string output)
     {
+        UseWindowContext();
         using (var form = new MainForm { ShowInactive = true, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) })
         {
             form.Show();
@@ -348,7 +359,7 @@ internal static class SelfTests
             Check(start.SelectedItem is Option { Value: StartModes.Race }, "the Drive mode buttons update the existing startup choice");
             start.SelectedIndex = 0;
             Check(form.Controls.Find("Start-practice", true).Single() is RadioButton { Checked: true }, "restoring the startup choice selects the corresponding Drive mode button");
-            Check(form.Tabs.TabPages.Cast<TabPage>().Select(p => p.Text).SequenceEqual(["Drive", "Mods", "Video", "VR", "Controls", "Advanced", "Logs"]) &&
+            Check(form.Tabs.TabPages.Cast<TabPage>().Select(p => p.Text).SequenceEqual(["Drive", "Times", "Setups", "Replays", "Championships", "Mods", "Video", "VR", "Controls", "Advanced", "Logs"]) &&
                   new[] { "Recentre in VR", "In-game seat and HUD panel", "Driving controls", "Steering and force feedback" }.All(t => form.SectionHeaders.Any(h => h.Title == t)),
                 "the Controls tab follows VR, with collapsible Recentre, Driving controls and Steering sections");
             Check(form.Controls.Find("RecenterShortcut", true).FirstOrDefault() is ShortcutBox { Text: "Ctrl+Delete" } && form.Controls.Find("RecenterKey", true).Length == 0,
@@ -367,6 +378,19 @@ internal static class SelfTests
                 using var bitmap = new Bitmap(form.Width, form.Height);
                 form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
                 bitmap.Save(Path.Combine(output, $"launcher-{page.Text.ToLowerInvariant()}.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+            // The Times tab with results: bests, sessions, the selected race's standings and the player's laps.
+            var timesShown = form.ShowTimesForTest(new ResultsLibrary([RaceResults.Parse(ResultsTests.Fixture(), Path.Combine(output, "fixture.xml"))!]));
+            form.Tabs.SelectedTab = form.Tabs.TabPages.Cast<TabPage>().First(p => p.Text == "Times");
+            Application.DoEvents();
+            Check(timesShown == (1, 2, 2, 2), $"the Times tab lists one best, two sessions, and the race standings and laps (shown {timesShown})");
+            var stats = form.StatsForTest(DrivingStats.ByTrack);
+            Check(stats.Rows == 1 && stats.Summary.StartsWith("2 sessions (1 race"), $"the Times tab's statistics sum up the sessions per track ({stats.Summary})");
+            form.StatsForTest(DrivingStats.ByCar);
+            using (var bitmap = new Bitmap(form.Width, form.Height))
+            {
+                form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+                bitmap.Save(Path.Combine(output, "launcher-times-results.png"), System.Drawing.Imaging.ImageFormat.Png);
             }
             form.Tabs.SelectedTab = form.Tabs.TabPages.Cast<TabPage>().First(p => p.Text == "Controls");
             Application.DoEvents();
@@ -416,6 +440,7 @@ internal static class SelfTests
             headset.Collapsed = true;
             form.Close();
         }
+        UseWindowContext();
         using (var reopened = new MainForm { ShowInactive = true, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) })
         {
             reopened.Show();
@@ -497,6 +522,7 @@ internal static class SelfTests
 
         LauncherSettings.Save(new Choices(AddedInstalls: [game], SelectedInstall: game));
         File.Delete(LauncherSettings.WindowPath);
+        UseWindowContext();
         using var form = new MainForm { ShowInactive = true, StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000) };
         form.Show();
         T Find<T>(string name) where T : Control => (T)form.Controls.Find(name, true).Single();
@@ -506,14 +532,250 @@ internal static class SelfTests
         Check(launch.Enabled && mod.Items.Count == content.Mods.Count() && Find<ComboBox>("Car").Items.Count > 0 && Find<ComboBox>("Track").Items.Count > 0,
             "with an install the Drive tab fills in and Launch VR is enabled");
         Check(Find<ListView>("ModList").Items.Count == content.ModRows.Count(), "the Mods tab lists the install's mods");
+        var driveBest = Find<Label>("DriveBest");
+        for (var waited = 0; waited < 100 && driveBest.Text.Length == 0; ++waited) { Application.DoEvents(); Thread.Sleep(100); }
+        Check(driveBest.Text.Length > 0 && Directory.Exists(ResultsArchive.Folder(game)) == Directory.Exists(ResultsArchive.GameFolder(game)),
+            $"the install's results are archived and the Drive tab shows the best lap line ({driveBest.Text})");
+
+        // Race settings: the profile's, and only what is changed here goes into the launch.
+        var profileFile = Find<ComboBox>("Profile").SelectedItem is Option { Value: var driver } ? Installations.PlayerFilePath(game, driver) : null;
+        var raceProfile = profileFile is null ? new RaceSettings() : RaceSettings.FromPlayer(profileFile);
+        var opponents = Find<NumericUpDown>("RaceOpponents");
+        Check(raceProfile.Opponents is null ? !opponents.Enabled : opponents.Enabled && opponents.Value == raceProfile.Opponents.Value,
+            "the Drive tab shows the profile's race settings");
+        Check(form.RaceChangesForTest().Count == 0, "unchanged race settings write nothing");
+        if (opponents.Enabled)
+        {
+            var before = opponents.Value;
+            opponents.Value = before == 12 ? 13 : 12;
+            Check(form.RaceChangesForTest() is { Count: 1 } changed && changed["QUICK Opponents"] == opponents.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "a changed race setting goes into the launch");
+            opponents.Value = before;
+        }
+
+        // A preset brings back the series, car and track.
+        var carBox = Find<ComboBox>("Car");
+        var savedCar = carBox.SelectedItem as Option;
+        form.SaveDrivePresetForTest("Self-test preset");
+        Check(DrivePresets.Load().SingleOrDefault() is { Name: "Self-test preset" } savedPreset && savedPreset.Car == savedCar?.Value &&
+              Find<ComboBox>("DrivePreset").SelectedItem is Option { Value: "Self-test preset" }, "Save as… stores the Drive tab's choices under a name");
+        if (carBox.Items.Count > 1)
+        {
+            carBox.SelectedIndex = carBox.SelectedIndex == 0 ? 1 : 0;
+            Find<ComboBox>("DrivePreset").SelectedIndex = 0;
+            form.ApplyDrivePresetForTest("Self-test preset");
+            Check(carBox.SelectedItem is Option presetCar && presetCar.Value == savedCar?.Value, "choosing the preset selects its car again");
+        }
+        form.DeleteDrivePresetForTest();
+        Check(DrivePresets.Load().Count == 0 && Find<ComboBox>("DrivePreset").SelectedIndex == 0, "a preset is deleted");
+
+        // Setups: the profile's, per track; which fit the selected car; a copy renamed and deleted again.
+        var setupsRoot = Setups.SettingsRoot(game, SelectedProfile(form) ?? profile ?? "Player");
+        form.Tabs.SelectedTab = form.Tabs.TabPages.Cast<TabPage>().First(p => p.Text == "Setups"); // its lists get their windows
+        Application.DoEvents();
+        var onDisk = Setups.Load(setupsRoot).Setups;
+        Check(Wait(form.LoadSetupsForTest()) == onDisk.Count, $"the Setups tab reads the profile's {onDisk.Count} saved setups");
+        var all = form.SetupsViewForTest("", fitOnly: false);
+        Check(all.Shown == onDisk.Count, $"All tracks lists every setup ({all.Summary})");
+        var fitting = form.SetupsViewForTest("", fitOnly: true);
+        Check(fitting.Shown <= all.Shown && (fitting.Shown == all.Shown || fitting.Summary.Contains("for other cars hidden")),
+            $"only the setups that fit the selected car can be shown ({fitting.Summary})");
+        if (onDisk.FirstOrDefault(s => !s.Encrypted && onDisk.Count(o => o.Folder == s.Folder && !o.Encrypted) > 1) is { } sample)
+        {
+            var folder = form.SetupsViewForTest(sample.Folder, fitOnly: false);
+            Check(folder.Shown == onDisk.Count(s => s.Folder.Equals(sample.Folder, StringComparison.OrdinalIgnoreCase)), $"one track's setups ({sample.Folder})");
+            var partner = onDisk.First(s => s.Folder == sample.Folder && s.Path != sample.Path && !s.Encrypted);
+            var rows = form.SelectSetupForTest(sample.Name, partner.Name);
+            Check(rows > 0 && form.SetupTitleForTest.StartsWith(sample.Name), $"a setup's values are listed against another ({rows} rows: {form.SetupTitleForTest})");
+            Find<CheckBox>("SetupDifferences").Checked = true;
+            var differing = form.SelectSetupForTest(sample.Name, partner.Name);
+            Check(differing == Setups.Compare(sample, partner).Count(r => r.Differs && (!(r.Left?.AtDefault ?? true) || !(r.Right?.AtDefault ?? true))),
+                $"Only values that differ leaves the differences ({differing})");
+            Find<CheckBox>("SetupDifferences").Checked = false;
+            Wait(form.CopySetupForTest(sample.Folder, "Self-test copy"));
+            var copy = Path.Combine(setupsRoot, sample.Folder, "Self-test copy.svm");
+            Check(File.Exists(copy) && File.ReadAllBytes(copy).AsSpan().SequenceEqual(File.ReadAllBytes(sample.Path)), "Duplicate copies a setup within its track");
+            Wait(form.RenameSetupForTest("Self-test renamed"));
+            var renamed = Path.Combine(setupsRoot, sample.Folder, "Self-test renamed.svm");
+            Check(!File.Exists(copy) && File.Exists(renamed), "Rename renames the selected setup (the copy stays selected)");
+            Wait(form.DeleteSetupForTest());
+            Check(!File.Exists(renamed) && Setups.Load(setupsRoot).Setups.Count == onDisk.Count, "Delete removes it again");
+            form.SelectSetupForTest(sample.Name, partner.Name);
+        }
+        // Content check: what the Mods tab shows is what ContentCheck finds.
+        form.Tabs.SelectedTab = form.Tabs.TabPages.Cast<TabPage>().First(p => p.Text == "Mods");
+        Application.DoEvents();
+        var expectedProblems = content.CheckContent();
+        var contentChecked = Wait(form.CheckContentForTest());
+        Check(contentChecked.Rows == expectedProblems.Count && contentChecked.Summary.Length > 0, $"the Mods tab checks the install's content ({contentChecked.Summary})");
+
+        // Replays: the install's, named from its content; an auto-named one is kept, then deleted.
+        var replayFolder = Replays.Folder(game);
+        var toban = content.ReplayTrack("TOBAN_SHORT.SCN");
+        var replayName = (toban?.TrackName ?? "Self-test track") + " 99";
+        var replayPath = Path.Combine(replayFolder, replayName + Replays.Extension);
+        var replayCar = content.Cars(DriveContent.QuickDrive).Select(c => Path.GetFileName(c.Path)).First();
+        Directory.CreateDirectory(replayFolder);
+        File.WriteAllBytes(replayPath, ReplayTests.Fixture("SelfTest.rfm", "TOBAN_SHORT.SCN",
+            [new(0, "Self-test driver", replayCar, "selftest.dds"), new(3, "Self-test rival", replayCar, "rival.dds"), new(104, "Self-test pacer", replayCar, "pace.dds")], 4, 99));
+        form.Tabs.SelectedTab = form.Tabs.TabPages.Cast<TabPage>().First(p => p.Text == "Replays");
+        Application.DoEvents();
+        var replaysOnDisk = Replays.Load(replayFolder);
+        Check(Wait(form.LoadReplaysForTest()) == replaysOnDisk.Replays.Count, $"the Replays tab reads the install's {replaysOnDisk.Replays.Count} replay(s)");
+        var replayView = form.ReplaysViewForTest("Self-test rival");
+        Check(replayView.Shown == 1 && replayView.Leftovers.Length > 0 == replaysOnDisk.Leftovers.Count > 0,
+            $"the filter finds a replay by a driver's name; unfinished recordings are offered for removal ({replayView.Summary} {replayView.Leftovers})");
+        var picked = form.SelectReplayForTest(replayName);
+        Check(picked.Cars == 3 && picked.Title.StartsWith(replayName + ": " + (toban?.Label ?? "TOBAN_SHORT") + ", 2 car(s) and the safety car") &&
+              picked.CanKeep == (toban is not null) && form.SelectedReplayRowForTest(3) == content.ReplayCar(replayCar) &&
+              form.SelectedReplayRowForTest(4) == "2" && form.SelectedReplayRowForTest(5) == "1:35",
+            $"a replay shows its track, car, length and cars, the safety car apart ({picked.Title})");
+        Check(form.ReplaysViewForTest("Self-test pacer").Shown == 0, "the filter does not find a replay by its safety car's borrowed driver");
+        form.ReplaysViewForTest("Self-test rival");
+        form.SelectReplayForTest(replayName);
+        using (var bitmap = new Bitmap(form.Width, form.Height))
+        {
+            form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+            bitmap.Save(Path.Combine(output, "install-replays.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        if (toban is not null)
+        {
+            Wait(form.KeepReplayForTest());
+            var keptName = form.SelectedReplayRowForTest(0);
+            Check(!File.Exists(replayPath) && keptName is not null && File.Exists(Path.Combine(replayFolder, keptName + Replays.Extension)) &&
+                  !Replays.AutoNamed(keptName, toban.Value.TrackName), $"Keep renames an auto-named replay after its date ({keptName})");
+        }
+        Wait(form.DeleteReplayForTest());
+        Check(!File.Exists(replayPath) && Replays.Load(replayFolder).Replays.Count == replaysOnDisk.Replays.Count - 1, "Delete removes the replay again");
+        form.ReplaysViewForTest("");
+        var replayOptions = profileFile is null ? new ReplaySettings() : ReplaySettings.FromPlayer(profileFile);
+        var quality = Find<ComboBox>("ReplayQuality");
+        Check(replayOptions.Quality is null ? !quality.Enabled : quality.SelectedItem is Option { Value: var shownQuality } && shownQuality == replayOptions.Quality.ToString(),
+            "the Replays tab shows the profile's replay quality");
+        Check(form.ProfileChangesForTest().Count == 0, "unchanged replay options write nothing");
+        if (replayOptions.Quality is { } qualityBefore && quality.Enabled)
+        {
+            quality.SelectedIndex = qualityBefore == 2 ? 3 : 2;
+            Check(form.ProfileChangesForTest() is { Count: 1 } replayChange && replayChange["Replay Fidelity"] == quality.SelectedIndex.ToString(),
+                "a changed replay option goes into the launch");
+            quality.SelectedIndex = qualityBefore;
+        }
         foreach (TabPage page in form.Tabs.TabPages)
         {
-            if (page.Text is not ("Drive" or "Mods" or "VR" or "Controls")) continue;
+            if (page.Text is not ("Drive" or "Times" or "Setups" or "Mods" or "VR" or "Controls")) continue;
             form.Tabs.SelectedTab = page;
             Application.DoEvents();
             using var bitmap = new Bitmap(form.Width, form.Height);
             form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
             bitmap.Save(Path.Combine(output, $"install-{page.Text.ToLowerInvariant()}.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        // The Drive tab's lower part: the race settings.
+        var drivePage = form.Tabs.TabPages.Cast<TabPage>().First(p => p.Text == "Drive");
+        form.Tabs.SelectedTab = drivePage;
+        Application.DoEvents();
+        drivePage.ScrollControlIntoView(Find<SectionHeader>("SectionRacesettings"));
+        drivePage.AutoScrollPosition = new Point(0, Find<SectionHeader>("SectionRacesettings").Top - drivePage.AutoScrollPosition.Y - 40);
+        Application.DoEvents();
+        using (var bitmap = new Bitmap(form.Width, form.Height))
+        {
+            form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+            bitmap.Save(Path.Combine(output, "install-drive-race.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        drivePage.AutoScrollPosition = Point.Empty;
+        // The Setups tab's lower part: the selected setup's values against another.
+        var setupsPage = form.Tabs.TabPages.Cast<TabPage>().First(p => p.Text == "Setups");
+        form.Tabs.SelectedTab = setupsPage;
+        Application.DoEvents();
+        setupsPage.AutoScrollPosition = new Point(0, Find<SectionHeader>("SectionSetupvalues").Top - setupsPage.AutoScrollPosition.Y - 40);
+        Application.DoEvents();
+        using (var bitmap = new Bitmap(form.Width, form.Height))
+        {
+            form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+            bitmap.Save(Path.Combine(output, "install-setups-values.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        setupsPage.AutoScrollPosition = Point.Empty;
+        // The Replays tab's lower part: the profile's replay options.
+        var replaysPage = form.Tabs.TabPages.Cast<TabPage>().First(p => p.Text == "Replays");
+        form.Tabs.SelectedTab = replaysPage;
+        Application.DoEvents();
+        replaysPage.AutoScrollPosition = new Point(0, Find<SectionHeader>("SectionRecording").Top - replaysPage.AutoScrollPosition.Y - 40);
+        Application.DoEvents();
+        using (var bitmap = new Bitmap(form.Width, form.Height))
+        {
+            form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+            bitmap.Save(Path.Combine(output, "install-replays-recording.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        replaysPage.AutoScrollPosition = Point.Empty;
+
+        // Championships: one made from the Drive tab's series, car and track, a second round added and
+        // moved, round 1 raced from a results file as the game writes it, then renamed and deleted.
+        var championshipsPage = form.Tabs.TabPages.Cast<TabPage>().First(p => p.Text == "Championships");
+        form.Tabs.SelectedTab = championshipsPage;
+        Application.DoEvents();
+        var championshipsBefore = Championships.Load().Count;
+        string? Value(string name) => (Find<ComboBox>(name).SelectedItem as Option)?.Value;
+        var created = form.NewChampionshipForTest("Self-test championship");
+        Check(created is { Rounds.Count: 1 } && created.Mod == Value("Mod") && created.Car == Value("Car") && created.Rounds[0].Track == Value("Track") &&
+              Championships.Load().Count == championshipsBefore + 1, "New… starts a championship with the Drive tab's series, car and track as round 1");
+        if (created is not null)
+        {
+            var secondTrack = content.Tracks(created.Mod, created.Car).Select(t => t.Path).FirstOrDefault(t => !t.Equals(created.Rounds[0].Track, StringComparison.OrdinalIgnoreCase));
+            if (secondTrack is not null)
+            {
+                var added = form.AddRoundForTest(secondTrack);
+                Check(added is { Rounds.Count: 2 } && added.Rounds[1].Track == secondTrack, "Add round puts a track of the series last");
+                var moved = form.MoveRoundForTest(1, -1);
+                Check(moved?.Rounds[0].Track == secondTrack && form.MoveRoundForTest(0, 1)?.Rounds[1].Track == secondTrack, "Move up and Move down reorder the rounds");
+                // The Drive tab elsewhere: Start round sets it to the round's track.
+                var trackBox = Find<ComboBox>("Track");
+                for (var i = 0; i < trackBox.Items.Count; ++i)
+                    if (trackBox.Items[i] is Option { Value: var v } && v.Equals(secondTrack, StringComparison.OrdinalIgnoreCase)) { trackBox.SelectedIndex = i; break; }
+                Find<ComboBox>("Start").SelectedIndex = 0;
+            }
+            Check(form.StartRoundEnabledForTest && form.StartRoundTextForTest == "Start round 1", $"the next round can be started ({form.StartRoundTextForTest})");
+            Check(form.PrepareRoundForTest() == 0 && Value("Track") == created.Rounds[0].Track && Value("Start") == StartModes.Race && Value("Car") == created.Car,
+                "Start round sets the Drive tab to the round's series, car and track, in a race");
+            var resultsTrack = content.ResultsTrack(created.Rounds[0].Track) ?? "Self-test track";
+            var vehFile = DriveContent.ResultsCar(created.Car)!;
+            var launched = DateTimeOffset.Now - TimeSpan.FromMinutes(30);
+            var raceFile = ChampionshipTests.Race(Path.Combine(output, "championship-race.xml"), launched + TimeSpan.FromMinutes(4), resultsTrack, drivers:
+                [ChampionshipTests.Driver("Self-test rival", 1), ChampionshipTests.Driver("Self-test driver", 2, player: true, car: vehFile), ChampionshipTests.Driver("Self-test third", 3, "DNF")]);
+            var raced = form.FinishRoundForTest(launched, new ResultsLibrary([raceFile]));
+            Check(raced is { Raced: 1 } && raced.Rounds[0].Result?.Player is { Position: 2 } && raced.NextRound == (secondTrack is null ? -1 : 1),
+                "after the session the round takes its race from the results");
+            form.SelectRoundForTest(0);
+            Application.DoEvents();
+            var view = form.ChampionshipViewForTest();
+            Check(view.Standings == 3 && form.ChampionshipCellForTest("standings", 0, 1) == "Self-test rival" && form.ChampionshipCellForTest("standings", 1, 3) == "18" &&
+                  form.ChampionshipCellForTest("standings", 2, 7) == "DNF" && view.Summary.Contains($"1 of {raced?.Rounds.Count} round(s) raced") && view.Summary.Contains("7 behind"),
+                $"the standings follow the round's result ({view.Summary})");
+            Check(view.ResultRows == 3 && form.ChampionshipCellForTest("result", 1, 6) == "18" && form.ChampionshipCellForTest("result", 2, 5) == "DNF" &&
+                  form.ChampionshipCellForTest("rounds", 0, 3) == "P2" && form.ChampionshipCellForTest("rounds", 0, 2) == "Self-test rival",
+                $"a raced round shows its result ({view.RoundTitle})");
+            using (var bitmap = new Bitmap(form.Width, form.Height))
+            {
+                form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+                bitmap.Save(Path.Combine(output, "install-championships.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+            championshipsPage.AutoScrollPosition = new Point(0, Find<SectionHeader>("SectionChampionshipstandings").Top - championshipsPage.AutoScrollPosition.Y - 40);
+            Application.DoEvents();
+            using (var bitmap = new Bitmap(form.Width, form.Height))
+            {
+                form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
+                bitmap.Save(Path.Combine(output, "install-championships-standings.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+            championshipsPage.AutoScrollPosition = Point.Empty;
+            if (secondTrack is not null)
+            {
+                var unraced = form.FinishRoundForTest(DateTimeOffset.Now, ResultsLibrary.Empty);
+                Check(unraced is { Raced: 1, NextRound: 1 } && unraced.Rounds[1].Launched is null, "a round whose session brought no race is still to be raced");
+            }
+            Check(form.ClearRoundForTest(0) is { Raced: 0, NextRound: 0 } cleared && cleared.Rounds[0].Launched is null, "Clear result sets a round back to be raced");
+            form.RenameChampionshipForTest("Self-test cup");
+            Check(form.SelectedChampionshipForTest()?.Name == "Self-test cup" && Championships.Find(Championships.Load(), "Self-test championship") is null,
+                "Rename keeps the championship under its new name");
+            form.DeleteChampionshipForTest();
+            Check(Championships.Load().Count == championshipsBefore && form.SelectedChampionshipForTest() is null, "Delete removes the championship");
         }
         var profileName = Find<ComboBox>("Profile").SelectedItem is Option { Value: var chosen } ? chosen : profile;
         var controllerFile = profileName is null ? null : DrivingControls.ControllerFilePath(game, profileName);
@@ -533,6 +795,28 @@ internal static class SelfTests
         }
         form.Close();
     }
+
+    // Without Application.Run, each DoEvents is the outermost message loop, and leaving it puts a
+    // plain context back on the thread: the window's awaits would then resume on the thread pool and
+    // fill its lists from there, which can count a list's items twice. With automatic installs off,
+    // the window's own context stays, and the awaits come back to this thread, as in the launcher.
+    private static void UseWindowContext()
+    {
+        WindowsFormsSynchronizationContext.AutoInstall = false;
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+    }
+
+    private static string? SelectedProfile(MainForm form) =>
+        form.Controls.Find("Profile", true).SingleOrDefault() is ComboBox { SelectedItem: Option { Value: var name } } ? name : null;
+
+    // Runs the window's message loop until an action's task is done.
+    private static T Wait<T>(Task<T> task)
+    {
+        for (var waited = 0; waited < 1000 && !task.IsCompleted; ++waited) { Application.DoEvents(); Thread.Sleep(10); }
+        return task.IsCompleted ? task.GetAwaiter().GetResult() : throw new TimeoutException("A window action did not finish.");
+    }
+
+    private static void Wait(Task task) => Wait(task.ContinueWith(done => { done.GetAwaiter().GetResult(); return true; }, TaskScheduler.Default));
 
     private static void Check(bool condition, string? detail = null, [CallerArgumentExpression(nameof(condition))] string? expression = null, [CallerLineNumber] int line = 0)
     {

@@ -42,6 +42,12 @@ internal sealed partial class MainForm
         driveCarCard = new DrivePreviewCard("Car", car);
         driveTrackCard = new DrivePreviewCard("Track", track);
         page.Controls.Add(new DriveColumns(driveCarCard, driveTrackCard, 650));
+        // In a panel of its own: a row hidden while the window is created would move to the end of the page.
+        var bestRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
+        bestRow.Controls.Add(driveBest);
+        bestRow.SizeChanged += (_, _) => driveBest.MaximumSize = new Size(Math.Max(1, bestRow.Width), 0);
+        driveBest.Visible = false;
+        page.Controls.Add(bestRow);
         BindCard(driveCarCard, car, false);
         BindCard(driveTrackCard, track, true);
 
@@ -61,6 +67,7 @@ internal sealed partial class MainForm
         }
         var session = new VerticalStack { Tag = "drive-surface" };
         Field(session, "Session", modes);
+        Field(session, "Preset", BuildPresetRow());
         var series = new VerticalStack { Tag = "drive-surface" };
         Field(series, "Series", mod);
         page.Controls.Add(new DriveColumns(session, series, 680) { Tag = "drive-surface", Padding = new Padding(11, 6, 11, 6) });
@@ -71,6 +78,8 @@ internal sealed partial class MainForm
         generatePreviews.Click += async (_, _) => await GenerateMissingPreviews();
         tips.SetToolTip(generatePreviews, "Captures only cars without artwork in this installation, across all series.");
 
+        BuildRaceSection(page);
+
         driveInstallSection = Section(page, "Installation and profile");
         Field(page, "Game folder", install);
         page.Controls.Add(Row(addInstall, removeInstall));
@@ -80,7 +89,7 @@ internal sealed partial class MainForm
         tips.SetToolTip(profile, "The selected rFactor driver profile supplies its settings, controls and career.");
 
         install.SelectedIndexChanged += (_, _) => { if (!filling) InstallChanged(); };
-        profile.SelectedIndexChanged += (_, _) => { if (!filling) RememberSelection(); };
+        profile.SelectedIndexChanged += (_, _) => { if (!filling) { LoadRaceSettings(); RememberSelection(); } };
         mod.SelectedIndexChanged += (_, _) => { if (!filling) ModChanged(); };
         car.SelectedIndexChanged += (_, _) => { if (!filling) { CarChanged(); RememberSelection(); } };
         track.SelectedIndexChanged += (_, _) => { if (!filling) RememberSelection(); };

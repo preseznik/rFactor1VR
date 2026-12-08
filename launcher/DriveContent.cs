@@ -78,6 +78,87 @@ internal sealed class DriveContent
         return Labelled(tracks.Select(t => (Plr(t.ScnPath), TrackLabel(t) + (looseTracks.Contains(t.ScnPath) ? "  (in no mod)" : ""), Path.GetFileName(t.ScnPath))));
     }
 
+    // How rFactor's results files name the selection: the layout's GDB TrackName (TrackCourse) and the
+    // car's .veh file name (VehFile).
+    public string? ResultsTrack(string? selection) =>
+        selection is not null && catalog.FindTrack(selection) is { } track ? ModCatalog.FirstNonEmpty(track.TrackName, track.EventName, track.VenueName) : null;
+
+    public static string? ResultsCar(string? selection) => selection is null ? null : Path.GetFileName(selection);
+
+    // The garage's setups folder for the selected layout (UserData\<profile>\Settings\<this>).
+    public string? SetupsFolder(string? selection) => selection is not null && catalog.FindTrack(selection) is { } track ? track.SettingsFolder : null;
+
+    // The selected car's Classes, which saved setups are matched against.
+    public string? CarClasses(string? selection) => selection is not null && catalog.FindCar(selection) is { } car ? car.Classes : null;
+
+    // Every setups folder the install's layouts use, with the layouts that share it.
+    public IReadOnlyList<SetupFolder> SetupFolders =>
+        [.. catalog.Tracks.GroupBy(t => t.SettingsFolder, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new SetupFolder(g.First().SettingsFolder, [.. g.Select(TrackLabel).Distinct(StringComparer.InvariantCultureIgnoreCase)],
+                [.. g.Select(t => t.GdbPath)]))
+            .OrderBy(f => f.Name, StringComparer.InvariantCultureIgnoreCase)];
+
+    // A replay names its scene, cars and mod by file name only. TrackName: what rFactor names the
+    // track's replays after.
+    public (string Label, string TrackName)? ReplayTrack(string scene)
+    {
+        var file = Path.GetFileName(scene);
+        return catalog.Tracks.FirstOrDefault(t => Path.GetFileName(t.ScnPath).Equals(file, StringComparison.OrdinalIgnoreCase)) is { } track
+            ? (TrackLabel(track), ModCatalog.FirstNonEmpty(track.TrackName, track.SceneName, Path.GetFileNameWithoutExtension(track.ScnPath))) : null;
+    }
+
+    public string? ReplayCar(string vehicle)
+    {
+        var file = Path.GetFileName(vehicle);
+        return catalog.Cars.FirstOrDefault(c => c.FileName.Equals(file, StringComparison.OrdinalIgnoreCase)) is { } car ? CarLabel(car) : null;
+    }
+
+    public string? ReplayMod(string rfm) =>
+        QuickDriveRfm.IsQuickDriveFile(rfm) || IsQuickDrive(rfm) ? "None (any car, any track)" : FindMod(rfm) is { } mod ? ModLabel(mod) : null;
+
+    // The Mods tab's content check (ContentCheck.cs), named as the Drive tab names things.
+    public List<ContentProblem> CheckContent(CancellationToken cancel = default) => ContentCheck.Run(catalog, CarLabel, TrackLabel, ModLabel, cancel);
+
+    // The Modern interface's Cars and Tracks browsers: every drivable car and every layout, by the
+    // Drive tab's value and label, with what the catalog knows of it and the series that have it.
+    internal sealed record CarEntry(string Path, string Label, CarInfo Car, IReadOnlyList<ModItem> Series, bool Loose);
+    internal sealed record TrackEntry(string Path, string Label, TrackInfo Track, IReadOnlyList<ModItem> Series, bool Loose);
+
+    private List<CarEntry>? carEntries;
+    private List<TrackEntry>? trackEntries;
+
+    public IReadOnlyList<CarEntry> CarEntries => carEntries ??= BuildCarEntries();
+    public IReadOnlyList<TrackEntry> TrackEntries => trackEntries ??= BuildTrackEntries();
+
+    private List<CarEntry> BuildCarEntries()
+    {
+        var series = SeriesOf(m => m.Cars.Select(c => c.Path));
+        var labelled = Labelled(drivable.Select(c => (Plr(c.Path), CarLabel(c), c.FileName)));
+        return [.. labelled.Zip(drivable, (item, car) => new CarEntry(item.Path, item.Label, car, series.GetValueOrDefault(car.Path) ?? [], looseCars.Contains(car.Path)))
+            .OrderBy(e => e.Label, StringComparer.InvariantCultureIgnoreCase)];
+    }
+
+    private List<TrackEntry> BuildTrackEntries()
+    {
+        var series = SeriesOf(m => m.Tracks.Select(t => t.ScnPath));
+        var labelled = Labelled(catalog.Tracks.Select(t => (Plr(t.ScnPath), TrackLabel(t), Path.GetFileName(t.ScnPath))));
+        return [.. labelled.Zip(catalog.Tracks, (item, track) => new TrackEntry(item.Path, item.Label, track, series.GetValueOrDefault(track.ScnPath) ?? [], looseTracks.Contains(track.ScnPath)))
+            .OrderBy(e => e.Label, StringComparer.InvariantCultureIgnoreCase)];
+    }
+
+    private Dictionary<string, List<ModItem>> SeriesOf(Func<ModInfo, IEnumerable<string>> paths)
+    {
+        // A catch-all (All Tracks and Vehicles) has everything: it comes last.
+        var series = new Dictionary<string, List<ModItem>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var mod in mods.OrderBy(m => m.IsCatchAll))
+            foreach (var path in paths(mod).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (!series.TryGetValue(path, out var list)) series[path] = list = [];
+                list.Add(new ModItem(mod.FileName, ModLabel(mod)));
+            }
+        return series;
+    }
+
     public PreviewSource? Preview(string? selection, bool isTrack)
     {
         if (selection is null) return null;

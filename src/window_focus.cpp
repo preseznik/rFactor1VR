@@ -25,7 +25,24 @@
 // way the game's own Exit does: the shutdown 0x4622C0 (__thiscall on 0x779A08: state 7, every
 // subsystem saved and released) and the C runtime's exit(0) (0x67649A), as WinMain's caller does
 // after the main loop (0x679C16). On the track that shutdown crashes, so there the VR session is
-// ended and the process with it.
+// ended and the process with it, once the session's replay and results are saved.
+//
+// Replay: leaving the track ends the session through 0x460B70 (__thiscall on 0x779A08, in state 4
+// or 5), which first calls the replay system's end of session, 0x442FF0(false) (__thiscall on
+// 0x8715D0, one stack argument, ret 4; the call at 0x460B7D), then the steward's 0x48E990. That
+// end of session applies the profile's own rule: a hotlap is saved with Record Hotlaps; the
+// recording (ReplayFridge\Replays\_vcr*.tmp, frames only) becomes "<track> <n>.Vcr",
+// header first (0x4418E0 -> 0x43D300), when the session is a race ([0x779A14] 7) or Save All Replay
+// Sessions ([0x8760B8], a byte) is on, the session ran over 5 seconds ([0x77A9A4]) and Record
+// Replays ([0x876094]) is on; otherwise it is dropped. An on-track close makes the same call, so a
+// closed race keeps its replay exactly when leaving the track would have.
+//
+// Results: rFactor's steward (0xAF5728) keeps the weekend's results in a stream ([+0x120] set while
+// it is open) and writes UserData\LOG\Results\<date>.xml when the player leaves the track. Before an
+// on-track close ends the process, the game's own pair of calls (as at 0x54E9B9, the end of a
+// multiplayer race) is made: 0x48E990 adds the current session ([+0x113] set while it is not yet
+// written), 0x48D9E0 closes the stream and writes the file if the session ran over 5 seconds. Both
+// are __thiscall on the steward, no arguments.
 //
 // Keys (VR sessions): the in-game seat panel's keys while it is open (seat_panel.cpp) are withheld
 // from the game's window procedure too, with the characters they make.
@@ -39,6 +56,11 @@ namespace {
 constexpr uintptr_t gameState = 0x779A0C, pump = 0x464490, shutdown = 0x4622C0, shutdownThis = 0x779A08,
                     crtExit = 0x67649A, closeCheck = 0x463C0A, introPending = 0x85EF42;
 constexpr int menus = 2; // game state [0x779A0C]: 2 the menus, 5 a session on the track, 7 shutting down
+constexpr uintptr_t steward = 0xAF5728, stewardOpen = 0x120, writeSession = 0x48E990, writeResults = 0x48D9E0,
+                    stewardCalls = 0x54E9B9;
+constexpr uintptr_t replaySystem = 0x8715D0, endReplaySession = 0x442FF0, sessionEndCall = 0x460B7D, replayRule = 0x443034,
+                    recordingOpen = 0x8715DC + 0xD88, recordReplays = 0x876094, saveAllReplays = 0x8760B8, sessionKind = 0x779A14,
+                    sessionTime = 0x77A9A4;
 
 HWND window{};
 WNDPROC stockProc{};
@@ -46,14 +68,72 @@ bool unicode{};
 unsigned withheld{};
 bool swallowChar{};
 bool closeInstalled{};
+bool resultsInstalled{}; // the steward's results calls are as expected
+bool replayInstalled{};  // the replay system's end of session is as expected
 volatile LONG closeRequested{}; // 1 asked, 2 closing
 
 using PumpFn = int(__fastcall*)(void*, void*);
 using ShutdownFn = void(__fastcall*)(void*, void*);
 using ExitFn = void(__cdecl*)(int);
+using EndReplayFn = void(__fastcall*)(void*, void*, int); // __thiscall with one argument
 PumpFn realPump{};
 
 int State() { return *reinterpret_cast<const volatile int*>(gameState); }
+
+// SEH apart from anything with a destructor. False if the game's code faulted.
+bool CallSteward(uintptr_t function) {
+    __try {
+        reinterpret_cast<ShutdownFn>(function)(reinterpret_cast<void*>(steward), nullptr);
+        return true;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Has rFactor write the results of the weekend so far, as leaving the track would.
+void WriteResults() {
+    if(!resultsInstalled) return;
+    if(!*reinterpret_cast<const volatile int*>(steward + stewardOpen)) {
+        Log("window: no results to write (the steward's results are closed)");
+        return;
+    }
+    const ULONGLONG start = GetTickCount64();
+    const bool written = CallSteward(writeSession) && CallSteward(writeResults);
+    Log("window: %s (%llu ms)", written ? "rFactor wrote the session's results" : "writing the results faulted",
+        GetTickCount64() - start);
+    LogFlush();
+}
+
+bool CallEndReplay() {
+    __try {
+        reinterpret_cast<EndReplayFn>(endReplaySession)(reinterpret_cast<void*>(replaySystem), nullptr, 0);
+        return true;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Ends the session's replay as leaving the track would: saved or dropped by the profile's rule.
+void SaveReplay(int state) {
+    if(!replayInstalled || (state != 4 && state != 5)) return;
+    const bool open = *reinterpret_cast<const volatile int*>(recordingOpen) != 0;
+    if(!open) {
+        Log("window: no replay to save (nothing is being recorded)");
+        return;
+    }
+    const int kind = *reinterpret_cast<const volatile int*>(sessionKind);
+    const bool record = *reinterpret_cast<const volatile int*>(recordReplays) != 0;
+    const bool saveAll = *reinterpret_cast<const volatile BYTE*>(saveAllReplays) != 0;
+    const double seconds = *reinterpret_cast<const volatile double*>(sessionTime);
+    const bool saves = record && (kind == 7 || saveAll) && seconds > 5.0;
+    Log("window: ending the replay (session %d%s, %.0f s; Record Replays %d, Save All Replay Sessions %d): rFactor %s it",
+        kind, kind == 7 ? ", a race" : "", seconds, record ? 1 : 0, saveAll ? 1 : 0, saves ? "saves" : "drops");
+    LogFlush();
+    const ULONGLONG start = GetTickCount64();
+    const bool ended = CallEndReplay();
+    Log("window: %s (%llu ms)", ended ? "rFactor ended the replay" : "ending the replay faulted", GetTickCount64() - start);
+    LogFlush();
+}
 
 void RequestClose(const char* how) {
     if(InterlockedCompareExchange(&closeRequested, 1, 0) != 0) return;
@@ -84,6 +164,8 @@ int __fastcall HookPump(void* self, void* edx) {
         // killed process would, after ending the VR session; the launcher restores its files.
         Log("window: closing in game state %d: %sthe process ends", state,
             GetConfig().vr ? "the VR session ends, then " : "");
+        SaveReplay(state); // as the game's own end of session: the replay, then the results
+        WriteResults();
         LogFileOpens("as rFactor closes"); // TerminateProcess skips the ExitProcess hook
         rumble::Stop();
         vr::Shutdown();
@@ -166,6 +248,29 @@ void InstallGameClose() noexcept {
     }
     closeInstalled = status == MH_OK;
     Log("window close: %s", closeInstalled ? "Alt+F4 and the X button quit rFactor" : MH_StatusToString(status));
+    if(!closeInstalled) return;
+    // mov ecx,0AF5728h; call 48E990h; mov ecx,0AF5728h; call 48D9E0h (the game's own call site)
+    static const BYTE callBytes[] = {0xB9, 0x28, 0x57, 0xAF, 0x00, 0xE8, 0xCD, 0xFF, 0xF3, 0xFF,
+                                     0xB9, 0x28, 0x57, 0xAF, 0x00, 0xE8, 0x13, 0xF0, 0xF3, 0xFF};
+    // push ebp; mov ebp,esp; and esp,..; push -1; push (handler): each one's frame
+    static const BYTE sessionBytes[] = {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xC0, 0x6A, 0xFF, 0x68, 0x03, 0x78, 0x69, 0x00};
+    static const BYTE resultsBytes[] = {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8, 0x6A, 0xFF, 0x68, 0xA7, 0x77, 0x69, 0x00};
+    resultsInstalled = Matches(stewardCalls, callBytes, sizeof callBytes) &&
+                       Matches(writeSession, sessionBytes, sizeof sessionBytes) &&
+                       Matches(writeResults, resultsBytes, sizeof resultsBytes);
+    Log("window close: %s", resultsInstalled ? "on the track, rFactor writes its results first"
+                                             : "the game's results code is not as expected: an on-track close loses them");
+    // push 0; mov ecx,8715D0h; call 442FF0h (the game's end of session, 0x460B7D)
+    static const BYTE endCallBytes[] = {0x6A, 0x00, 0xB9, 0xD0, 0x15, 0x87, 0x00, 0xE8, 0x67, 0x24, 0xFE, 0xFF};
+    // push -1; push (handler); mov eax,fs:[0]
+    static const BYTE endReplayBytes[] = {0x6A, 0xFF, 0x68, 0xC9, 0x3D, 0x69, 0x00, 0x64, 0xA1, 0x00, 0x00, 0x00, 0x00};
+    // cmp [8760B8h],bl; jne; cmp [779A14h],7: the rule's Save All Replay Sessions and race checks
+    static const BYTE ruleBytes[] = {0x38, 0x1D, 0xB8, 0x60, 0x87, 0x00, 0x75, 0x0D, 0x83, 0x3D, 0x14, 0x9A, 0x77, 0x00, 0x07};
+    replayInstalled = Matches(sessionEndCall, endCallBytes, sizeof endCallBytes) &&
+                      Matches(endReplaySession, endReplayBytes, sizeof endReplayBytes) &&
+                      Matches(replayRule, ruleBytes, sizeof ruleBytes);
+    Log("window close: %s", replayInstalled ? "on the track, rFactor saves its replay first, as leaving the track would"
+                                            : "the game's replay code is not as expected: an on-track close loses the replay");
 }
 
 void WatchGameWindow(HWND hwnd) noexcept {

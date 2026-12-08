@@ -1,10 +1,11 @@
+using System.Diagnostics;
 using System.Text;
 
 namespace RFactor1VR;
 
 internal static class Program
 {
-    private const string Usage = "Usage: rFactor1VR.exe | --play REQUEST | --restore --game-dir FOLDER | --end-session --game-dir FOLDER | --self-test [OUTPUT [--game FOLDER]]" +
+    private const string Usage = "Usage: rFactor1VR.exe [--classic | --modern] | --play REQUEST | --restore --game-dir FOLDER | --end-session --game-dir FOLDER | --self-test [OUTPUT [--game FOLDER]]" +
         " | --discover OUTPUT | (--check-install | --check-uninstall) --game FOLDER --error-log FILE" +
         " | --list --game FOLDER [--mod RFM|none] | --install-mod ARCHIVE --game FOLDER | --launch --game FOLDER [--profile NAME] --mod RFM|none --car VEH --track SCN [--start practice|race|menu] [--vr] [--dry-run] [--env RF1VR_NAME=VALUE]...";
 
@@ -15,7 +16,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        using var running = args.Length == 0 || args[0] is "--play" or "--launch" or "--install-mod" or "--restore" ? new Mutex(false, RunningMutex) : null;
+        using var running = args.Length == 0 || args[0] is "--classic" or "--modern" or "--play" or "--launch" or "--install-mod" or "--restore" ? new Mutex(false, RunningMutex) : null;
         if (args is ["--self-test", var testOutput, "--game", var testGame]) return SelfTests.Run(testOutput, testGame);
         if (args.Length > 0 && args[0] == "--self-test") return SelfTests.Run(args.Length > 1 ? args[1] : null);
         if (args is ["--discover", var discovered]) return Discover(discovered);
@@ -52,19 +53,23 @@ internal static class Program
             return ListContent(Installations.Normalize(listGame), args.Length == 5 ? args[4] : null);
         if (args is ["--end-session", "--game-dir", var endGame])
         {
-            Console.WriteLine(GameSession.EndSession(Installations.Normalize(endGame), TimeSpan.FromSeconds(10))
+            Console.WriteLine(GameSession.EndSession(Installations.Normalize(endGame), GameSession.EndGrace)
                 ? "Closed rFactor." : "No rFactor started by rFactor 1 VR is running from that folder.");
             return 0;
         }
-        if (args.Length != 0)
+        if (args.Length > 1 || args.Length == 1 && args[0] is not ("--classic" or "--modern"))
         {
             Console.Error.WriteLine(Usage);
             return 64;
         }
         try
         {
+            var settings = LauncherSettings.Load();
+            var classic = args is ["--classic"] || args.Length == 0 && settings.ClassicInterface;
             ApplicationConfiguration.Initialize();
-            Application.SetColorMode(LauncherSettings.Load().ModernInterface ? SystemColorMode.Dark : SystemColorMode.System);
+            // The Windows Forms dialogs both interfaces open (controller bindings, live input, Help / About).
+            Application.SetColorMode(!classic || settings.ModernInterface ? SystemColorMode.Dark : SystemColorMode.System);
+            if (!classic) return RunModern();
             using var window = new MainForm();
             Application.Run(window);
             return 0;
@@ -74,6 +79,25 @@ internal static class Program
             MessageBox.Show(error.Message, Branding.Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+    }
+
+    // The Modern interface (Modern/ModernWindow.cs): a WPF application in the same process. Its theme
+    // is also the application's, for the menus and tooltips that open outside the window.
+    private static int RunModern()
+    {
+        var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnMainWindowClose };
+        app.Resources.MergedDictionaries.Add(new Modern.Theme());
+        var window = new Modern.ModernWindow();
+        return app.Run(window);
+    }
+
+    // Each interface's Advanced page: remember the other one and start it (the caller then closes).
+    internal static void StartInterface(bool classic)
+    {
+        LauncherSettings.Save(LauncherSettings.Load() with { ClassicInterface = classic });
+        var start = new ProcessStartInfo(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "rFactor1VR.exe")) { UseShellExecute = false };
+        start.ArgumentList.Add(classic ? "--classic" : "--modern");
+        Process.Start(start)?.Dispose();
     }
 
     // The Mods tab's Install from archive, without the window: inspect, show the plan, install with a receipt.

@@ -17,6 +17,8 @@ namespace RFactor1VR;
 // the supervisor (the keys and Xbox buttons reach the renderer in ProxyEnvironment).
 // TraceGame / FullDump / FileOpens: the Logs tab's diagnostic logging (Choices.TraceRFactor, CrashDump, FileOpenLog,
 // each only with DiagnosticLogging on).
+// RaceKeys: the Drive tab's race settings and the Replays tab's replay options changed there (RaceSettings
+// and ReplaySettings.Changes): player-file keys that stay, as if set in the game's menus.
 internal sealed record SessionRequest(
     string Game,
     string Profile,
@@ -48,7 +50,8 @@ internal sealed record SessionRequest(
     int PadBraking = 0,
     bool TraceGame = false,
     bool FullDump = false,
-    bool FileOpens = false)
+    bool FileOpens = false,
+    Dictionary<string, string>? RaceKeys = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Showroom => ProxyEnvironment?.GetValueOrDefault("RF1VR_SHOWROOM_PREVIEW") == "1";
@@ -97,6 +100,23 @@ internal static class GameSession
     // ignore the player file (the renderer turns them off, see src/game_start.cpp).
     public static IReadOnlyList<(string Key, string Value)> SessionPlayerKeys(SessionRequest request) =>
         request.Vr ? VrPlayerKeys(request) : [];
+
+    // Player file: the selection stays (except a quick drive's, which is put back), and so do the Drive
+    // tab's race settings; session keys are put back.
+    internal static (List<(string Key, string Value)> Persistent, List<(string Key, string Value)> Journaled) PlayerKeyPlan(SessionRequest request)
+    {
+        var journaled = new List<(string Key, string Value)>();
+        var persistent = new List<(string Key, string Value)>();
+        foreach (var (key, value) in request.Selection)
+        {
+            // A quick drive's mod file is gone afterwards, so its car and track go back with the mod.
+            if (request.QuickRfmName is not null) journaled.Add((key, value));
+            else persistent.Add((key, value));
+        }
+        foreach (var (key, value) in request.RaceKeys ?? []) persistent.Add((key, value));
+        journaled.AddRange(SessionPlayerKeys(request));
+        return (persistent, journaled);
+    }
 
     // On desktop, keep the game's launch available when the renderer is missing or another mod owns d3d9.dll.
     public static string? RendererSkipped(SessionRequest request, string? proxy)
@@ -285,6 +305,7 @@ internal static class GameSession
             var saved = panelSaves is { Saves: > 0 } ? " Your seat and HUD changes from the in-game panel are saved." : "";
             var videoFallback = File.Exists(Path.Combine(logFolder, "video-windowed-fallback.txt"))
                 ? " The selected fullscreen mode was unavailable. rFactor opened in a window." : "";
+            var lapTimes = request.Showroom ? "" : ArchiveResults(game, request.Profile, Note);
             var crashed = "";
             if (Directory.GetFiles(logFolder, "rFactor-*.dmp").FirstOrDefault(f => IsCrashDumpName(Path.GetFileName(f))) is { } dump)
             {
@@ -292,7 +313,7 @@ internal static class GameSession
                 crashed = " rFactor crashed; its crash dump is in the session's log folder (Open logs folder).";
             }
             Report(game, SessionStatus.Finished, (kept.Count == 0 ? "Session ended; the original files are back." :
-                "Session ended. " + string.Join(" ", kept)) + saved + videoFallback + crashed, 0, logFolder);
+                "Session ended. " + string.Join(" ", kept)) + lapTimes + saved + videoFallback + crashed, 0, logFolder);
             return 0;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException or ArgumentException)
@@ -311,6 +332,35 @@ internal static class GameSession
             }
             Report(game, SessionStatus.Failed, message, 0, logFolder);
             return 1;
+        }
+    }
+
+    // The session's results files into the launcher's archive (rFactor keeps only its newest), and the
+    // session's best laps against the player's bests before it (" New personal best: …"), or "".
+    internal static string ArchiveResults(string game, string profile, Action<string> note)
+    {
+        try
+        {
+            var archive = ResultsArchive.Folder(game);
+            var added = ResultsArchive.Import(game, archive);
+            if (added.Count == 0)
+            {
+                note("rFactor wrote no new results file (it writes one when the player leaves the track).");
+                return "";
+            }
+            note($"Archived {added.Count} results file(s): {string.Join(", ", added.Select(Path.GetFileName))}.");
+            var all = ResultsLibrary.Load(archive);
+            var fresh = new HashSet<string>(added.Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase);
+            var summary = ResultsLibrary.Summary(new ResultsLibrary([.. all.Files.Where(f => !fresh.Contains(Path.GetFullPath(f.Path)))]),
+                new ResultsLibrary([.. all.Files.Where(f => fresh.Contains(Path.GetFullPath(f.Path)))]), profile);
+            if (summary is null) return "";
+            note(summary);
+            return " " + summary;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            note("The results could not be archived: " + error.Message);
+            return "";
         }
     }
 
@@ -490,16 +540,7 @@ internal static class GameSession
             note($"Listed {string.Join(", ", missing)} in {knownRelative}, so rFactor keeps the chosen mod.");
         }
 
-        // Player file: the selection stays (except a quick drive's, which is put back); session keys are put back.
-        var journaled = new List<(string Key, string Value)>();
-        var persistent = new List<(string Key, string Value)>();
-        foreach (var (key, value) in request.Selection)
-        {
-            // A quick drive's mod file is gone afterwards, so its car and track go back with the mod.
-            if (request.QuickRfmName is not null) journaled.Add((key, value));
-            else persistent.Add((key, value));
-        }
-        journaled.AddRange(SessionPlayerKeys(request));
+        var (persistent, journaled) = PlayerKeyPlan(request);
         foreach (var (key, value) in journaled)
         {
             var original = player.Get(key);
@@ -698,6 +739,10 @@ internal static class GameSession
         }
         return found ? CodePages.Windows1252.GetBytes(string.Join('\n', lines)) : null;
     }
+
+    // How long End session waits for rFactor to close: on the track it first saves the session's
+    // replay (window_focus.cpp), which for a long race can take some seconds to copy and compress.
+    public static readonly TimeSpan EndGrace = TimeSpan.FromSeconds(30);
 
     // End session (launcher button): asks the game started by this folder's session to close, and
     // ends it after the grace period. Only the process the session started is ever ended.

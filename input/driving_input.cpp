@@ -9,8 +9,12 @@
 // in the list (unreadable) so that the numbers still match the game's.
 //
 // An Xbox controller (XInput's HID driver: "IG_" in its device path) has no DirectInput force
-// feedback: its test is a rumble through XInputSetState, on every connected XInput controller (an
-// Xbox controller's DirectInput device does not say which XInput slot it is).
+// feedback: its test is a rumble through XInputSetState. Its DirectInput device does not say which
+// XInput slot it is, but XInput's own capabilities (XInputGetCapabilitiesEx, xinput1_4 ordinal 108)
+// give each slot's vendor and product ids, which are the DirectInput product's (045E:028E an Xbox 360
+// controller, 045E:02FF an Xbox One controller through XInput's HID driver). So the test rumbles the
+// slots of the controller's model: the controller itself when no other connected one is that model,
+// all of them otherwise (FeedbackShared). Without the export, or no slot of that model, every slot.
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
 #include <dinput.h>
@@ -42,7 +46,9 @@ struct Device {
     IDirectInputDevice8W* input{};
     GUID instance{};
     std::wstring id, name, product;
+    DWORD vidpid{}; // DirectInput's product: MAKELONG(vendor id, product id)
     bool xbox{};
+    unsigned rumbleSlots{}; // the XInput slots the running rumble test plays on
     unsigned axes{};
     AxisLayout layout;
     std::unique_ptr<Feedback> feedback;
@@ -65,7 +71,7 @@ BOOL CALLBACK Enumerate(const DIDEVICEINSTANCEW* info, void* user) {
     wchar_t guid[40]{};
     StringFromGUID2(info->guidInstance,guid,40);
     device->id=guid; device->name=info->tszProductName; device->instance=info->guidInstance;
-    StringFromGUID2(info->guidProduct,guid,40); device->product=guid;
+    StringFromGUID2(info->guidProduct,guid,40); device->product=guid; device->vidpid=info->guidProduct.Data1;
     if(FAILED(capture.input->CreateDevice(info->guidInstance,&device->input,nullptr))) device->input=nullptr;
     else if(FAILED(device->input->SetDataFormat(&c_dfDIJoystick2)) ||
             FAILED(device->input->SetCooperativeLevel(capture.window,DISCL_NONEXCLUSIVE|DISCL_BACKGROUND))) {
@@ -118,8 +124,9 @@ extern "C" __declspec(dllexport) int __cdecl CaptureProduct(void* capture,unsign
 
 // Plays a short test effect: a 10 Hz sine shake on a wheel's first force-feedback axis (or the
 // next shape the driver accepts), or both rumble motors of an Xbox controller at half speed until
-// stopped. milliseconds==0 stops it.
-enum FeedbackResult { FeedbackStarted=1, FeedbackInvalid=0, FeedbackUnsupported=-1, FeedbackBusy=-2, FeedbackFailed=-3 };
+// stopped. milliseconds==0 stops it. FeedbackShared: the rumble plays on every connected controller
+// of the selected one's model, as XInput does not say which of them it is.
+enum FeedbackResult { FeedbackShared=2, FeedbackStarted=1, FeedbackInvalid=0, FeedbackUnsupported=-1, FeedbackBusy=-2, FeedbackFailed=-3 };
 enum FeedbackStep : unsigned { StepNone, StepCapabilities, StepCreateDevice, StepDataFormat, StepCooperativeLevel,
     StepAcquire, StepCreateEffect, StepStart, StepXInput };
 
@@ -140,6 +147,33 @@ extern "C" __declspec(dllexport) long __cdecl CaptureStopWheelFeedback(void* cap
     const HRESULT reset = feedback.device->SendForceFeedbackCommand(DISFFC_RESET);
     return FAILED(reset) ? stopped : reset;
 }
+struct XInputCapabilitiesEx { XINPUT_CAPABILITIES capabilities; WORD vendor, product, version, reserved; DWORD reserved2; };
+using CapabilitiesExFn=DWORD(WINAPI*)(DWORD,DWORD,DWORD,XInputCapabilitiesEx*);
+CapabilitiesExFn CapabilitiesEx() {
+    static const CapabilitiesExFn function=[]{
+        HMODULE xinput=GetModuleHandleW(L"xinput1_4.dll");
+        if(!xinput) xinput=LoadLibraryExW(L"xinput1_4.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return xinput ? reinterpret_cast<CapabilitiesExFn>(GetProcAddress(xinput,MAKEINTRESOURCEA(108))) : nullptr;
+    }();
+    return function;
+}
+// The connected XInput slots of the controller's model (see the top of the file); shared when that
+// is more than one controller.
+unsigned XboxSlots(const Device& device,bool& shared) {
+    unsigned connected=0,model=0;
+    const auto capabilities=CapabilitiesEx();
+    for(DWORD user=0;user<XUSER_MAX_COUNT;++user) {
+        XINPUT_STATE state{};
+        if(XInputGetState(user,&state)!=ERROR_SUCCESS) continue;
+        connected|=1u<<user;
+        XInputCapabilitiesEx caps{};
+        if(capabilities && capabilities(1,user,0,&caps)==ERROR_SUCCESS && MAKELONG(caps.vendor,caps.product)==static_cast<LONG>(device.vidpid))
+            model|=1u<<user;
+    }
+    const unsigned slots=model?model:connected;
+    shared=(slots&(slots-1))!=0;
+    return slots;
+}
 BOOL CALLBACK FirstActuator(const DIDEVICEOBJECTINSTANCEW* object, void* user) {
     *static_cast<DWORD*>(user)=object->dwOfs; return DIENUM_STOP;
 }
@@ -151,15 +185,23 @@ extern "C" __declspec(dllexport) int __cdecl CaptureFeedback(void* capture,unsig
     const auto fail=[&](FeedbackStep step,HRESULT result,int code){owner.feedbackStep=step;owner.feedbackResult=result;return code;};
     if(device.xbox) {
         XINPUT_VIBRATION motors{};
-        if(milliseconds) motors.wLeftMotorSpeed=motors.wRightMotorSpeed=32768;
+        bool shared=false;
+        unsigned slots=device.rumbleSlots; // a stop goes where the test played
+        if(milliseconds) {
+            motors.wLeftMotorSpeed=motors.wRightMotorSpeed=32768;
+            slots=XboxSlots(device,shared);
+        } else if(!slots) {
+            slots=XboxSlots(device,shared);
+        }
         DWORD result=ERROR_DEVICE_NOT_CONNECTED;
         for(DWORD user=0;user<XUSER_MAX_COUNT;++user) {
-            XINPUT_STATE state{};
-            if(XInputGetState(user,&state)!=ERROR_SUCCESS) continue;
+            if(!(slots&(1u<<user))) continue;
             const DWORD sent=XInputSetState(user,&motors);
             if(result!=ERROR_SUCCESS) result=sent;
         }
-        return result==ERROR_SUCCESS ? FeedbackStarted : fail(StepXInput,HRESULT_FROM_WIN32(result),FeedbackFailed);
+        device.rumbleSlots=milliseconds?slots:0;
+        if(result!=ERROR_SUCCESS) return fail(StepXInput,HRESULT_FROM_WIN32(result),FeedbackFailed);
+        return milliseconds && shared ? FeedbackShared : FeedbackStarted;
     }
     device.feedback.reset();
     if(!milliseconds) return FeedbackStarted;

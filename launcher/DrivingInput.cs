@@ -174,8 +174,12 @@ internal sealed class DrivingInput : IDisposable
     internal static string FeedbackMessage(Device device, int result, (uint Step, int Result)? error = null, int[]? shapes = null)
     {
         if (device.Xbox)
-            return result == 1 ? $"Rumbling {device.Name} for one second."
-                : $"Windows could not rumble {device.Name}" + (error is { Step: 8 } x ? $" (XInputSetState returned 0x{x.Result:X8})." : ".");
+            return result switch
+            {
+                1 => $"Rumbling {device.Name} for one second.",
+                2 => $"Rumbling every connected controller like {device.Name} for one second: Windows does not say which of them is this one.",
+                _ => $"Windows could not rumble {device.Name}" + (error is { Step: 8 } x ? $" (XInputSetState returned 0x{x.Result:X8})." : "."),
+            };
         var message = result switch
         {
             1 => $"Playing a force-feedback shake on {device.Name} for one second.",

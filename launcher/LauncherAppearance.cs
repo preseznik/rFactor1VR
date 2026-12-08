@@ -139,13 +139,13 @@ internal sealed class AppearanceSwitch : CheckBox
 {
     public AppearanceSwitch()
     {
-        Name = "ModernInterface"; AccessibleName = "Modern interface";
+        Name = "ModernInterface"; AccessibleName = "Dark blue style";
         AutoSize = false; Size = new Size(225, 34);
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         UpdateText();
     }
     protected override void OnCheckedChanged(EventArgs e) { UpdateText(); base.OnCheckedChanged(e); Invalidate(); }
-    private void UpdateText() => Text = Checked ? "On · Modern" : "Off · Classic";
+    private void UpdateText() => Text = Checked ? "On · Dark blue" : "Off · Windows";
     public override Size GetPreferredSize(Size proposedSize) => new(LauncherAppearance.Px(this, 225), LauncherAppearance.Px(this, 34));
     protected override void OnPaint(PaintEventArgs e)
     {

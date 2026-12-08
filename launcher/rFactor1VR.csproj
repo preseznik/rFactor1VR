@@ -3,6 +3,8 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- The Modern interface (Modern/) is WPF; Classic stays Windows Forms. -->
+    <UseWPF>true</UseWPF>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -27,6 +29,10 @@
   <ItemGroup>
     <!-- RAR (4 and 5), 7z and zip mod archives (MIT; its license text ships in licenses\SharpCompress). -->
     <PackageReference Include="SharpCompress" Version="0.48.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- UseWPF leaves System.IO out of the implicit usings (System.Windows.Shapes.Path). -->
+    <Using Include="System.IO" />
   </ItemGroup>
   <ItemGroup>
     <AssemblyMetadata Include="ReleaseChannel" Value="$(ReleaseChannel)" />

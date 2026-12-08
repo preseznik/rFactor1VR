@@ -8,7 +8,11 @@ internal sealed record Option(string Value, string Label)
     public override string ToString() => Label;
 }
 
-// The launcher window. Tabs: Drive (install, profile, mod, car, track), Mods (library, archives),
+// The launcher window. Tabs: Drive (install, profile, mod, car, track), Times (personal bests and
+// sessions from rFactor's results: MainForm.Times.cs), Setups (the garage's saved setups:
+// MainForm.Setups.cs), Replays (saved replays and the profile's replay options: MainForm.Replays.cs),
+// Championships (custom championships of quick races: MainForm.Championships.cs), Mods (library,
+// archives, content check),
 // VR (headset, cockpit, mirrors, per-mod seat and HUD), Controls (recentre, bindings, steering and
 // force feedback: MainForm.Controls.cs), Advanced, Logs. Every section heading is
 // collapsible and remembered (launcher-window.json). Launch and Launch VR start the session
@@ -85,6 +89,7 @@ internal sealed partial class MainForm : LauncherForm
     private bool filling;
 
     internal ModernTabs Tabs { get; }
+    private bool closingWindow;
     internal IReadOnlyList<SectionHeader> SectionHeaders => sectionHeaders;
     internal Choices CurrentChoicesForTest() => CurrentChoices();
     internal LauncherWindow WindowPreferences => window;
@@ -118,6 +123,10 @@ internal sealed partial class MainForm : LauncherForm
         layout.Controls.Add(Tabs, 0, 1);
 
         BuildDrivePage();
+        BuildTimesPage();
+        BuildSetupsPage();
+        BuildReplaysPage();
+        BuildChampionshipsPage();
         BuildModsPage();
         BuildVideoPage();
         BuildVrPage();
@@ -153,7 +162,7 @@ internal sealed partial class MainForm : LauncherForm
             if (sessionGame is not { } game) return;
             endSession.Enabled = false;
             notice.Text = "Asking rFactor to close…";
-            var closed = await Task.Run(() => GameSession.EndSession(game, TimeSpan.FromSeconds(10)));
+            var closed = await Task.Run(() => GameSession.EndSession(game, GameSession.EndGrace));
             if (!closed) notice.Text = "No rFactor started by rFactor 1 VR is running from that folder.";
         };
         sessionTimer.Tick += (_, _) => PollSession();
@@ -227,6 +236,11 @@ internal sealed partial class MainForm : LauncherForm
         page.Controls.Add(Row(restoreHere, openGame, openData));
 
         Section(page, "Appearance");
+        var switchInterface = Button("Switch to the Modern interface", "SwitchInterface");
+        switchInterface.Click += (_, _) => SwitchInterface();
+        Field(page, "Interface", switchInterface);
+        page.Controls.Add(Hint("The Modern interface is the newer window, with picture browsers for cars and tracks, on the same settings, presets and records. " +
+                               "The launcher saves your settings and opens it at once; switch back from its Advanced page. Command line: rFactor1VR.exe --classic or --modern for one launch."));
         var modern = new AppearanceSwitch { Checked = choices.ModernInterface };
         modern.CheckedChanged += (_, _) =>
         {
@@ -234,7 +248,7 @@ internal sealed partial class MainForm : LauncherForm
             LauncherAppearance.Modern = modern.Checked;
             LauncherAppearance.Apply(this);
         };
-        Field(page, "Modern interface", modern);
+        Field(page, "Dark blue style", modern);
 
         Section(page, "About");
         page.Controls.Add(TextLabel($"{Branding.Title} {BuildInfo.Version} ({BuildInfo.Channel}), {BuildInfo.Built}, {BuildInfo.Revision}."));
@@ -348,6 +362,8 @@ internal sealed partial class MainForm : LauncherForm
             choices = choices.With(new InstallChoice(game, Selected(profile), Selected(mod), Selected(car), Selected(track), choices.For(game).Video));
         LoadPreset();
         RefreshDrivePreviews();
+        FollowDriveSelection();
+        UpdateDriveBest();
     }
 
     // ---- installs ----
@@ -402,6 +418,8 @@ internal sealed partial class MainForm : LauncherForm
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { LoadVideo(null); }
         removeInstall.Enabled = game is not null && !game.Equals(steamFolder, StringComparison.OrdinalIgnoreCase);
         content = null;
+        ResetContentCheck();
+        ShowChampionship(); // track and car names come with the content
         filling = true;
         try
         {
@@ -411,6 +429,10 @@ internal sealed partial class MainForm : LauncherForm
         RefreshDrivePreviews();
         if (game is null)
         {
+            LoadTimes(null);
+            LoadSetups();
+            LoadReplays();
+            LoadRaceSettings();
             if (driveInstallSection is not null) driveInstallSection.Collapsed = false;
             state.Text = "rFactor was not found. Use Add folder… to choose the folder that contains rFactor.exe.";
             EnableActions();
@@ -431,10 +453,12 @@ internal sealed partial class MainForm : LauncherForm
             if (!SelectValue(profile, saved.Profile ?? "") && profile.Items.Count > 0) profile.SelectedIndex = SelectDefaultProfile();
         }
         finally { filling = false; }
+        LoadRaceSettings();
         state.Text = profile.Items.Count == 0
             ? "No rFactor profile yet: start rFactor once from Steam and create your driver, then come back."
             : $"rFactor {Installations.BuildName(game)}  ·  Reading installed content…";
         LoadContent(game);
+        LoadTimes(game);
         RefreshArchiveList();
         EnableActions();
     }
@@ -460,7 +484,13 @@ internal sealed partial class MainForm : LauncherForm
             return;
         }
         content = loaded;
+        if (Tabs.SelectedTab?.Text == "Mods") _ = CheckContent(); // otherwise when the tab is opened
         FillMods(choices.For(game));
+        LoadSetups(); // track folders come from the content
+        LoadReplays(); // track and car names too
+        ShowChampionship(); // and the championships' tracks
+        AttachChampionshipResults(); // rounds raced while the launcher was closed
+        UpdateDriveBest();
         state.Text = $"rFactor {Installations.BuildName(game)}  ·  {loaded.DriveSummary}";
         tips.SetToolTip(state, game);
         RefreshModList();
@@ -556,7 +586,8 @@ internal sealed partial class MainForm : LauncherForm
         if (!SaveChoices()) return;
         try
         {
-            var request = LaunchPlan.Request(game, profileName, vr, content, Selected(mod)!, Selected(car), Selected(track), choices, presets, driving: controls);
+            var request = LaunchPlan.Request(game, profileName, vr, content, Selected(mod)!, Selected(car), Selected(track), choices, presets, driving: controls,
+                raceKeys: ProfileChanges());
             StartSession(request);
             notice.Text = vr ? "Starting rFactor in VR…" : "Starting rFactor…";
             EnableActions();
@@ -595,6 +626,14 @@ internal sealed partial class MainForm : LauncherForm
             supervisor = null;
             sessionGame = null;
             ShowLastLog();
+            if (roundSession is not null) roundSessionEnded = true; // its results come with LoadTimes
+            if (game == SelectedInstall())
+            {
+                LoadTimes(game); // the session's results
+                LoadSetups(); // setups saved in the garage
+                LoadReplays(); // and the session's replay
+                LoadRaceSettings(); // as the session left them (the game's menus may have changed them)
+            }
             if (previewBatch is not null) CompletePreview(last, exitCode);
             else if (last is not null) notice.Text = last.Message;
         }
@@ -603,6 +642,7 @@ internal sealed partial class MainForm : LauncherForm
 
     private void EnableActions()
     {
+        if (WindowClosing) return;
         var running = supervisor is not null || findingPreviews || previewBatch is not null;
         var game = SelectedInstall();
         var ready = !running && game is not null && content is not null && profile.SelectedItem is not null && mod.SelectedItem is not null &&
@@ -622,6 +662,11 @@ internal sealed partial class MainForm : LauncherForm
         endSession.Enabled = previewBatch is { Stop: false } ||
             (previewBatch is null && supervisor is not null && GameSession.ReadStatus(sessionGame ?? "") is { State: SessionStatus.Running });
         install.Enabled = addInstall.Enabled = !running;
+        EnablePresetButtons();
+        EnableSetupButtons();
+        EnableReplayButtons();
+        EnableContentCheckButtons();
+        EnableChampionshipButtons();
         installArchive.Enabled = !running && game is not null;
         uninstallArchive.Enabled = !running && receipts.SelectedItems.Count > 0;
     }
@@ -778,7 +823,9 @@ internal sealed partial class MainForm : LauncherForm
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { sessionTimer.Dispose(); supervisor?.Dispose(); tips.Dispose(); drivePreviewMenu?.Dispose(); }
+        // From here on, the handlers that tearing down the lists sets off fill nothing again.
+        if (disposing) closingWindow = true;
+        if (disposing) { sessionTimer.Dispose(); supervisor?.Dispose(); tips.Dispose(); drivePreviewMenu?.Dispose(); playerRowFont?.Dispose(); differsFont?.Dispose(); }
         base.Dispose(disposing);
     }
 
@@ -821,6 +868,22 @@ internal sealed partial class MainForm : LauncherForm
         }
         catch (Exception error) when (error is IOException or System.Net.Http.HttpRequestException or System.Text.Json.JsonException or TaskCanceledException
                                           or KeyNotFoundException or InvalidOperationException or UnauthorizedAccessException) { }
+    }
+
+    // Advanced -> Interface: save, start the Modern window and close this one.
+    private void SwitchInterface()
+    {
+        if (supervisor is not null || previewBatch is not null) { notice.Text = "Wait for the session to end before switching the interface."; return; }
+        if (!SaveChoices()) return;
+        try
+        {
+            Program.StartInterface(classic: false);
+            Close();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception)
+        {
+            notice.Text = "The Modern interface could not start: " + error.Message;
+        }
     }
 
     private void OpenFolder(string folder)

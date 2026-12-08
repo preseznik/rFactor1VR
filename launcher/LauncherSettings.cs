@@ -24,6 +24,9 @@ internal sealed record InstallChoice(string Folder, string? Profile = null, stri
 // DiagnosticLogging is off. TraceRFactor: rFactor's own trace (+trace=5, UserData\LOG\trace.txt copied into the
 // session's log folder). CrashDump: a full-memory dump into the log folder when rFactor crashes. FileOpenLog: the
 // renderer keeps the last files rFactor opened and logs them when it crashes (and when it closes).
+// ModernInterface: the Classic window's dark blue style. ClassicInterface: open the Classic (Windows Forms)
+// window instead of the Modern (WPF) one; each interface's Advanced page switches, and --classic / --modern
+// choose for one launch.
 internal sealed record Choices(
     bool ModernInterface = true,
     string Runtime = OpenXrRuntimes.Default,
@@ -51,7 +54,8 @@ internal sealed record Choices(
     int PadBraking = Choices.DefaultPadBraking,
     bool TraceRFactor = true,
     bool CrashDump = true,
-    bool FileOpenLog = true)
+    bool FileOpenLog = true,
+    bool ClassicInterface = false)
 {
     public const int DefaultRecenterKey = 0x2E;
     public const int DefaultPadRumble = 300, MinPadRumble = 100, MaxPadRumble = 400;

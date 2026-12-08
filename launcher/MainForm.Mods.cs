@@ -1,6 +1,7 @@
 namespace RFactor1VR;
 
-// Mods tab: the install's mods and loose content (ModCatalog via DriveContent), installing a mod
+// Mods tab: the install's mods and loose content (ModCatalog via DriveContent), the content check
+// (MainForm.ContentCheck.cs), installing a mod
 // from a .rar/.zip/.7z archive (ModArchiveInstaller: staged, previewed, receipted) and removing it.
 internal sealed partial class MainForm
 {
@@ -19,6 +20,8 @@ internal sealed partial class MainForm
         page.Controls.Add(modList);
         page.Controls.Add(looseSummary);
         page.Controls.Add(Hint("Cars and tracks that no mod lists (loose content) can be driven with Mod: None (any car on any track) on the Drive tab."));
+
+        BuildContentCheckSection(page);
 
         Section(page, "Install from an archive");
         page.Controls.Add(Hint("Downloaded car and track mods come as .rar, .zip or .7z files. The archive is unpacked into a temporary folder first; you see which files go where, and which existing files would be replaced, before anything changes. Programs inside archives are never run."));
