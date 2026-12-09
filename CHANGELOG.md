@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: **Download and install** under Help / About did not install while any rFactor was running, even a copy in another folder, and the reason was shown below the visible part of the page. Only an rFactor running from the folder being updated holds the update back now, and what you start under Help / About (check, download and install, return to stable) scrolls its message into view.
+
 ## 0.1.12 (Experimental)
 
 - Fixed: **Download and install** under Help / About started Setup but left the Modern window open, so Setup said rFactor 1 VR was still running and could not go on. The launcher now closes once Setup has started, in both interfaces, and Setup gives it a few seconds to close before asking. Updating from 0.1.11 or earlier still needs the launcher closed by hand when Setup asks: close its window, then click **OK**.

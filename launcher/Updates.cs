@@ -198,9 +198,9 @@ internal sealed class Updates(HttpClient http)
     {
         var folder = InstallFolder(gameFolder) ?? throw new IOException("Choose your rFactor folder on the Drive tab before installing an update.");
         if (GameSession.Pending(folder)) throw new IOException("Finish the session and restore the original files (Restore original files) before installing an update.");
-        var processes = Process.GetProcessesByName("rFactor");
-        try { if (processes.Length != 0) throw new IOException("Close rFactor before installing an update."); }
-        finally { foreach (var process in processes) process.Dispose(); }
+        // Only an rFactor from the folder being updated is in the way (Setup checks the same): another
+        // copy, such as a second install, keeps running.
+        if (Installations.IsRunning(folder)) throw new IOException($"Close rFactor (running from {folder}) before installing an update.");
         using var installer = Process.Start(InstallerCommand(path, asset, folder)) ?? throw new IOException("Installer did not start.");
     }
 }
@@ -258,10 +258,11 @@ internal sealed class UpdatesPanel : UserControl
         actions.Controls.AddRange([check, install, notes, stable, cancel]); layout.Controls.Add(actions); layout.Controls.Add(status); layout.Controls.Add(progress);
         status.Text = "Check GitHub Releases for a newer version. No GitHub account is needed.\nClose rFactor before updating. Your settings are kept.";
         layout.SizeChanged += (_, _) => status.MaximumSize = new(Math.Max(1, layout.Width - 10), 0);
-        check.Click += async (_, _) => await Check(); install.Click += async (_, _) => await Download();
+        check.Click += async (_, _) => { await Check(); BringStatusIntoView(); };
+        install.Click += async (_, _) => { await Download(); BringStatusIntoView(); };
         cancel.Click += (_, _) => operation?.Cancel();
         notes.Click += (_, _) => { if (release is not null) Process.Start(new ProcessStartInfo(release.Page.AbsoluteUri) { UseShellExecute = true })?.Dispose(); };
-        stable.Click += async (_, _) => await ReturnStable();
+        stable.Click += async (_, _) => { await ReturnStable(); BringStatusIntoView(); };
         startup.CheckedChanged += (_, _) => Save();
         experimental.CheckedChanged += async (_, _) => { if (initializing) return; SetRelease(null); Save(); await Check(); };
     }
@@ -284,6 +285,19 @@ internal sealed class UpdatesPanel : UserControl
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { status.Text = ex.Message; }
     }
     public void SetIdle(bool idle) { sessionIdle = idle; Enable(); }
+    // The About tab scrolls and this panel sits low on it: show the message (or the progress bar) of
+    // what the user started, such as why an update could not install. Not for the check at opening,
+    // which would scroll the page away from its top.
+    private void BringStatusIntoView()
+    {
+        if (IsDisposed) return;
+        for (var parent = Parent; parent is not null; parent = parent.Parent)
+            if (parent is ScrollableControl { AutoScroll: true } scroll)
+            {
+                scroll.ScrollControlIntoView(progress.Visible ? progress : status);
+                return;
+            }
+    }
     internal void SetRelease(AppRelease? value)
     {
         if (IsDisposed) return;
@@ -329,6 +343,7 @@ internal sealed class UpdatesPanel : UserControl
     {
         if (operation is not null || release?.Installer is not { } asset || !sessionIdle) return;
         operation = new(); Enable(); progress.Value = 0; progress.Visible = cancel.Visible = true; status.Text = "Downloading " + release.Tag + "…";
+        BringStatusIntoView();
         try
         {
             var token = operation.Token;
@@ -385,7 +400,7 @@ internal sealed class AboutForm : LauncherForm
         AddText(content, $"Version {BuildInfo.Version} — {BuildInfo.Channel}").Name = "BuildVersion";
         AddText(content, $"Build: {BuildInfo.Revision} — {BuildInfo.Built}").Name = "BuildDetails";
         AddText(content, "Developed by Bohloney").Font = new Font(Font, FontStyle.Bold);
-        AddText(content, "Stereo VR with head tracking for rFactor (Steam build 1.255), with a launcher that picks your mod, car and track, installs car and track mods, and sets up your controls.");
+        AddText(content, "Stereo VR with head tracking for rFactor 1.255 (Steam or the 2007 release), with a launcher that picks your mod, car and track, installs car and track mods, and sets up your controls.");
         var links = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = true };
         var read = new Button { Text = "Instructions", Name = "ShowInstructions", AutoSize = true };
         read.Click += (_, _) => tabs.SelectedTab = instructions;
