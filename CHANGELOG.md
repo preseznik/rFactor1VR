@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.13 (Experimental)
 
 - Fixed: **Download and install** under Help / About did not install while any rFactor was running, even a copy in another folder, and the reason was shown below the visible part of the page. Only an rFactor running from the folder being updated holds the update back now, and what you start under Help / About (check, download and install, return to stable) scrolls its message into view.
 
