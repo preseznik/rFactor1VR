@@ -52,8 +52,14 @@ void ApplyHooks() {
 // ---- per-frame state (render thread only) ----
 struct FrameStats {
     unsigned draws, primitives, setTransform[4], vsConstants, renderTargets, scenes, clears, clipPlanes;
+    LONGLONG drawTicks, sceneTicks; // time inside the draw calls; inside Scene::Render (both eyes, in VR)
 };
 FrameStats frame{}, total{};
+struct DrawTimer { // the time inside one draw call
+    LARGE_INTEGER start{};
+    DrawTimer() { QueryPerformanceCounter(&start); }
+    ~DrawTimer() { LARGE_INTEGER end{}; QueryPerformanceCounter(&end); frame.drawTicks += end.QuadPart - start.QuadPart; }
+};
 unsigned frameIndex = 0;   // number of completed Present calls
 bool tracing = false;
 IDirect3DDevice9* observedDevice = nullptr; // the game's device, set at its first Present
@@ -214,12 +220,18 @@ void SaveBackBuffer(IDirect3DDevice9* device, unsigned frameNumber, const wchar_
 
 void ReportFrames(const char* reason) {
     const double frames = intervalCount ? double(intervalCount) : 1.0;
+    const double tickMs = 1000.0 / double(frequency.QuadPart ? frequency.QuadPart : 1);
     Log("frames %u (%s): mean %.3f ms (%.1f fps), worst %.3f ms, in Present %.3f ms; per frame: %.0f draws %.0f prims %.1f scenes %.1f RT %.1f clears, SetTransform view %.1f proj %.1f world %.1f, VS const %.1f, clip planes %.1f",
         frameIndex, reason, intervalSum / frames, intervalSum > 0 ? 1000.0 * frames / intervalSum : 0.0, intervalWorst,
         presentSum / frames, total.draws / frames, total.primitives / frames, total.scenes / frames,
         total.renderTargets / frames, total.clears / frames, total.setTransform[1] / frames,
         total.setTransform[2] / frames, total.setTransform[0] / frames, total.vsConstants / frames,
         total.clipPlanes / frames);
+    // Where the game thread's time goes: the 3D scene (both eyes in VR), and the D3D9 draw calls
+    // (D3D9On12 turns each into D3D12 work on this thread: their cost is the graphics stack's).
+    Log("frames %u (%s): per frame %.2f ms in Scene::Render, %.2f ms in draw calls (%.2f us per draw)", frameIndex, reason,
+        double(total.sceneTicks) * tickMs / frames, double(total.drawTicks) * tickMs / frames,
+        total.draws ? double(total.drawTicks) * tickMs * 1000.0 / total.draws : 0.0);
     intervalSum = intervalWorst = presentSum = 0;
     intervalCount = 0;
     total = {};
@@ -321,6 +333,7 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
     const HRESULT hr = realPresent(device, a, b, w, r);
     QueryPerformanceCounter(&after);
     InterlockedIncrement(&GetCounters().presents);
+    StallWatchPresent();
     if(lastPresent.QuadPart) {
         const double interval = 1000.0 * double(after.QuadPart - lastPresent.QuadPart) / double(frequency.QuadPart);
         intervalSum += interval;
@@ -337,7 +350,7 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
     if(tracing) Log("T f%u Present -> %08lx ==== end of traced frame", number, hr);
     total.draws += frame.draws; total.primitives += frame.primitives; total.scenes += frame.scenes;
     total.renderTargets += frame.renderTargets; total.clears += frame.clears; total.vsConstants += frame.vsConstants;
-    total.clipPlanes += frame.clipPlanes;
+    total.clipPlanes += frame.clipPlanes; total.drawTicks += frame.drawTicks; total.sceneTicks += frame.sceneTicks;
     for(int i = 0; i < 4; ++i) total.setTransform[i] += frame.setTransform[i];
     frame = {};
     frameIndex = number;
@@ -353,6 +366,7 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
     if(config.startMode) GameStartTick();
     if(config.raceWatch) MirrorWatchTick(number);
     if(frameIndex == 600 || frameIndex == 3000 || frameIndex % 6000 == 0) {
+        if(frameIndex == 600) LogSystemReport();
         ReportFrames("periodic");
         ReportD3DX("periodic");
         ReportResources("periodic");
@@ -477,23 +491,27 @@ HRESULT STDMETHODCALLTYPE HookSetTexture(IDirect3DDevice9* device, DWORD stage, 
 
 HRESULT STDMETHODCALLTYPE HookDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
     ++frame.draws; frame.primitives += count; ++pendingDraws; pendingPrimitives += count;
+    const DrawTimer timer;
     return realDraw(device, type, start, count);
 }
 
 HRESULT STDMETHODCALLTYPE HookDrawIndexed(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices, UINT startIndex, UINT count) {
     ++frame.draws; frame.primitives += count; ++pendingDraws; pendingPrimitives += count;
+    const DrawTimer timer;
     return realDrawIndexed(device, type, base, minIndex, vertices, startIndex, count);
 }
 
 HRESULT STDMETHODCALLTYPE HookDrawUP(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT count, const void* data, UINT stride) {
     ++frame.draws; frame.primitives += count;
     if(tracing) TraceLine(STACK, "DrawPrimitiveUP type %d prims %u stride %u", type, count, stride);
+    const DrawTimer timer;
     return realDrawUP(device, type, count, data, stride);
 }
 
 HRESULT STDMETHODCALLTYPE HookDrawIndexedUP(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT minIndex, UINT vertices, UINT count, const void* indices, D3DFORMAT format, const void* data, UINT stride) {
     ++frame.draws; frame.primitives += count;
     if(tracing) TraceLine(STACK, "DrawIndexedPrimitiveUP type %d prims %u stride %u", type, count, stride);
+    const DrawTimer timer;
     return realDrawIndexedUP(device, type, minIndex, vertices, count, indices, format, data, stride);
 }
 
@@ -531,12 +549,14 @@ void HookDevice(IDirect3DDevice9* device) {
 
 HRESULT STDMETHODCALLTYPE HookCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type, HWND focus, DWORD behavior,
                                            D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** out) {
+    WidenAffinity();
     D3DADAPTER_IDENTIFIER9 id{};
     d3d->GetAdapterIdentifier(adapter, 0, &id);
     RECT rect{};
     if(focus) GetWindowRect(focus, &rect);
-    Log("CreateDevice adapter %u '%s' driver %s type %d focus %p (%ld,%ld)-(%ld,%ld) style %08lx behavior %08lx",
-        adapter, id.Description, id.Driver, type, static_cast<void*>(focus), rect.left, rect.top, rect.right, rect.bottom,
+    Log("CreateDevice adapter %u '%s' driver %s %u.%u.%u.%u type %d focus %p (%ld,%ld)-(%ld,%ld) style %08lx behavior %08lx",
+        adapter, id.Description, id.Driver, unsigned(HIWORD(id.DriverVersion.HighPart)), unsigned(LOWORD(id.DriverVersion.HighPart)),
+        unsigned(HIWORD(id.DriverVersion.LowPart)), unsigned(LOWORD(id.DriverVersion.LowPart)), type, static_cast<void*>(focus), rect.left, rect.top, rect.right, rect.bottom,
         focus ? static_cast<unsigned long>(GetWindowLongW(focus, GWL_STYLE)) : 0ul, behavior);
     ApplyWindowedVideo(p);
     LogPresentParameters("CreateDevice request", p);
@@ -579,6 +599,7 @@ HRESULT STDMETHODCALLTYPE HookCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEV
 } // namespace
 
 bool FrameTracing() noexcept { return tracing; }
+void AddSceneTicks(LONGLONG ticks) noexcept { frame.sceneTicks += ticks; }
 IDirect3DDevice9* ObservedDevice() noexcept { return observedDevice; }
 
 IDirect3D9* ObserveDirect3D(IDirect3D9* d3d, bool on12) noexcept {

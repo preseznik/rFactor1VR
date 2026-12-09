@@ -246,6 +246,8 @@ void __fastcall HookSceneRender(void* scene, void* edx, int arg) {
         realSceneRender(scene, edx, arg);
         return;
     }
+    LARGE_INTEGER start{}, end{};
+    QueryPerformanceCounter(&start);
     if(GetConfig().vr && InCockpit() && vr::GetStereoEyes(device, vrEyes)) {
         RenderVrEyes(device, scene, edx, arg);
     } else if(GetConfig().stereoTest) {
@@ -253,6 +255,8 @@ void __fastcall HookSceneRender(void* scene, void* edx, int arg) {
     } else {
         realSceneRender(scene, edx, arg);
     }
+    QueryPerformanceCounter(&end);
+    AddSceneTicks(end.QuadPart - start.QuadPart);
 }
 
 bool ReadSurface(IDirect3DDevice9* device, IDirect3DSurface9* surface, std::vector<uint32_t>& pixels) {

@@ -72,7 +72,7 @@ internal static class DeviceRecenter
         var stop = new ManualResetEventSlim();
         var thread = new Thread(() =>
         {
-            var presses = 0;
+            int presses = 0, opens = 0, lost = 0;
             try
             {
                 using var window = new Form { ShowInTaskbar = false }; // DirectInput needs a window handle; never shown
@@ -86,19 +86,19 @@ internal static class DeviceRecenter
                         var now = Environment.TickCount64;
                         if (device is null && now >= refreshAt)
                         {
-                            input?.Dispose(); input = new DrivingInput(handle);
+                            input?.Dispose(); input = new DrivingInput(handle); ++opens; // enumerates every game controller again
                             device = input.Devices.FirstOrDefault(d => d.Id.Equals(binding.DeviceId, StringComparison.OrdinalIgnoreCase))
                                 ?? (binding.Product.Length > 0 ? input.Devices.SingleOrDefault(d => d.Product.Equals(binding.Product, StringComparison.OrdinalIgnoreCase)) : null);
                             refreshAt = now + 2000;
                         }
                         var sample = device is null ? DrivingInput.Sample.Empty() : input!.Read(device);
                         if (edge.Update(sample.Connected != 0, DrivingInput.Down(binding, sample))) { request.Set(); ++presses; }
-                        if (sample.Connected == 0) device = null;
+                        if (sample.Connected == 0) { if (device is not null) ++lost; device = null; }
                         stop.Wait(25);
                     }
                 }
                 finally { input?.Dispose(); }
-                record($"Controller recentre: {presses} press(es) of {DrivingControls.Describe(binding)}.");
+                record($"Controller recentre: {presses} press(es) of {DrivingControls.Describe(binding)}; controllers opened {opens} time(s), the button's controller unreadable {lost} time(s).");
             }
             catch (Exception error) { record("Controller recentre stopped: " + error.Message); }
         }) { IsBackground = true, Name = "Controller recentre" };

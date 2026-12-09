@@ -172,6 +172,7 @@ internal sealed partial class MainForm : LauncherForm
 
     // ---- pages ----
     private readonly NumericUpDown cockpitNear = Number("CockpitNear", 1, 10);
+    private readonly NumericUpDown vrResolution = Number("VrResolution", Choices.MinVrResolution, Choices.MaxVrResolution);
 
     private void BuildVrPage()
     {
@@ -181,6 +182,9 @@ internal sealed partial class MainForm : LauncherForm
         Field(page, "VR runtime", runtime);
         page.Controls.Add(runtimeSummary);
         runtime.SelectedIndexChanged += (_, _) => runtimeSummary.Text = OpenXrRuntimes.Describe(Selected(runtime) ?? OpenXrRuntimes.Default);
+        vrResolution.Increment = 5;
+        Field(page, "VR resolution (%)", vrResolution);
+        tips.SetToolTip(vrResolution, "The size of the eye images, as a share of what your VR runtime asks for (per side: 80% is about two thirds of the pixels). Lower it when rFactor cannot keep up with the headset. 100% uses the runtime's own size, which already follows its resolution setting (SteamVR's, for one).");
 
         Section(page, "In the cockpit");
         Field(page, "Cockpit near clip (cm)", cockpitNear);
@@ -290,6 +294,7 @@ internal sealed partial class MainForm : LauncherForm
             SelectValue(mirrors, choices.Mirrors.ToString());
             comfort.Checked = choices.VrComfort;
             cockpitNear.Value = choices.CockpitNearCm;
+            vrResolution.Value = choices.VrResolutionPercent;
             desktopMirror.Checked = choices.DesktopMirror;
             mirrorsOnce.Checked = choices.MirrorsOnce;
             shadowsOnce.Checked = choices.ShadowsOnce;
@@ -325,6 +330,7 @@ internal sealed partial class MainForm : LauncherForm
             Mirrors = int.TryParse(Selected(mirrors), out var mirror) ? mirror : 1,
             VrComfort = comfort.Checked,
             CockpitNearCm = (int)cockpitNear.Value,
+            VrResolutionPercent = (int)vrResolution.Value,
             DesktopMirror = desktopMirror.Checked,
             MirrorsOnce = mirrorsOnce.Checked,
             ShadowsOnce = shadowsOnce.Checked,

@@ -187,6 +187,7 @@ Config LoadConfig() {
     }
     float nearClip = 0;
     if(EnvFloats(L"RF1VR_NEAR_CM", &nearClip, 1)) c.nearClip = std::clamp(nearClip, 1.0f, 50.0f) / 100;
+    c.eyePercent = std::clamp(EnvNumber(L"RF1VR_EYE_PERCENT", 100), 50u, 150u);
     float seat[3]{};
     if(EnvFloats(L"RF1VR_SEAT_CM", seat, 3))
         for(int i = 0; i < 3; ++i) c.seat[i] = std::clamp(seat[i], -50.0f, 50.0f) / 100;

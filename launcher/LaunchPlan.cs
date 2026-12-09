@@ -18,6 +18,7 @@ internal static class LaunchPlan
         if (vr)
         {
             environment["RF1VR_NEAR_CM"] = choices.CockpitNearCm.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            environment["RF1VR_EYE_PERCENT"] = choices.VrResolutionPercent.ToString(System.Globalization.CultureInfo.InvariantCulture);
             // The in-game seat and HUD panel: its controls, and what its saves apply to.
             var modLabel = content.Mods.FirstOrDefault(m => m.File.Equals(rfm, StringComparison.OrdinalIgnoreCase))?.Label ?? rfm;
             var carLabel = vehicle is null ? null : content.Cars(rfm).FirstOrDefault(c => c.Path.Equals(vehicle, StringComparison.OrdinalIgnoreCase))?.Label;

@@ -366,6 +366,7 @@ internal static class GameSession
     }
 
     public const string TraceArgument = "+trace=5";
+    public const string AllCpusArgument = "+fullproc";
     public const int CrashDumpsKept = 3;
 
     // rFactor's trace (UserData\LOG\trace.txt, and tracedyn.txt when it writes one) into the session's log
@@ -590,6 +591,10 @@ internal static class GameSession
         var start = new ProcessStartInfo(Path.Combine(game, Installations.GameExe)) { WorkingDirectory = game, UseShellExecute = false };
         start.ArgumentList.Add("+profile");
         start.ArgumentList.Add(request.Profile);
+        // Without +fullproc rFactor keeps its whole process on the first CPU (a 2005 cure for timers that
+        // drifted between cores): the graphics driver's, D3D9On12's, the VR runtime's and the sound's
+        // threads then all share one core with the game.
+        start.ArgumentList.Add(AllCpusArgument);
         // Diagnostic logging: rFactor's own trace at its most detailed level, in UserData\LOG\trace.txt (copied
         // into the log folder after the session, CopyGameTrace).
         if (request.TraceGame) start.ArgumentList.Add(TraceArgument);

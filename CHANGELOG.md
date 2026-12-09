@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: rFactor ran on a single CPU core. Unless started with `+fullproc`, it keeps its whole process on the first core, so the graphics driver, D3D9On12, the VR runtime and the sound all shared that core with the game. In VR this could hold the frame rate under the headset's and show as one core at 100%. The launcher now starts rFactor with `+fullproc`, and the renderer gives a game started without it every core.
+- Added: **VR resolution** on the VR page (50–150%, default 100%): the size of the eye images as a share of what the VR runtime asks for. SteamVR asks for larger images on faster graphics cards and on wide-angle headsets; when rFactor cannot keep up with the headset, a lower value gives it room.
+- Added, for reports of stutter: the renderer's log now says where rFactor's game thread was whenever it went more than 0.12 s without a frame, splits each VR frame's time into its parts (the game's 3D scene, its draw calls, waiting for the graphics card, the copy into the headset's images, SteamVR's calls), and once per session lists what on the PC can make frames cost more (Windows build, processor, power plan, graphics driver versions, a graphics debug layer left on, and the DLLs loaded into rFactor from outside Windows, such as overlays). The controller recentre button's line says how often its controller had to be opened again.
+
 ## 0.1.13 (Experimental)
 
 - Fixed: **Download and install** under Help / About did not install while any rFactor was running, even a copy in another folder, and the reason was shown below the visible part of the page. Only an rFactor running from the folder being updated holds the update back now, and what you start under Help / About (check, download and install, return to stable) scrolls its message into view.

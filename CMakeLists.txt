@@ -26,7 +26,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tools/generate_ex
 
 # The proxy must never import from d3d9.dll itself (it *is* d3d9.dll): no d3d9.lib.
 add_library(d3d9 SHARED src/proxy.cpp src/chase_camera.cpp src/host.cpp src/session_file.cpp src/early_watch.cpp src/crash_watch.cpp src/game_start.cpp src/d3dx_hooks.cpp src/d3d9_trace.cpp src/vr_screen.cpp
-    src/stereo.cpp src/window_focus.cpp src/resource_watch.cpp src/seat_panel.cpp src/seat_panel_paint.cpp src/input_filter.cpp src/pad_rumble.cpp src/video_mode.cpp
+    src/stereo.cpp src/window_focus.cpp src/resource_watch.cpp src/seat_panel.cpp src/seat_panel_paint.cpp src/input_filter.cpp src/pad_rumble.cpp src/video_mode.cpp src/perf_watch.cpp
   src/vtable_slots.c "${CMAKE_BINARY_DIR}/exports.def")
 target_include_directories(d3d9 PRIVATE src "${CMAKE_BINARY_DIR}")
 target_compile_definitions(d3d9 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

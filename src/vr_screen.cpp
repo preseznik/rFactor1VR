@@ -2,7 +2,9 @@
 #include "desktop_mirror.h"
 #include "seat_panel.h"
 #include <d3d12.h>
+#include <d3d12sdklayers.h>
 #include <d3d11_4.h>
+#include <d3d11sdklayers.h>
 #include <dxgi1_6.h>
 #include <d3d9on12.h>
 #include <d3dcompiler.h>
@@ -108,12 +110,34 @@ struct State {
     bool panelReady{}, panelFailed{}, panelAnchored{};
     XrPosef panelAnchor{{0, 0, 0, 1}, {0, 0, 0}};
     // Per-stage time over the current 600-frame window (QPC ticks): outside our hook (the game),
-    // copy + xrEndFrame, xrWaitFrame + xrBeginFrame + locate.
+    // copy + xrEndFrame, xrWaitFrame + xrBeginFrame + locate; and the parts of the last two (Stage).
     LONGLONG lastExit{}, outside{}, ending{}, waiting{};
+    LONGLONG stage[10]{};
 };
 // Never destroyed: at process exit d3d12/d3d11 and the runtime may already be gone, so releasing
 // these objects from a static destructor would crash. The OS reclaims everything.
 State& s = *new State;
+
+// The parts of a VR frame that the periodic report splits out (where the game thread waits, and for what).
+enum Stage { HudStage, GpuWait, Unwrap, Submit, ImageWait, Blits, Mirror, EndFrameCall, WaitFrameCall, StageCount };
+static_assert(StageCount <= sizeof(State::stage) / sizeof(LONGLONG));
+LONGLONG Ticks() {
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return now.QuadPart;
+}
+// Adds the time since `since` to the stage; returns now, the next stage's start.
+LONGLONG Lap(Stage stage, LONGLONG since) {
+    const LONGLONG now = Ticks();
+    s.stage[stage] += now - since;
+    return now;
+}
+struct StageTimer {
+    Stage stage;
+    LONGLONG start = Ticks();
+    explicit StageTimer(Stage which) : stage(which) {}
+    ~StageTimer() { Lap(stage, start); }
+};
 
 bool Check(XrResult result, const char* what) {
     if(XR_SUCCEEDED(result)) return true;
@@ -194,10 +218,20 @@ bool PrepareXr() {
     if(!Check(xrEnumerateViewConfigurationViews(s.instance, s.system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &count, configs),
               "stereo view configuration") || count != 2)
         return false;
-    s.eyeWidth = (std::min)(configs[0].recommendedImageRectWidth, kMaxDimension);
-    s.eyeHeight = (std::min)(configs[0].recommendedImageRectHeight, kMaxDimension);
-    Log("XR recommended eye size %ux%u (max %ux%u)", s.eyeWidth, s.eyeHeight, configs[0].maxImageRectWidth,
-        configs[0].maxImageRectHeight);
+    // RF1VR_EYE_PERCENT (the launcher's VR resolution): a share of the runtime's size, per side.
+    const unsigned percent = GetConfig().eyePercent;
+    const auto scaled = [percent](uint32_t recommended, uint32_t maximum) {
+        const uint32_t cap = (std::min)(maximum ? maximum : kMaxDimension, kMaxDimension);
+        if(percent == 100) return (std::min)(recommended, cap);
+        const uint32_t size = uint32_t(std::lround(double(recommended) * percent / 100.0)) & ~1u;
+        return (std::clamp)(size, (std::min)(256u, recommended), (std::max)(cap, (std::min)(256u, recommended)));
+    };
+    s.eyeWidth = scaled(configs[0].recommendedImageRectWidth, configs[0].maxImageRectWidth);
+    s.eyeHeight = scaled(configs[0].recommendedImageRectHeight, configs[0].maxImageRectHeight);
+    Log("XR recommended eye size %ux%u (max %ux%u)", configs[0].recommendedImageRectWidth, configs[0].recommendedImageRectHeight,
+        configs[0].maxImageRectWidth, configs[0].maxImageRectHeight);
+    if(s.eyeWidth != configs[0].recommendedImageRectWidth || s.eyeHeight != configs[0].recommendedImageRectHeight)
+        Log("XR eye size %ux%u (VR resolution %u%%)", s.eyeWidth, s.eyeHeight, percent);
     return s.eyeWidth && s.eyeHeight;
 }
 
@@ -238,6 +272,12 @@ bool PrepareDevices() {
                                   levels, 2, D3D11_SDK_VERSION, &device11, nullptr, &context11), "D3D11CreateDevice") ||
        !CheckHr(device11.As(&s.d3d11), "ID3D11Device5") || !CheckHr(context11.As(&s.context), "ID3D11DeviceContext4"))
         return false;
+    // A debug layer forced on (DirectX Control Panel, "Graphics Tools") slows every call on the game thread.
+    ComPtr<ID3D12InfoQueue> info12;
+    ComPtr<ID3D11Debug> debug11;
+    const bool debug12On = SUCCEEDED(s.d3d12.As(&info12)), debug11On = SUCCEEDED(device11.As(&debug11));
+    Log("VR devices: D3D12 debug layer %s, D3D11 debug layer %s%s", debug12On ? "ON" : "off", debug11On ? "ON" : "off",
+        debug12On || debug11On ? " (forced on outside rFactor 1 VR: every graphics call is slower)" : "");
     HANDLE fenceHandle{};
     if(!CheckHr(s.d3d12->CreateSharedHandle(s.fence12.Get(), nullptr, GENERIC_ALL, nullptr, &fenceHandle), "share fence"))
         return false;
@@ -493,9 +533,13 @@ void Blit(Plane& plane, uint32_t index) {
 // Copies the planes' D3D9 textures (already drawn) into their swapchains: one D3D12 command list
 // for all copies, one fence, then one D3D11 blit per plane. True if every plane got an image.
 bool CopyPlanes(Plane* const* planes, unsigned count) {
-    WaitForGpu(); // the allocator and the shared textures are reused every frame
+    {
+        const StageTimer timer(GpuWait);
+        WaitForGpu(); // the allocator and the shared textures are reused every frame
+    }
     ComPtr<ID3D12Resource> sources[3];
     if(count > std::size(sources)) return false;
+    LONGLONG stamp = Ticks();
     for(unsigned i = 0; i < count; ++i) {
         if(!CheckHr(s.on12->UnwrapUnderlyingResource(planes[i]->texture.Get(), s.queue.Get(), IID_PPV_ARGS(&sources[i])),
                     "unwrap plane texture")) {
@@ -504,6 +548,7 @@ bool CopyPlanes(Plane* const* planes, unsigned count) {
             return false;
         }
     }
+    stamp = Lap(Unwrap, stamp); // D3D9On12 submits the frame's work so far
     s.allocator->Reset();
     s.list->Reset(s.allocator.Get(), nullptr);
     for(unsigned i = 0; i < count; ++i) {
@@ -531,6 +576,7 @@ bool CopyPlanes(Plane* const* planes, unsigned count) {
     UINT64 value = s.fenceValue;
     ID3D12Fence* fences[] = {s.fence12.Get()};
     for(unsigned i = 0; i < count; ++i) s.on12->ReturnUnderlyingResource(planes[i]->texture.Get(), 1, &value, fences);
+    stamp = Lap(Submit, stamp);
 
     bool all = true, waited = false;
     for(unsigned i = 0; i < count; ++i) {
@@ -540,6 +586,7 @@ bool CopyPlanes(Plane* const* planes, unsigned count) {
         XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
         wait.timeout = 100'000'000;
         const bool ready = Check(xrWaitSwapchainImage(planes[i]->swapchain, &wait), "wait image");
+        stamp = Lap(ImageWait, stamp);
         if(ready) {
             if(!waited) s.context->Wait(s.fence11.Get(), value);
             waited = true;
@@ -547,6 +594,7 @@ bool CopyPlanes(Plane* const* planes, unsigned count) {
         }
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         Check(xrReleaseSwapchainImage(planes[i]->swapchain, &release), "release image");
+        stamp = Lap(Blits, stamp);
         all = all && ready;
     }
     return all;
@@ -917,10 +965,15 @@ void EndFrame(IDirect3DDevice9* device) {
     if(s.shouldRender && stereo) {
         // The back buffer holds only the HUD, drawn over transparent black after the eye pass.
         s.hud.hud = true;
+        const LONGLONG start = Ticks();
         const bool hud = StageBackBuffer(device, s.hud);
+        Lap(HudStage, start);
         Plane* planes[] = {&s.eyes[0], &s.eyes[1], &s.hud};
         const bool copied = CopyPlanes(planes, hud ? 3 : 2);
-        if(GetConfig().mirror && !s.failed) MirrorLeftEye(device);
+        if(GetConfig().mirror && !s.failed) {
+            const StageTimer timer(Mirror);
+            MirrorLeftEye(device);
+        }
         if(copied) {
             for(int i = 0; i < 2; ++i) {
                 projected[i].pose = s.views[i].pose;
@@ -967,6 +1020,7 @@ void EndFrame(IDirect3DDevice9* device) {
     end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     end.layerCount = layerCount;
     end.layers = layers;
+    const StageTimer timer(EndFrameCall);
     if(!Check(xrEndFrame(s.session, &end), "end frame")) Fail("xrEndFrame failed");
     s.frameBegun = false;
 }
@@ -974,7 +1028,10 @@ void EndFrame(IDirect3DDevice9* device) {
 void BeginFrame() {
     XrFrameWaitInfo waitInfo{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState state{XR_TYPE_FRAME_STATE};
-    if(!Check(xrWaitFrame(s.session, &waitInfo, &state), "wait frame")) { Fail("xrWaitFrame failed"); return; }
+    {
+        const StageTimer timer(WaitFrameCall);
+        if(!Check(xrWaitFrame(s.session, &waitInfo, &state), "wait frame")) { Fail("xrWaitFrame failed"); return; }
+    }
     XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
     if(!Check(xrBeginFrame(s.session, &beginInfo), "begin frame")) { Fail("xrBeginFrame failed"); return; }
     s.frameBegun = true;
@@ -1035,7 +1092,12 @@ void OnPresent(IDirect3DDevice9* device) noexcept {
         const double ms = 1000.0 / double(frequency.QuadPart) / 600.0;
         Log("VR: %u XR frames, %u submitted (%u stereo); per frame ms: game %.2f, copy+xrEndFrame %.2f, xrWaitFrame+begin %.2f",
             s.frames, s.copied, s.stereoFrames, s.outside * ms, s.ending * ms, s.waiting * ms);
+        const LONGLONG* t = s.stage;
+        Log("VR: per frame ms: HUD %.2f, GPU wait %.2f, unwrap %.2f, copy %.2f, swapchain waits %.2f, blits %.2f, desktop mirror %.2f, "
+            "xrEndFrame %.2f, xrWaitFrame %.2f", t[HudStage] * ms, t[GpuWait] * ms, t[Unwrap] * ms, t[Submit] * ms, t[ImageWait] * ms,
+            t[Blits] * ms, t[Mirror] * ms, t[EndFrameCall] * ms, t[WaitFrameCall] * ms);
         s.outside = s.ending = s.waiting = 0;
+        std::fill(std::begin(s.stage), std::end(s.stage), 0);
     }
 }
 

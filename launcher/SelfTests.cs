@@ -71,6 +71,7 @@ internal static class SelfTests
         Check(LauncherSettings.Load() is { DiagnosticLogging: true, TraceRFactor: true, CrashDump: false, FileOpenLog: true }, "the diagnostic switches are saved");
         File.Delete(LauncherSettings.SettingsPath);
         Check(GameSession.TraceArgument == "+trace=5", "Trace rFactor passes +trace=5");
+        Check(GameSession.AllCpusArgument == "+fullproc", "rFactor starts with +fullproc (all CPUs, not only the first)");
         Check(GameSession.IsCrashDumpName("rFactor-1234.dmp") && !GameSession.IsCrashDumpName("rFactor-.dmp") && !GameSession.IsCrashDumpName("rFactor-12a.dmp") &&
               !GameSession.IsCrashDumpName("rFactor.exe.1234.dmp") && !GameSession.IsCrashDumpName("other-1234.dmp"), "only the renderer's own dump names count as crash dumps");
 
@@ -519,6 +520,13 @@ internal static class SelfTests
             Check(vr.ProxyEnvironment is { } panel && panel["RF1VR_PANEL_KEYS"] == PanelKeys.Default && panel["RF1VR_PANEL_WHEEL"] == "0" &&
                   panel["RF1VR_SEAT_FOR"] == SeatPanelTarget.Text("All cars of " + item.Label) && vr.SeatPanel?.SeatKey == ModPresets.ModKey(item.File),
                 $"{item.Label}: a VR launch gives the seat panel its keys and what it saves for");
+            Check(vr.ProxyEnvironment?["RF1VR_EYE_PERCENT"] == "100" &&
+                  LaunchPlan.Request(game, profile ?? "Player", true, content, item.File, car.Path, track.Path, new Choices(VrResolutionPercent: 75), [], driving: new DrivingControls())
+                      .ProxyEnvironment?["RF1VR_EYE_PERCENT"] == "75" &&
+                  LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path, new Choices(), [], driving: new DrivingControls())
+                      .ProxyEnvironment?.ContainsKey("RF1VR_EYE_PERCENT") != true &&
+                  new Choices(VrResolutionPercent: 49) is { Valid: false } && new Choices(VrResolutionPercent: 151) is { Valid: false },
+                $"{item.Label}: a VR launch carries the VR resolution (50-150%)");
             Check(vr.PadRumble == Choices.DefaultPadRumble && vr.PadEngine == Choices.DefaultPadEngine && vr.PadBraking == Choices.DefaultPadBraking &&
                   LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path, new Choices(PadRumble: 0), [], driving: new DrivingControls()).PadRumble == 0 &&
                   LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path, new Choices(PadEngine: 0, PadBraking: 25), [], driving: new DrivingControls()) is { PadEngine: 0, PadBraking: 25 },

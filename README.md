@@ -87,6 +87,9 @@ of the same names.
   values on the VR tab, otherwise for all cars of the mod. While the panel is open rFactor sees
   neither its keys nor the Xbox controller's buttons.
 - **VR → Headset → VR runtime** picks this PC's default 32-bit OpenXR runtime, VDXR or SteamVR.
+- **VR → Headset → VR resolution** sizes the eye images as a share of what the runtime asks for
+  (100% by default). SteamVR asks for larger images on faster graphics cards and wide-angle headsets;
+  if the headset stutters because rFactor cannot keep up, try 80%.
 
 ## Controls
 

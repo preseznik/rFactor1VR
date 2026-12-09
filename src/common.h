@@ -51,6 +51,7 @@ struct Config {
     unsigned steerAxis{};
     float steerGain{1.f};  // RF1VR_STEER_INPUT={instance GUID},axis index,linear gain
     float nearClip{0.01f};  // RF1VR_NEAR_CM (default 1, 1..50): VR cockpit near plane, capped at the game's own distance
+    unsigned eyePercent{100}; // RF1VR_EYE_PERCENT (50..150, default 100): VR eye images at this share of the runtime's size, per side
     unsigned recenterKey{}; // RF1VR_RECENTER_KEY: virtual-key code that recentres (default VK_DELETE, 0 = none)
     unsigned recenterMods{1}; // RF1VR_RECENTER_MODS: modifiers held with it, exactly: Ctrl 1, Alt 2, Shift 4 (default Ctrl)
     wchar_t recenterEvent[64]{}; // RF1VR_RECENTER_EVENT: a named event the launcher signals for its controller button
@@ -118,6 +119,10 @@ void InstallD3DXHooks() noexcept;       // d3dx_hooks.cpp
 void InstallGameClose() noexcept;       // window_focus.cpp (Alt+F4 / X quit through the game's own shutdown)
 void WatchGameWindow(HWND window) noexcept; // window_focus.cpp (subclass the game window: closing, keepActive)
 HWND GameWindow() noexcept;             // window_focus.cpp: the game window (the device's focus window), or null
+void StallWatchPresent() noexcept;      // perf_watch.cpp (render thread, every present): samples the game thread when it stalls
+void LogSystemReport() noexcept;        // perf_watch.cpp: once, what on this PC makes frames cost more
+void WidenAffinity() noexcept;          // perf_watch.cpp: every CPU for a game started without +fullproc
+void AddSceneTicks(LONGLONG ticks) noexcept; // d3d9_trace.cpp: time in Scene::Render this frame (stereo.cpp)
 void WatchDirect3D(IDirect3D9* d3d) noexcept;            // resource_watch.cpp: CheckDeviceFormat answers
 void WatchDeviceResources(IDirect3DDevice9* device) noexcept; // resource_watch.cpp: failed Create* calls
 void WatchD3DXTextures() noexcept;                       // resource_watch.cpp: failed D3DX texture loads

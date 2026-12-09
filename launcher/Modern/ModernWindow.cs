@@ -72,6 +72,7 @@ internal sealed partial class ModernWindow : Window
     private readonly ComboBox presetMirrors = Ui.Combo("PresetMirrors");
     private readonly TextButton resetPreset = Ui.Button("Reset to defaults", "ResetPreset");
     private readonly NumberBox cockpitNear = Ui.Number("CockpitNear", 1, 10);
+    private readonly NumberBox vrResolution = Ui.Number("VrResolution", Choices.MinVrResolution, Choices.MaxVrResolution);
     private bool loadingPreset;
     private readonly HashSet<string> presetEdits = new(StringComparer.OrdinalIgnoreCase); // keys changed here since the last save
     private DateTime presetsWritten = PresetsWriteTime();
@@ -412,6 +413,9 @@ internal sealed partial class ModernWindow : Window
         Field(page, "VR runtime", runtime);
         page.Add(runtimeSummary);
         runtime.SelectionChanged += (_, _) => runtimeSummary.Text = OpenXrRuntimes.Describe(Ui.Selected(runtime) ?? OpenXrRuntimes.Default);
+        vrResolution.Increment = 5;
+        Field(page, "VR resolution (%)", vrResolution);
+        Ui.Tip(vrResolution, "The size of the eye images, as a share of what your VR runtime asks for (per side: 80% is about two thirds of the pixels). Lower it when rFactor cannot keep up with the headset. 100% uses the runtime's own size, which already follows its resolution setting (SteamVR's, for one).");
 
         Section(page, "In the cockpit");
         Field(page, "Cockpit near clip (cm)", cockpitNear);
@@ -530,6 +534,7 @@ internal sealed partial class ModernWindow : Window
             Ui.SelectValue(mirrors, choices.Mirrors.ToString());
             comfort.Checked = choices.VrComfort;
             cockpitNear.Value = choices.CockpitNearCm;
+            vrResolution.Value = choices.VrResolutionPercent;
             desktopMirror.Checked = choices.DesktopMirror;
             mirrorsOnce.Checked = choices.MirrorsOnce;
             shadowsOnce.Checked = choices.ShadowsOnce;
@@ -565,6 +570,7 @@ internal sealed partial class ModernWindow : Window
             Mirrors = int.TryParse(Ui.Selected(mirrors), out var mirror) ? mirror : 1,
             VrComfort = comfort.Checked,
             CockpitNearCm = cockpitNear.Value,
+            VrResolutionPercent = vrResolution.Value,
             DesktopMirror = desktopMirror.Checked,
             MirrorsOnce = mirrorsOnce.Checked,
             ShadowsOnce = shadowsOnce.Checked,
