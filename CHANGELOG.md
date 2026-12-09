@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.12 (Experimental)
 
 - Fixed: **Download and install** under Help / About started Setup but left the Modern window open, so Setup said rFactor 1 VR was still running and could not go on. The launcher now closes once Setup has started, in both interfaces, and Setup gives it a few seconds to close before asking. Updating from 0.1.11 or earlier still needs the launcher closed by hand when Setup asks: close its window, then click **OK**.
 
