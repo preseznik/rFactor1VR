@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- **rFactor 1.255 from 2007, not only Steam's.** The mod now also runs with rFactor 1.255 as released in 2007 (boxed and download copies updated to 1.255), not only with the Steam version, which is a 2015 rebuild of it. VR, the launcher's display settings, skipping the intro, starting on the track, closing the window with the session's results and replay, the swingman chase camera and controller rumble all work with it. That build needs no Steam: the launcher no longer asks for Steam to be running when it starts it. Its controls read only the first three controllers and their first 32 buttons; a launcher binding past those keeps the profile's own, with a note.
+- **rFactor 1.255 from 2007, not only Steam's.** rFactor 1 VR now also works with rFactor 1.255 as ISI released it in 2007, the 1.255 update for copies bought outside Steam. Until now it worked only with the Steam version, a 2015 rebuild of the same game. VR, the launcher's display settings, skipping the intro videos, starting straight on the track, closing the window with the session's results and replay kept, and controller rumble all work with it.
+  - Run Setup and choose that rFactor folder. The launcher lists the rFactor folder it is installed in by itself, next to the Steam copy if you have one.
+  - This version needs no Steam: the launcher no longer asks for Steam to be running when it starts it.
+  - It reads only the first three controllers (JOY1 to JOY3) and their first 32 buttons. A control you bind in the launcher beyond those is not written; the profile keeps its own binding, and the launcher says so.
+  - If your rFactor.exe is another version, the launcher names the versions it supports, and rFactor runs as usual without VR.
 
 ## 0.1.9 (Experimental)
 

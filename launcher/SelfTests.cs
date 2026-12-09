@@ -176,6 +176,11 @@ internal static class SelfTests
         var mixed = Directory.CreateDirectory(Path.Combine(parent, "Steam Library", "rFactor")).FullName;
         Check(Installations.DiskCase(mixed.ToLowerInvariant()) == mixed, "a folder is spelled as on disk, whatever case it was given in");
         if (steam is not null) Check(steam == Installations.DiskCase(steam), "the Steam folder is spelled as on disk");
+        Check(Installations.Home() is null, "a launcher outside an rFactor folder has no folder of its own to list");
+        Check(string.Join("|", Installations.Listed(@"C:\Steam\rFactor", @"D:\rFactor", [@"d:\RFACTOR", @"E:\rF"])) == @"C:\Steam\rFactor|D:\rFactor|E:\rF",
+            "Steam's copy, then the launcher's own rFactor folder, then added folders, each once");
+        Check(string.Join("|", Installations.Listed(null, @"D:\rFactor", [])) == @"D:\rFactor", "without Steam, the launcher's own rFactor folder is listed");
+        Check(string.Join("|", Installations.Listed(@"C:\Steam\rFactor", @"c:\steam\RFACTOR", [])) == @"C:\Steam\rFactor", "installed in Steam's copy, it is listed once");
         if (steam is not null && Installations.Profiles(steam).FirstOrDefault() is { } profile)
         {
             var real = File.ReadAllBytes(Installations.PlayerFilePath(steam, profile));

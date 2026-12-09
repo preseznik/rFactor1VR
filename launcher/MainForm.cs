@@ -27,6 +27,7 @@ internal sealed partial class MainForm : LauncherForm
     private Choices choices = LauncherSettings.Load();
     private List<ModPreset> presets = ModPresets.Load();
     private readonly string? steamFolder = SelfTesting ? null : Installations.FindSteam();
+    private readonly string? homeFolder = SelfTesting ? null : Installations.Home();
 
     private readonly SelectableStatusText state = new() { Name = "State" };
     private readonly SelectableStatusText notice = new() { Name = "Notice" };
@@ -371,14 +372,15 @@ internal sealed partial class MainForm : LauncherForm
 
     private void FillInstalls()
     {
-        var folders = new List<string>();
-        if (steamFolder is not null) folders.Add(steamFolder);
-        folders.AddRange(choices.Added.Where(f => !folders.Contains(f, StringComparer.OrdinalIgnoreCase)));
         install.Items.Clear();
-        foreach (var folder in folders) install.Items.Add(new Option(folder, Installations.Label(folder, steamFolder)));
+        foreach (var folder in Installations.Listed(steamFolder, homeFolder, choices.Added)) install.Items.Add(new Option(folder, Installations.Label(folder, steamFolder)));
         if (!SelectValue(install, choices.SelectedInstall ?? "") && install.Items.Count > 0) install.SelectedIndex = 0;
-        removeInstall.Enabled = SelectedInstall() is { } selected && !selected.Equals(steamFolder, StringComparison.OrdinalIgnoreCase);
+        removeInstall.Enabled = SelectedInstall() is { } selected && !AlwaysListed(selected);
     }
+
+    // Steam's copy and the launcher's own rFactor folder are listed without being added, and stay.
+    private bool AlwaysListed(string folder) =>
+        folder.Equals(steamFolder, StringComparison.OrdinalIgnoreCase) || folder.Equals(homeFolder, StringComparison.OrdinalIgnoreCase);
 
     private void AddInstall()
     {
@@ -386,7 +388,7 @@ internal sealed partial class MainForm : LauncherForm
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         var folder = Installations.Normalize(dialog.SelectedPath);
         if (Installations.Problem(folder) is { } problem) { notice.Text = problem; return; }
-        if (!choices.Added.Contains(folder, StringComparer.OrdinalIgnoreCase) && !folder.Equals(steamFolder, StringComparison.OrdinalIgnoreCase))
+        if (!choices.Added.Contains(folder, StringComparer.OrdinalIgnoreCase) && !AlwaysListed(folder))
             choices = choices with { AddedInstalls = [.. choices.Added, folder] };
         choices = choices with { SelectedInstall = folder };
         filling = true;
@@ -396,7 +398,7 @@ internal sealed partial class MainForm : LauncherForm
 
     private void RemoveInstall()
     {
-        if (SelectedInstall() is not { } folder || folder.Equals(steamFolder, StringComparison.OrdinalIgnoreCase)) return;
+        if (SelectedInstall() is not { } folder || AlwaysListed(folder)) return;
         if (GameSession.Pending(folder)) { notice.Text = "Restore the original files of that folder first (a session is active or was interrupted)."; return; }
         choices = choices with
         {
@@ -416,7 +418,7 @@ internal sealed partial class MainForm : LauncherForm
         var game = SelectedInstall();
         try { LoadVideo(game); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { LoadVideo(null); }
-        removeInstall.Enabled = game is not null && !game.Equals(steamFolder, StringComparison.OrdinalIgnoreCase);
+        removeInstall.Enabled = game is not null && !AlwaysListed(game);
         content = null;
         ResetContentCheck();
         ShowChampionship(); // track and car names come with the content

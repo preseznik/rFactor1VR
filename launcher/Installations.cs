@@ -105,6 +105,20 @@ internal static partial class Installations
         return null;
     }
 
+    // The rFactor folder this launcher is installed in (<rFactor>\rFactor1VR), if any: a copy from 2007
+    // is found nowhere else.
+    public static string? Home() => Updates.InstallFolder(null) is { } folder ? Normalize(folder) : null;
+
+    // The folders the launcher lists: Steam's copy, its own rFactor folder (Home), then those added with
+    // Add folder…, each once.
+    public static List<string> Listed(string? steam, string? home, IEnumerable<string> added)
+    {
+        var folders = new List<string>();
+        foreach (var folder in new[] { steam, home }.Concat(added))
+            if (folder is not null && !folders.Contains(folder, StringComparer.OrdinalIgnoreCase)) folders.Add(folder);
+        return folders;
+    }
+
     public static string Label(string folder, string? steam) =>
         steam is not null && folder.Equals(steam, StringComparison.OrdinalIgnoreCase) ? $"Steam: {folder}" : folder;
 
