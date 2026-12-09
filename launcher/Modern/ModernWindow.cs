@@ -1084,6 +1084,7 @@ internal sealed partial class ModernWindow : Window
         using var about = new AboutForm(SelectedInstall(), supervisor is not { HasExited: false } && !SelfTesting);
         about.UpdateAvailable += ShowUpdate; // each check there: a newer release, or none
         about.ShowDialog(new FormsOwner(this));
+        if (about.InstallerStarted) Close(); // the installer waits for the launcher to end
     }
 
     // The title bar's update button, beside Help / About: shown while a newer release is known.

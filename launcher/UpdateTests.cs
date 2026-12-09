@@ -43,7 +43,7 @@ internal static class UpdateTests
         File.WriteAllBytes(downloaded, new byte[1234]);
         var zeros = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(new byte[1234]));
         var command = Updates.InstallerCommand(downloaded, stable!.Installer! with { Sha256 = zeros }, output);
-        check(command.ArgumentList.SequenceEqual(["/DIR=" + Path.GetFullPath(output), "/NORESTART"]), "installer runs into the rFactor folder");
+        check(command.ArgumentList.SequenceEqual(["/DIR=" + Path.GetFullPath(output), "/NORESTART", "/FROMLAUNCHER"]), "installer runs into the rFactor folder and waits for the launcher to close");
         check(Throws(() => Updates.InstallerCommand(downloaded, stable.Installer!, output)), "a changed installer is refused");
 
         // Cleanup: installers of this version or older, and abandoned partial downloads.

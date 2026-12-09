@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: **Download and install** under Help / About started Setup but left the Modern window open, so Setup said rFactor 1 VR was still running and could not go on. The launcher now closes once Setup has started, in both interfaces, and Setup gives it a few seconds to close before asking. Updating from 0.1.11 or earlier still needs the launcher closed by hand when Setup asks: close its window, then click **OK**.
+
 ## 0.1.11 (Experimental)
 
 - Fixed: car previews captured from the rFactor showroom cut off the roof of most saloon and rally cars. A capture now starts higher in the showroom picture, just under rFactor's money buttons, and the Quick drive card keeps the top of a car picture when it has to trim it. Previews captured before keep the old picture: **⋯ → Capture from rFactor showroom** on the Quick drive car card captures one again.

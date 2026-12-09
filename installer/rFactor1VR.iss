@@ -40,7 +40,8 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=no
-AppMutex={#RunningMutex}
+; No AppMutex: InitializeSetup checks the running mutex itself, after giving the launcher that started
+; an update (/FROMLAUNCHER) time to close.
 SetupLogging=yes
 SetupIconFile=..\launcher\assets\logo.ico
 InfoAfterFile={#ReleaseNotes}
@@ -74,6 +75,31 @@ function DefaultGameDir(Param: String): String;
 begin
   if SuggestedGame <> '' then Result := SuggestedGame
   else Result := ExpandConstant('{commonpf32}\Steam\steamapps\common\rFactor');
+end;
+
+// The launcher starts Setup for an update with /FROMLAUNCHER and then closes: wait up to 15 seconds
+// for it. Then, as AppMutex would, ask for rFactor 1 VR to be closed until it is, or Setup is cancelled.
+function InitializeSetup(): Boolean;
+var
+  I: Integer;
+  FromLauncher: Boolean;
+begin
+  Result := True;
+  FromLauncher := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/FROMLAUNCHER') = 0 then FromLauncher := True;
+  if FromLauncher then
+    for I := 1 to 60 do
+    begin
+      if not CheckForMutexes('{#RunningMutex}') then break;
+      Sleep(250);
+    end;
+  while CheckForMutexes('{#RunningMutex}') do
+    if SuppressibleMsgBox('rFactor 1 VR is running. Close it, then click OK to continue, or Cancel to exit Setup.', mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then
+    begin
+      Result := False;
+      exit;
+    end;
 end;
 
 procedure InitializeWizard();

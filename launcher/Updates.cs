@@ -189,8 +189,9 @@ internal sealed class Updates(HttpClient http)
         using var stream = File.OpenRead(path);
         if (stream.Length != asset.Size || Convert.ToHexStringLower(SHA256.HashData(stream)) != asset.Sha256) throw new IOException("Installer changed after download.");
         // Inno Setup: install into this rFactor folder; launcher settings live in %LOCALAPPDATA% and are kept.
+        // /FROMLAUNCHER: give this launcher a few seconds to close before asking for it to be closed.
         var command = new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path)! };
-        command.ArgumentList.Add("/DIR=" + Path.GetFullPath(gameFolder)); command.ArgumentList.Add("/NORESTART");
+        command.ArgumentList.Add("/DIR=" + Path.GetFullPath(gameFolder)); command.ArgumentList.Add("/NORESTART"); command.ArgumentList.Add("/FROMLAUNCHER");
         return command;
     }
     public static void Install(string path, ReleaseInstaller asset, string? gameFolder)
@@ -240,6 +241,9 @@ internal sealed class UpdatesPanel : UserControl
     private AppRelease? release;
     private bool sessionIdle, initializing, returningStable;
     public event Action<AppRelease?>? UpdateAvailable;
+    // The installer is running and replaces the launcher: the window that shows this panel closes,
+    // and the launcher with it (AboutForm.InstallerStarted).
+    public event Action? InstallerStarted;
     public AppRelease? AvailableUpdate => returningStable ? null : release;
 
     public UpdatesPanel(string? gameFolder, Func<bool, CancellationToken, Task<AppRelease?>>? releaseCheck = null)
@@ -336,8 +340,10 @@ internal sealed class UpdatesPanel : UserControl
             if (returningStable) new UpdatePreferences(previous.CheckAtStartup, false).Save();
             try { Updates.Install(file, asset, gameFolder); }
             catch { if (returningStable) previous.Save(); throw; }
-            // The installer replaces the launcher; closing it releases its files (the installer waits for it).
-            Application.Exit();
+            // The installer replaces the launcher; closing it releases its files and its running mutex
+            // (Program.RunningMutex), which the installer waits for. Application.Exit would not close the
+            // Modern window, which is WPF: each window closes itself instead.
+            InstallerStarted?.Invoke();
         }
         catch (OperationCanceledException) { if (!IsDisposed) status.Text = "Download cancelled."; }
         catch (Exception ex) when (ex is IOException or HttpRequestException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -357,6 +363,8 @@ internal sealed class AboutForm : LauncherForm
     private readonly UpdatesPanel updates;
     public AppRelease? AvailableUpdate => updates.AvailableUpdate;
     public event Action<AppRelease?>? UpdateAvailable { add => updates.UpdateAvailable += value; remove => updates.UpdateAvailable -= value; }
+    // An update's installer was started: the dialog has closed, and its owner closes the launcher.
+    public bool InstallerStarted { get; private set; }
 
     public AboutForm(string? gameFolder, bool sessionIdle, Func<bool, CancellationToken, Task<AppRelease?>>? releaseCheck = null, bool checkNow = true)
     {
@@ -396,6 +404,7 @@ internal sealed class AboutForm : LauncherForm
         Link("Releases", Branding.Repository + "/releases");
         content.Controls.Add(links);
         updates = new UpdatesPanel(gameFolder, releaseCheck); content.Controls.Add(updates);
+        updates.InstallerStarted += () => { InstallerStarted = true; Close(); };
         updates.SetIdle(sessionIdle);
         Shown += async (_, _) => await updates.Start(forceCheck: checkNow);
 

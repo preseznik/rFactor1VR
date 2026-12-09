@@ -844,6 +844,7 @@ internal sealed partial class MainForm : LauncherForm
         using var about = new AboutForm(SelectedInstall(), supervisor is not { HasExited: false } && !SelfTesting);
         about.UpdateAvailable += ShowUpdate; // each check there: a newer release, or none
         about.ShowDialog(this);
+        if (about.InstallerStarted) Close(); // the installer waits for the launcher to end
     }
 
     // The header's update button, beside Help / About: shown while a newer release is known.
