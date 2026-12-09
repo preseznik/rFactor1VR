@@ -2,7 +2,8 @@
 #include <MinHook.h>
 #include <cstring>
 
-// Session start-up for the launcher (Steam 1.255 only, every address byte-checked first):
+// Session start-up for the launcher (every address byte-checked first; those below are Steam 1.255's,
+// each build's are in kGame):
 //  - RF1VR_SKIP_INTRO=1: no intro videos. The menu loader (0x527350) plays MovieFiles\ISILogo.bik,
 //    the mod's own movie and PreGame.bik only while the byte 0x85EF42 is set (1 in the exe), then
 //    clears it; the profile's Play Movies setting is not consulted. Cleared before the first menu.
@@ -22,11 +23,45 @@
 namespace rf1vr {
 namespace {
 
-constexpr uintptr_t movieFlag = 0x85EF42;
-constexpr uintptr_t idleTick = 0x5EB1E0, pageName = 0x528620, raceStart = 0x4CBC10, raceStartThis = 0xB05EF1;
-constexpr uintptr_t pages = 0xB06630, gameState = 0x779A0C, monitorUp = 0x855E40, dropRequests = 0x855E4C,
-                    request = 0x85F3D8, gameModeSetting = 0x876880, gameModeMin = 0x876888, gameModeMax = 0x87688C,
-                    leaveMenus = 0x855E49;
+struct Game {
+    uintptr_t movieFlag;
+    build::Site movieTest, movieClear;   // the menu loader's test and clear of the movie flag
+    build::Site idleTick, raceStart, pageName;
+    build::Site leave, launchMode, launchLeave; // the menu loop's leave test, the auto-launch's mode and leave writes
+    uintptr_t raceStartThis, pages, dropRequests, request, gameModeSetting, gameModeMin, gameModeMax, leaveMenus;
+};
+constexpr Game kGame[build::Count] = {
+    { // Steam 1.255
+        .movieFlag = 0x85EF42,
+        .movieTest = {0x5273F5, "80 3D 42 EF 85 00 00"},  // cmp byte ptr [85EF42h],0
+        .movieClear = {0x52754C, "C6 05 42 EF 85 00 00"}, // mov byte ptr [85EF42h],0
+        .idleTick = {0x5EB1E0, "83 EC 18 56 8B F1 8B 06 83 78 20 00"},
+        .raceStart = {0x4CBC10, "53 6A 00 6A 00 E8 36 F0 FF FF A1 80 68 87 00"}, // ... mov eax,[876880h]
+        .pageName = {0x528620, "8B 41 18 85 C0 74 18"},
+        .leave = {0x4CB2CF, "80 7E 11 00"},                       // cmp byte ptr [esi+11h],0 (after the tick)
+        .launchMode = {0x5EB066, "C7 05 80 68 87 00 02 00 00 00"}, // mov [876880h],2
+        .launchLeave = {0x5EB089, "88 1D 49 5E 85 00"},           // mov [855E49h],bl
+        .raceStartThis = 0xB05EF1, .pages = 0xB06630, .dropRequests = 0x855E4C, .request = 0x85F3D8,
+        .gameModeSetting = 0x876880, .gameModeMin = 0x876888, .gameModeMax = 0x87688C, .leaveMenus = 0x855E49,
+    },
+    { // 1.255 (2007): the UI object (0xA7728C) has its leave flag at +0x12, not +0x11, and the
+      // auto-launch sets the game mode through its object's clamping setter (the object 0x714394:
+      // +0x14 the mode, +0x1C and +0x20 its bounds, as in Steam's 0x87686C)
+        .movieFlag = 0x6FD230,
+        .movieTest = {0x4F3069, "80 3D 30 D2 6F 00 00"},  // cmp byte ptr [6FD230h],0
+        .movieClear = {0x4F31A6, "C6 05 30 D2 6F 00 00"}, // mov byte ptr [6FD230h],0
+        .idleTick = {0x59AC20, "83 EC 18 56 8B F1 8B 06 83 78 20 00"},
+        .raceStart = {0x4A6C00, "6A 00 6A 00 E8 D7 F1 FF FF A1 A8 43 71 00"}, // ... mov eax,[7143A8h]
+        .pageName = {0x4F3D80, "8B 41 18 85 C0 74 18"},
+        .leave = {0x4A6417, "80 7E 12 00"},                                  // cmp byte ptr [esi+12h],0
+        .launchMode = {0x59AAC7, "B9 94 43 71 00 C7 44 24 0C 02 00 00 00"}, // mov ecx,714394h; mov [esp+0Ch],2
+        .launchLeave = {0x59AAE1, "88 1D 9E 72 A7 00"},                      // mov [0A7729Eh],bl
+        .raceStartThis = 0xA77271, .pages = 0xA779D8, .dropRequests = 0xA772A1, .request = 0x6FD6C8,
+        .gameModeSetting = 0x7143A8, .gameModeMin = 0x7143B0, .gameModeMax = 0x7143B4, .leaveMenus = 0xA7729E,
+    },
+};
+const Game* game{};
+const build::Globals* globals{};
 
 using IdleTickFn = void(__fastcall*)(void*, void*);
 using PageNameFn = const char*(__fastcall*)(void*, void*);
@@ -38,14 +73,10 @@ volatile Stage stage = Stage::Off;
 ULONGLONG menuSince = 0, startedAt = 0, readySince = 0, postedAt = 0;
 int posts = 0;
 
-bool Matches(uintptr_t address, const BYTE* expect, size_t size) {
-    return memcmp(reinterpret_cast<const void*>(address), expect, size) == 0;
-}
-
 bool OnMainMenu() {
-    void* manager = *reinterpret_cast<void* const*>(pages);
-    if(!manager || *reinterpret_cast<const int*>(gameState) != 2) return false;
-    const char* name = reinterpret_cast<PageNameFn>(pageName)(manager, nullptr);
+    void* manager = *reinterpret_cast<void* const*>(game->pages);
+    if(!manager || *reinterpret_cast<const int*>(globals->gameState) != 2) return false;
+    const char* name = reinterpret_cast<PageNameFn>(game->pageName.at)(manager, nullptr);
     return name && _stricmp(name, "MAIN MENU") == 0;
 }
 
@@ -60,43 +91,37 @@ void __fastcall HookIdleTick(void* self, void* edx) {
     if(now - menuSince < 2000) return;
     stage = Stage::Loading;
     startedAt = now;
-    auto& mode = *reinterpret_cast<volatile int*>(gameModeSetting);
-    const int was = mode, low = *reinterpret_cast<const int*>(gameModeMin), high = *reinterpret_cast<const int*>(gameModeMax);
+    auto& mode = *reinterpret_cast<volatile int*>(game->gameModeSetting);
+    const int was = mode, low = *reinterpret_cast<const int*>(game->gameModeMin), high = *reinterpret_cast<const int*>(game->gameModeMax);
     const int wanted = int(GetConfig().startMode);
     mode = wanted < low ? low : wanted > high ? high : wanted;
-    *reinterpret_cast<volatile BYTE*>(leaveMenus) = 1;
+    *reinterpret_cast<volatile BYTE*>(game->leaveMenus) = 1;
     Log("start on track: game mode %d -> %d (%s; allowed %d..%d), starting", was, mode, wanted == 1 ? "practice" : "quick race", low, high);
     LogFlush();
-    reinterpret_cast<RaceStartFn>(raceStart)(reinterpret_cast<void*>(raceStartThis), nullptr);
+    reinterpret_cast<RaceStartFn>(game->raceStart.at)(reinterpret_cast<void*>(game->raceStartThis), nullptr);
 }
 
 } // namespace
 
 void InstallGameStart() noexcept {
     const Config& config = GetConfig();
-    if(!GetHost().supported || (!config.skipIntro && !config.startMode)) return;
+    game = ForBuild(kGame);
+    globals = ForBuild(build::kGlobals);
+    if(!game || (!config.skipIntro && !config.startMode)) return;
     if(config.skipIntro) {
-        static const BYTE test[] = {0x80, 0x3D, 0x42, 0xEF, 0x85, 0x00, 0x00};  // cmp byte ptr [85EF42h],0
-        static const BYTE clear[] = {0xC6, 0x05, 0x42, 0xEF, 0x85, 0x00, 0x00}; // mov byte ptr [85EF42h],0
-        if(Matches(0x5273F5, test, sizeof test) && Matches(0x52754C, clear, sizeof clear)) {
-            *reinterpret_cast<volatile BYTE*>(movieFlag) = 0;
+        const build::Site movie[] = {game->movieTest, game->movieClear};
+        if(build::MatchesAll("skip intro", movie)) {
+            *reinterpret_cast<volatile BYTE*>(game->movieFlag) = 0;
             Log("skip intro: intro videos off");
         } else {
             Log("skip intro: the menu loader is not the expected code; intro videos stay on");
         }
     }
     if(config.startMode) {
-        static const BYTE tick[] = {0x83, 0xEC, 0x18, 0x56, 0x8B, 0xF1, 0x8B, 0x06, 0x83, 0x78, 0x20, 0x00};
-        static const BYTE start[] = {0x53, 0x6A, 0x00, 0x6A, 0x00, 0xE8, 0x36, 0xF0, 0xFF, 0xFF, 0xA1, 0x80, 0x68, 0x87, 0x00}; // ... mov eax,[876880h]
-        static const BYTE name[] = {0x8B, 0x41, 0x18, 0x85, 0xC0, 0x74, 0x18};
-        static const BYTE leave[] = {0x80, 0x7E, 0x11, 0x00}; // 0x4CB2CF: cmp byte ptr [esi+11h],0 (after the tick)
-        static const BYTE launchMode[] = {0xC7, 0x05, 0x80, 0x68, 0x87, 0x00, 0x02, 0x00, 0x00, 0x00}; // 0x5EB066: mov [876880h],2
-        static const BYTE launchLeave[] = {0x88, 0x1D, 0x49, 0x5E, 0x85, 0x00};                         // 0x5EB089: mov [855E49h],bl
         MH_STATUS status = MH_ERROR_UNSUPPORTED_FUNCTION;
-        if(Matches(idleTick, tick, sizeof tick) && Matches(raceStart, start, sizeof start) && Matches(pageName, name, sizeof name) &&
-           Matches(0x4CB2CF, leave, sizeof leave) && Matches(0x5EB066, launchMode, sizeof launchMode) &&
-           Matches(0x5EB089, launchLeave, sizeof launchLeave)) {
-            const auto target = reinterpret_cast<void*>(idleTick);
+        const build::Site start[] = {game->idleTick, game->raceStart, game->pageName, game->leave, game->launchMode, game->launchLeave};
+        if(globals->gameState && build::MatchesAll("start on track", start)) {
+            const auto target = reinterpret_cast<void*>(game->idleTick.at);
             status = MH_CreateHook(target, reinterpret_cast<void*>(&HookIdleTick), reinterpret_cast<void**>(&realIdleTick));
             if(status == MH_OK) status = MH_EnableHook(target);
         }
@@ -112,10 +137,10 @@ void GameStartTick() noexcept {
     const Stage now = stage;
     if(now != Stage::Loading && now != Stage::ToCar) return;
     const ULONGLONG time = GetTickCount64();
-    auto& pending = *reinterpret_cast<volatile int*>(request);
-    const int state = *reinterpret_cast<const int*>(gameState);
-    const bool atMonitor = *reinterpret_cast<const BYTE*>(monitorUp) != 0;
-    const bool dropping = *reinterpret_cast<const BYTE*>(dropRequests) != 0;
+    auto& pending = *reinterpret_cast<volatile int*>(game->request);
+    const int state = *reinterpret_cast<const int*>(globals->gameState);
+    const bool atMonitor = *reinterpret_cast<const BYTE*>(globals->monitorUp) != 0;
+    const bool dropping = *reinterpret_cast<const BYTE*>(game->dropRequests) != 0;
     if(now == Stage::Loading) {
         if(state != 5 || !atMonitor || dropping || (pending != -1 && pending != 0)) {
             readySince = 0;
@@ -132,7 +157,7 @@ void GameStartTick() noexcept {
         ++posts;
         stage = Stage::ToCar;
         Log("start on track: at the monitor %.1f s after the start (game mode %d); to the car (try %d)",
-            double(time - startedAt) / 1000, *reinterpret_cast<const int*>(gameModeSetting), posts);
+            double(time - startedAt) / 1000, *reinterpret_cast<const int*>(game->gameModeSetting), posts);
         LogFlush();
         return;
     }
@@ -152,8 +177,11 @@ void GameStartTick() noexcept {
 }
 
 bool ShowroomPreviewReady() noexcept {
-    static const BYTE name[] = {0x8B, 0x41, 0x18, 0x85, 0xC0, 0x74, 0x18};
-    static const bool supported = GetHost().supported && Matches(pageName, name, sizeof name);
+    static const bool supported = [] {
+        game = ForBuild(kGame);
+        globals = ForBuild(build::kGlobals);
+        return game && globals->gameState && build::Matches(game->pageName);
+    }();
     static ULONGLONG since = 0;
     static bool requested = false;
     if(!supported || requested) return false;

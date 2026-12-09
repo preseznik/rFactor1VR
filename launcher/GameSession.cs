@@ -177,7 +177,7 @@ internal static class GameSession
         if (request.Showroom && RendererSkipped(request, proxy) is { } unavailable) return unavailable;
         if (!Installations.ValidProfile(request.Profile) || !File.Exists(Installations.PlayerFilePath(request.Game, request.Profile)))
             return $"The profile \"{request.Profile}\" was not found. Start rFactor once and create a profile, then choose it here.";
-        if (!Installations.SteamRunning()) return "Start Steam and sign in first: rFactor needs it running.";
+        if (Installations.Build(request.Game) is { Steam: true } && !Installations.SteamRunning()) return "Start Steam and sign in first: rFactor needs it running.";
         if (request.QuickRfmName is { } quick && (quick.Length > 19 || quick.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !quick.EndsWith(".rfm", StringComparison.OrdinalIgnoreCase)))
             return "The quick drive mod file name is not valid.";
         if (request.Vr)
@@ -255,7 +255,8 @@ internal static class GameSession
             using var panelWheel = request.Vr && request.SeatPanelWheel is { } wheel ? PanelWheel.Watch(logFolder, wheel, Note) : null;
             using var panelSaves = request.Vr && request.SeatPanel is { } target ? SeatPanelSaves.Watch(logFolder, target, Note) : null;
             var runningMessage = (request.Vr ? "rFactor is running in VR." : "rFactor is running.") + (warnings.Count > 0 ? " " + string.Join(" ", warnings) : "");
-            if (Installations.RepairSteamProcessId() is { } repaired) Note(repaired);
+            var steamBuild = Installations.Build(game) is { Steam: true };
+            if (steamBuild && Installations.RepairSteamProcessId() is { } repaired) Note(repaired);
             using var process = Process.Start(start) ?? throw new IOException("rFactor did not start.");
             var running = Stopwatch.StartNew();
             journal = journal with { State = SessionJournal.Running, ProcessId = process.Id };
@@ -267,7 +268,7 @@ internal static class GameSession
             Note($"rFactor exited with code {process.ExitCode}.");
             CheckVideoStartup(logFolder);
             if (request.Showroom) CheckShowroomVideoSetup(game, journal.StartedUtc, Note);
-            if (running.Elapsed < HandOffWindow && !(request.Showroom && File.Exists(Path.Combine(logFolder, ShowroomFrame))))
+            if (steamBuild && running.Elapsed < HandOffWindow && !(request.Showroom && File.Exists(Path.Combine(logFolder, ShowroomFrame))))
             {
                 // SteamStub could not verify the direct start and had Steam start the game instead (steam -applaunch,
                 // exit code 53). That copy finds this session's files still in place, and the VR settings in
@@ -621,8 +622,11 @@ internal static class GameSession
         // passes Setup's __COMPAT_LAYER ("DetectorsAppHealth Installer") down. Layers set on rFactor.exe itself
         // (its Properties, Compatibility) still apply.
         start.Environment.Remove("__COMPAT_LAYER");
-        start.Environment["SteamAppId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
-        start.Environment["SteamGameId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
+        if (Installations.Build(game) is { Steam: true })
+        {
+            start.Environment["SteamAppId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
+            start.Environment["SteamGameId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
+        }
         if (renderer)
         {
             start.Environment["RF1VR_ACTIVE"] = "1";
@@ -655,12 +659,16 @@ internal static class GameSession
             if (request.Vr) OpenXrRuntimes.Apply(start, request.Runtime);
 
             // The same settings for a game that Steam starts by itself (see Run), which has none of this
-            // environment: the renderer reads them only while this supervisor runs.
-            var settings = SessionEnvironment(start.Environment, Environment.ProcessId);
-            journal.Files.Add(new JournalFile(SessionEnvName, SafeFiles.Sha256(settings)));
-            journal.Save();
-            SafeFiles.WriteAtomically(Path.Combine(game, SessionEnvName), settings);
-            note($"Wrote {SessionEnvName} (the renderer's settings, in case Steam starts rFactor itself).");
+            // environment: the renderer reads them only while this supervisor runs. A build without Steam
+            // (Installations.GameBuild) is only ever started here.
+            if (Installations.Build(game) is not { Steam: false })
+            {
+                var settings = SessionEnvironment(start.Environment, Environment.ProcessId);
+                journal.Files.Add(new JournalFile(SessionEnvName, SafeFiles.Sha256(settings)));
+                journal.Save();
+                SafeFiles.WriteAtomically(Path.Combine(game, SessionEnvName), settings);
+                note($"Wrote {SessionEnvName} (the renderer's settings, in case Steam starts rFactor itself).");
+            }
         }
         return start;
     }
@@ -685,7 +693,7 @@ internal static class GameSession
         var physical = (int)Math.Clamp(DrivingControls.ReadNumber(file, "Steering Wheel Range") ?? 270, 90, 1800);
         var notes = new List<string>();
         note($"Controllers in rFactor's order: {(connected.Count == 0 ? "none" : string.Join(", ", connected.Select(c => $"JOY{c.Index + 1} {c.Name}")))}.");
-        var keys = driving.ControllerKeys(connected, file, notes);
+        var keys = driving.ControllerKeys(connected, file, notes, Installations.Build(request.Game)?.ControllerCodes ?? ControllerCodes.Count);
         foreach (var line in notes) { note(line); warnings.Add(line); }
         var applied = new List<(string Key, string Value)>();
         foreach (var (key, value) in keys)

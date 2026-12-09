@@ -19,6 +19,20 @@ namespace {
 
 volatile LONG faultsLogged = 0;
 
+// The diagnostics below (race watch, auto drive, mirror research, the video check log) know Steam
+// 1.255's addresses only; the view watch, which VR needs, knows every build's (kViews).
+bool SteamBuild() { return GetHost().supported && GetHost().build == build::Steam1255; }
+
+struct Views {
+    build::Site buildProjection, updateView;
+};
+constexpr Views kViews[build::Count] = {
+    {.buildProjection = {0x5FA0A0, "83 EC 1C 53 55 56 8B 74 24 2C"}, // sub esp,1Ch; push ebx; push ebp; push esi; mov esi,[esp+2Ch]
+     .updateView = {0x5FCB40, "83 EC 40 53 8B 5C 24 48 F6 C3 02"}},  // sub esp,40h; push ebx; mov ebx,[esp+48h]; test bl,2
+    {.buildProjection = {0x5A6A60, "83 EC 1C 53 55 56 8B 74 24 2C"},
+     .updateView = {0x5A9680, "83 EC 40 53 8B 5C 24 48 F6 C3 02"}},
+};
+
 void DescribeAddress(uintptr_t address, char* out, size_t size) {
     HMODULE module{};
     wchar_t name[MAX_PATH]{};
@@ -122,10 +136,10 @@ using ShellExecuteAFn = HINSTANCE(WINAPI*)(HWND, LPCSTR, LPCSTR, LPCSTR, LPCSTR,
 CreateProcessAFn realCreateProcessA{};
 ShellExecuteAFn realShellExecuteA{};
 
-// Steam 1.255 only (host.supported): the video check at 0x491230 compares the adapter GUID string
+// Steam 1.255 only (SteamBuild()): the video check at 0x491230 compares the adapter GUID string
 // with Config.ini VideoGUID, then validates VideoMode; on a mismatch it starts rF Config.exe.
 void LogVideoCheck() {
-    if(!GetHost().supported) return;
+    if(!SteamBuild()) return;
     __try {
         const char* configGuid = *reinterpret_cast<const char* const*>(0xAF6B38);
         const int driver = *reinterpret_cast<const int*>(0xAF6B40);
@@ -303,6 +317,14 @@ template <typename T> void HookGame(uintptr_t address, const BYTE* expect, size_
     Log("race watch hook %s at %08x: %s", label, unsigned(address), status == MH_OK ? "ok" : MH_StatusToString(status));
 }
 
+template <typename T> void HookSite(const build::Site& site, T detour, T* original, const char* label) {
+    MH_STATUS status = build::Matches(site) ? MH_CreateHook(reinterpret_cast<void*>(site.at), reinterpret_cast<void*>(detour),
+                                                            reinterpret_cast<void**>(original))
+                                            : MH_ERROR_UNSUPPORTED_FUNCTION;
+    if(status == MH_OK) status = MH_EnableHook(reinterpret_cast<void*>(site.at));
+    Log("view watch hook %s at %08x: %s", label, unsigned(site.at), status == MH_OK ? "ok" : MH_StatusToString(status));
+}
+
 // Mirror research (with RF1VR_RACE_WATCH): the cockpit's rear-view setup 0x4286D0 (__thiscall,
 // one argument, ret 4) looks up the texture "MIRROR.BMP" (texture manager at 0xB71CA8,
 // find 0x60A220) and creates the REARVIEW view only if that texture has flag 0x40 (a dynamic
@@ -359,7 +381,7 @@ DWORD WINAPI ArmWatchpoints(void* parameter) {
 } // namespace
 
 void InstallRaceWatch() noexcept {
-    if(!GetHost().supported) return;
+    if(!SteamBuild()) return;
     for(int i = 0; i < 3; ++i) {
         const char* value = *reinterpret_cast<const char* const*>(watchSlots[i]);
         char text[160]{};
@@ -407,6 +429,7 @@ static void LogMirrorSettings(unsigned frame) noexcept {
 }
 
 void MirrorWatchTick(unsigned frame) noexcept {
+    if(!SteamBuild()) return;
     if(frame == 60 || frame % 900 == 0) LogMirrorSettings(frame);
     if(!rearView || frame % 300) return;
     const auto u = reinterpret_cast<const unsigned*>(rearView);
@@ -430,7 +453,7 @@ void MirrorWatchTick(unsigned frame) noexcept {
 void AutoDriveTick(double seconds) noexcept {
     static int stage = 0;
     static double pressedAt = 0;
-    if(!GetHost().supported || stage == 2 || seconds < GetConfig().autoDrive) return;
+    if(!SteamBuild() || stage == 2 || seconds < GetConfig().autoDrive) return;
     auto& request = *reinterpret_cast<volatile int*>(0x85F3D8);
     const int state = *reinterpret_cast<const int*>(0x779A0C);
     const int atMonitor = *reinterpret_cast<const BYTE*>(0x855E40);
@@ -461,21 +484,16 @@ int __fastcall HookInputUnchanged(void*, void*, void*) { return 1; }
 } // namespace
 
 void InstallAutoDrive() noexcept {
-    if(!GetHost().supported) return;
+    if(!SteamBuild()) return;
     static const BYTE inputUnchanged[] = {0x8B, 0x11, 0x8B, 0x44, 0x24, 0x04, 0x3B, 0x10, 0x75, 0x28};
     HookGame(0x5EAE60, inputUnchanged, sizeof inputUnchanged, &HookInputUnchanged, &realInputUnchanged, "MenuIdleInput");
 }
 
 void InstallViewWatch() noexcept {
-    if(!GetHost().supported) return;
-    static const BYTE buildProjection[] = {0x83, 0xEC, 0x1C, 0x53, 0x55, 0x56}; // sub esp,1Ch; push ebx; push ebp; push esi
-    HookGame(0x5FA0A0, buildProjection, sizeof buildProjection, &HookBuildProjection, &realBuildProjection, "BuildProjection");
-    BYTE updateView[8]{};
-    memcpy(updateView, reinterpret_cast<const void*>(0x5FCB40), sizeof updateView);
-    char hex[32]{};
-    for(int i = 0; i < 8; ++i) sprintf_s(hex + 3 * i, 4, "%02x ", updateView[i]);
-    Log("view watch: view update starts %s", hex);
-    HookGame(0x5FCB40, updateView, sizeof updateView, &HookUpdateView, &realUpdateView, "UpdateView");
+    const Views* views = ForBuild(kViews);
+    if(!views) return;
+    HookSite(views->buildProjection, &HookBuildProjection, &realBuildProjection, "BuildProjection");
+    HookSite(views->updateView, &HookUpdateView, &realUpdateView, "UpdateView");
 }
 
 void StartEarlyWatch() noexcept {

@@ -8,6 +8,9 @@
 #include <iterator>
 #include <vector>
 
+// Addresses are Steam 1.255's; the 2007 build's engine is the same code at other addresses (kSceneRender,
+// build::kGlobals), so the view offsets below hold for both.
+//
 // rFactor draws the 3D world once per frame through Scene::Render (0x61C850, __thiscall on the
 // main scene [0x77A990], one int argument, ret 4), called from Render::Frame (0x49AAD0). Inside,
 // each camera of the scene goes through 0x61C430: view update (0x5FCB40), shadow-caster views,
@@ -52,6 +55,12 @@ namespace {
 
 using SceneRenderFn = void(__fastcall*)(void*, void*, int);
 SceneRenderFn realSceneRender{};
+// push ebx; push ebp; push esi; mov esi,ecx; mov ecx,[video object]
+constexpr build::Site kSceneRender[build::Count] = {
+    {0x61C850, "53 55 56 8B F1 8B 0D 78 1C B7 00"},
+    {0x5C8D10, "53 55 56 8B F1 8B 0D E0 34 AE 00"},
+};
+const build::Globals* globals{};
 
 constexpr float kIpd = 0.064f;   // harness mode 2
 
@@ -93,7 +102,7 @@ bool IsMainCamera(const BYTE* view) {
 }
 
 bool InCockpit() {
-    return *reinterpret_cast<const int*>(0x779A0C) == 5 && *reinterpret_cast<const BYTE*>(0x855E40) == 0;
+    return *reinterpret_cast<const int*>(globals->gameState) == 5 && *reinterpret_cast<const BYTE*>(globals->monitorUp) == 0;
 }
 
 void MultiplyRows(const float* a, const float* b, float* out) {
@@ -233,7 +242,7 @@ void RenderTestEyes(IDirect3DDevice9* device, void* scene, void* edx, int arg) {
 
 void __fastcall HookSceneRender(void* scene, void* edx, int arg) {
     IDirect3DDevice9* device = ObservedDevice();
-    if(eye >= 0 || !device || scene != *reinterpret_cast<void* const*>(0x77A990)) {
+    if(eye >= 0 || !device || scene != *reinterpret_cast<void* const*>(globals->scene)) {
         realSceneRender(scene, edx, arg);
         return;
     }
@@ -318,15 +327,16 @@ bool AdjustsView(const BYTE* view, unsigned bits) {
 } // namespace
 
 void Install() noexcept {
-    if(!GetHost().supported || (!GetConfig().stereoTest && !GetConfig().vr)) return;
-    static const BYTE prologue[] = {0x53, 0x55, 0x56, 0x8B, 0xF1, 0x8B, 0x0D, 0x78, 0x1C, 0xB7, 0x00};
-    const auto target = reinterpret_cast<void*>(0x61C850);
-    MH_STATUS status = memcmp(target, prologue, sizeof prologue) == 0
+    const build::Site* site = ForBuild(kSceneRender);
+    globals = ForBuild(build::kGlobals);
+    if(!site || (!GetConfig().stereoTest && !GetConfig().vr)) return;
+    const auto target = reinterpret_cast<void*>(site->at);
+    MH_STATUS status = globals->scene && build::Matches(*site)
                            ? MH_CreateHook(target, reinterpret_cast<void*>(&HookSceneRender),
                                            reinterpret_cast<void**>(&realSceneRender))
                            : MH_ERROR_UNSUPPORTED_FUNCTION;
     if(status == MH_OK) status = MH_EnableHook(target);
-    Log("stereo: Scene::Render hook at 0061c850: %s", status == MH_OK ? "ok" : MH_StatusToString(status));
+    Log("stereo: Scene::Render hook at %08x: %s", unsigned(site->at), status == MH_OK ? "ok" : MH_StatusToString(status));
 }
 
 void BeforeViewUpdate(BYTE* view, unsigned bits) noexcept {

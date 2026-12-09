@@ -13,11 +13,39 @@
 namespace rf1vr::chase {
 namespace {
 
-// Steam 1.255 isiLocalCam. Swingman uses the native yaw/pitch adjustments and radius limits.
-constexpr uintptr_t updateCamera = 0x42c0f0, adjustYaw = 0x42bfb0, adjustPitch = 0x42eeb0, setRadius = 0x42efb0;
-constexpr uintptr_t gameState = 0x779a0c, monitorOpen = 0x855e40;
-constexpr uintptr_t selectCamera = 0x4276b0, drivingBindingReturn = 0x42a371;
-constexpr uintptr_t playerVehicle = 0x87775c, allowSwingmanInPits = 0x875d2c;
+// isiLocalCam (the vtable's slots 6, 4 and 3 are its update, yaw and pitch steps). Swingman uses
+// the native yaw/pitch adjustments and radius limits. The camera (+4 its name, +0x3C its mode,
+// +0x80/+0x84 the radius limits, +0xB4 the radius), the camera manager (+0x0C the active camera,
+// +0x1C the attached one) and the vehicle's in-pits byte (+0x27A8) are the same in both builds.
+struct Game {
+    build::Site update, adjustYaw, adjustPitch, setRadius;
+    build::Site select;       // the camera manager's command handler
+    build::Site drivingCall;  // its call for the Driving Cameras binding: push 1; push 0Bh; call
+    uintptr_t playerVehicle, allowSwingmanInPits;
+};
+constexpr Game kGame[build::Count] = {
+    { // Steam 1.255 (vtable 0x6A8650)
+        .update = {0x42C0F0, "81 EC B4 00 00 00 56 8B F1"},
+        .adjustYaw = {0x42BFB0, "83 EC 08 83 7C 24 10 01 D9 05 94 81"},
+        .adjustPitch = {0x42EEB0, "83 EC 08 83 7C 24 10 01 D9 05 88 30"},
+        .setRadius = {0x42EFB0, "51 D9 44 24 08 D9 99 B4 00 00 00"},
+        .select = {0x4276B0, "51 53 55 56 57 33 FF"},
+        .drivingCall = {0x42A369, "57 6A 0B E8 3F D3 FF FF"},
+        .playerVehicle = 0x87775C, .allowSwingmanInPits = 0x875D2C,
+    },
+    { // 1.255 (2007) (vtable 0x6452F8): the rotation steps keep no frame, the radius setter clamps without one
+        .update = {0x423450, "81 EC B4 00 00 00 56 8B F1"},
+        .adjustYaw = {0x423370, "83 7C 24 08 01 D9 05 54 4E 64 00 56"},
+        .adjustPitch = {0x425C90, "83 7C 24 08 01 D9 05 20 F8 63 00 56"},
+        .setRadius = {0x425D50, "D9 44 24 04 D9 99 B4 00 00 00"},
+        .select = {0x41FB70, "53 55 56 57 6A 00 8B F1"},
+        .drivingCall = {0x421C4E, "56 6A 0B E8 1A DF FF FF"},
+        .playerVehicle = 0x715284, .allowSwingmanInPits = 0x713854,
+    },
+};
+const Game* game{};
+const build::Globals* globals{};
+uintptr_t drivingBindingReturn{};
 constexpr int drivingCommand = 0xb, swingmanCommand = 0xe;
 constexpr int lastDrivingCamera = 2, swingmanCamera = 3;
 using UpdateFn = uintptr_t(__fastcall*)(void*, void*, uintptr_t, uintptr_t, uintptr_t, float, uintptr_t);
@@ -34,7 +62,7 @@ POINT lastMouse{};
 float mouseX{}, mouseY{}, wheel{};
 
 bool Driving() {
-    return *reinterpret_cast<const int*>(gameState) == 5 && *reinterpret_cast<const BYTE*>(monitorOpen) == 0;
+    return *reinterpret_cast<const int*>(globals->gameState) == 5 && *reinterpret_cast<const BYTE*>(globals->monitorUp) == 0;
 }
 
 int __fastcall HookSelect(const BYTE* manager, void* edx, int command, int advance) {
@@ -48,8 +76,8 @@ int __fastcall HookSelect(const BYTE* manager, void* edx, int command, int advan
             const int mode = *reinterpret_cast<const int*>(attached + 0x3c);
             if(mode == swingmanCamera) return realSelect(manager, edx, drivingCommand, 0);
             if(mode == lastDrivingCamera) {
-                const auto player = *reinterpret_cast<const BYTE* const*>(playerVehicle);
-                if(player && (*reinterpret_cast<const BYTE*>(allowSwingmanInPits) || !player[0x27a8]))
+                const auto player = *reinterpret_cast<const BYTE* const*>(game->playerVehicle);
+                if(player && (*reinterpret_cast<const BYTE*>(game->allowSwingmanInPits) || !player[0x27a8]))
                     return realSelect(manager, edx, swingmanCommand, 0);
             }
         }
@@ -74,7 +102,7 @@ void UpdateZoom(void* camera, float detents, float maxDistance) {
     auto& radius = *reinterpret_cast<float*>(data + 0xb4);
     const float requested = radius * std::pow(0.88f, std::clamp(detents, -60.f, 60.f));
     if(maxDistance == 0.f) {
-        reinterpret_cast<RadiusFn>(setRadius)(camera, requested);
+        reinterpret_cast<RadiusFn>(game->setRadius.at)(camera, requested);
         return;
     }
     // Replace the far limit on the current side of the car and retain the native near limit.
@@ -108,9 +136,9 @@ void UpdateOrbit(void* camera) {
         break;
     }
     // Scale the input passed to the native rotation steps, which also enforce their own limits.
-    if(yaw != 0.f) reinterpret_cast<RotateFn>(adjustYaw)(camera, 1, 0, yaw * 5.f);
+    if(yaw != 0.f) reinterpret_cast<RotateFn>(game->adjustYaw.at)(camera, 1, 0, yaw * 5.f);
     if(pitch != 0.f && !config.chaseHorizontalOnly)
-        reinterpret_cast<RotateFn>(adjustPitch)(camera, 1, 0, pitch * (config.chaseInvertVertical ? -5.f : 5.f));
+        reinterpret_cast<RotateFn>(game->adjustPitch.at)(camera, 1, 0, pitch * (config.chaseInvertVertical ? -5.f : 5.f));
 }
 
 uintptr_t __fastcall HookUpdate(void* camera, void* edx, uintptr_t position, uintptr_t orientation,
@@ -157,25 +185,26 @@ bool HandleMouse(HWND window, UINT message, WPARAM wParam, LPARAM lParam) noexce
 }
 
 void Install() noexcept {
-    if(!GetHost().supported) return;
+    game = ForBuild(kGame);
+    globals = ForBuild(build::kGlobals);
+    if(!game || !globals->gameState) return;
     const Config& config = GetConfig();
     Log("chase settings: mouse mode %u, mouse %.2fx, stick %.2fx, invert vertical %d, horizontal only %d, max distance %.0f m",
         unsigned(config.chaseMouse), config.chaseMouseSensitivity, config.chaseStickSensitivity,
         config.chaseInvertVertical, config.chaseHorizontalOnly, config.chaseMaxDistance);
-    const BYTE selectBytes[] = {0x51, 0x53, 0x55, 0x56, 0x57, 0x33, 0xff};
-    const BYTE drivingCall[] = {0x57, 0x6a, 0x0b, 0xe8, 0x3f, 0xd3, 0xff, 0xff};
-    auto* selector = reinterpret_cast<void*>(selectCamera);
+    drivingBindingReturn = game->drivingCall.at + 8;
+    auto* selector = reinterpret_cast<void*>(game->select.at);
     MH_STATUS cycleStatus = MH_ERROR_UNSUPPORTED_FUNCTION;
-    if(std::memcmp(selector, selectBytes, sizeof selectBytes) == 0 &&
-       std::memcmp(reinterpret_cast<const void*>(drivingBindingReturn - sizeof drivingCall), drivingCall, sizeof drivingCall) == 0) {
+    const build::Site cycle[] = {game->select, game->drivingCall};
+    if(build::MatchesAll("driving camera cycle", cycle)) {
         cycleStatus = MH_CreateHook(selector, reinterpret_cast<void*>(&HookSelect), reinterpret_cast<void**>(&realSelect));
         if(cycleStatus == MH_OK) cycleStatus = MH_EnableHook(selector);
     }
     Log("driving camera cycle: %s", MH_StatusToString(cycleStatus));
 
-    const BYTE updateBytes[] = {0x81, 0xec, 0xb4, 0x00, 0x00, 0x00, 0x56, 0x8b, 0xf1};
-    auto* target = reinterpret_cast<void*>(updateCamera);
-    if(std::memcmp(target, updateBytes, sizeof updateBytes) != 0) return;
+    const build::Site orbit[] = {game->update, game->adjustYaw, game->adjustPitch, game->setRadius};
+    if(!build::MatchesAll("chase camera", orbit)) return;
+    auto* target = reinterpret_cast<void*>(game->update.at);
     MH_STATUS status = MH_CreateHook(target, reinterpret_cast<void*>(&HookUpdate), reinterpret_cast<void**>(&realUpdate));
     if(status == MH_OK) status = MH_EnableHook(target);
     if(status != MH_OK) realUpdate = nullptr;

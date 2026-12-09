@@ -263,8 +263,10 @@ internal sealed class DrivingControls
     }
 
     // The controller-file keys for this launch. Bindings of controllers that are not connected (or
-    // past JOY6) are left out, with a note; vr selects whether the bindings apply at all.
-    internal List<(string Key, string Value)> ControllerKeys(IReadOnlyList<Slot> connected, GameTextFile? profileFile, List<string> notes)
+    // past JOY6, or past the codes the game build reads: codeCount, Installations.GameBuild) are left
+    // out, with a note; vr selects whether the bindings apply at all.
+    internal List<(string Key, string Value)> ControllerKeys(IReadOnlyList<Slot> connected, GameTextFile? profileFile, List<string> notes,
+        int codeCount = int.MaxValue)
     {
         var keys = new List<(string, string)>();
         var resolved = this;
@@ -291,6 +293,11 @@ internal sealed class DrivingControls
                     if (joy > ControllerCodes.MaxJoysticks || ControllerCodes.JoystickCode(joy, b.Input) is not { } code)
                     {
                         notes.Add($"Controls: {b.Device} is controller {joy}; rFactor reads only the first {ControllerCodes.MaxJoysticks}. {b.Action} keeps the profile's binding.");
+                        continue;
+                    }
+                    if (code >= codeCount)
+                    {
+                        notes.Add($"Controls: this rFactor reads JOY1-JOY3 with buttons 1-32 only, not {b.Device} (JOY{joy}) {ControllerCodes.InputLabel(b.Input)}. {b.Action} keeps the profile's binding.");
                         continue;
                     }
                     value = ControllerCodes.Format(ControllerCodes.JoystickDevice, code);

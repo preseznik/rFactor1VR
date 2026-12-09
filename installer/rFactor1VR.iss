@@ -85,7 +85,7 @@ begin
   ExplicitDirectory := False;
   for I := 1 to ParamCount do
     if CompareText(Copy(ParamStr(I), 1, 5), '/DIR=') = 0 then ExplicitDirectory := True;
-  WizardForm.SelectDirLabel.Caption := 'Select the existing rFactor (Steam, build 1.255) folder containing rFactor.exe. No game files or saves are included.';
+  WizardForm.SelectDirLabel.Caption := 'Select the existing rFactor 1.255 folder (Steam or the 2007 release) containing rFactor.exe. No game files or saves are included.';
   ExtractTemporaryFile('rFactor1VR.exe');
   if Exec(ExpandConstant('{tmp}\rFactor1VR.exe'), '--discover "' + ExpandConstant('{tmp}\game-path.txt') + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
     if LoadStringFromFile(ExpandConstant('{tmp}\game-path.txt'), Discovered) then

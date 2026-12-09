@@ -40,7 +40,7 @@
 namespace rf1vr::rumble {
 namespace {
 
-constexpr uintptr_t gameState = 0x779A0C, pauseFlag = 0x779A1C;
+const build::Globals* globals{}; // the game state and pause flag; null on an unsupported build
 
 // ---- Effects ----
 enum class Shape : BYTE { Constant, Ramp, Sine, Square, Triangle, SawUp, SawDown, Condition, Custom };
@@ -333,7 +333,25 @@ float Boost(float x, float power) {
 //     rFactor gives a wheel's rotation, not its speed: each wheel's rolling radius is learned while it
 //     rolls freely (no brake, at speed).
 // TelemInfoV2 fields used (the SDK's layout, and what 0x5BFD60 and 0x5C0230 write).
-constexpr uintptr_t playerVehicle = 0x877764, telemetryFill = 0x5C0230, hasPlayerVehicle = 0x401220;
+struct Game {
+    uintptr_t playerVehicle;
+    build::Site telemetryFill, hasPlayerVehicle;
+};
+constexpr Game kGame[build::Count] = {
+    { // Steam 1.255
+        .playerVehicle = 0x877764,
+        // sub esp,14h; fld [esp+18h]; push ebx; push ebp; push esi; push edi; mov edi,[esp+2Ch]; push edi
+        .telemetryFill = {0x5C0230, "83 EC 14 D9 44 24 18 53 55 56 57 8B 7C 24 2C 57"},
+        // cmp byte [7783DDh],0; je; mov eax,[877764h]; test eax,eax; je; mov eax,[eax+1FB4h]
+        .hasPlayerVehicle = {0x401220, "80 3D DD 83 77 00 00 74 1F A1 64 77 87 00 85 C0 74 16 8B 80 B4 1F 00 00"},
+    },
+    { // 1.255 (2007): the same code
+        .playerVehicle = 0x71528C,
+        .telemetryFill = {0x575630, "83 EC 14 D9 44 24 18 53 55 56 57 8B 7C 24 2C 57"},
+        .hasPlayerVehicle = {0x4011F0, "80 3D 05 38 6F 00 00 74 1F A1 8C 52 71 00 85 C0 74 16 8B 80 B4 1F 00 00"},
+    },
+};
+const Game* game{};
 constexpr size_t telVehicleName = 0x0C, telLocalVel = 0x98, telRpm = 0xF0, telThrottle = 0x100, telBrake = 0x104,
                  telMaxRpm = 0x118, telWheels = 0x17C, telWheelSize = 0x64, telWheelDetached = 0x42, telSize = 0x2EC;
 using FillFn = void(__thiscall*)(void*, float, void*);
@@ -353,7 +371,7 @@ float engineShare = 0, brakeShare = 0; // 0-1
 // SEH apart from anything with a destructor. False if the game's code faulted.
 bool FillTelemetry(uintptr_t vehicle, BYTE* info) {
     __try {
-        reinterpret_cast<FillFn>(telemetryFill)(reinterpret_cast<void*>(vehicle), 0.0f, info);
+        reinterpret_cast<FillFn>(game->telemetryFill.at)(reinterpret_cast<void*>(vehicle), 0.0f, info);
         return true;
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -462,7 +480,7 @@ DWORD WINAPI MixerThread(void*) {
         }
         Motors m;
         unsigned playing = 0;
-        const bool onTrack = *reinterpret_cast<const int*>(gameState) == 5 && !*reinterpret_cast<const BYTE*>(pauseFlag);
+        const bool onTrack = *reinterpret_cast<const int*>(globals->gameState) == 5 && !*reinterpret_cast<const BYTE*>(globals->paused);
         {
             Guard guard;
             for(auto& pad : pads) {
@@ -949,7 +967,9 @@ BOOL CALLBACK CountInstance(LPCDIDEVICEINSTANCEW instance, LPVOID user) {
 } // namespace
 
 void Install() noexcept {
-    if(!GetHost().supported || GetConfig().showroomPreview) return;
+    game = ForBuild(kGame);
+    globals = ForBuild(build::kGlobals);
+    if(!game || !globals->gameState || GetConfig().showroomPreview) return;
     const unsigned percent = GetConfig().padRumble;
     HMODULE xinput = percent ? LoadLibraryExW(L"xinput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) : nullptr;
     if(percent && !xinput) xinput = LoadLibraryExW(L"xinput9_1_0.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -1003,12 +1023,8 @@ void Install() noexcept {
     engineShare = float((std::min)(GetConfig().padEngine, 100u)) / 100;
     brakeShare = float((std::min)(GetConfig().padBraking, 100u)) / 100;
     if(engineShare > 0 || brakeShare > 0) {
-        // sub esp,14h; fld [esp+18h]; push ebx; push ebp; push esi; push edi; mov edi,[esp+2Ch]; push edi
-        static const BYTE fill[] = {0x83, 0xEC, 0x14, 0xD9, 0x44, 0x24, 0x18, 0x53, 0x55, 0x56, 0x57, 0x8B, 0x7C, 0x24, 0x2C, 0x57};
-        // cmp byte [7783DDh],0; je; mov eax,[877764h]; test eax,eax; je; mov eax,[eax+1FB4h]
-        static const BYTE has[] = {0x80, 0x3D, 0xDD, 0x83, 0x77, 0x00, 0x00, 0x74, 0x1F, 0xA1, 0x64, 0x77, 0x87, 0x00, 0x85, 0xC0, 0x74, 0x16, 0x8B, 0x80, 0xB4, 0x1F, 0x00, 0x00};
-        telemetryOn = std::memcmp(reinterpret_cast<const void*>(telemetryFill), fill, sizeof fill) == 0 &&
-                      std::memcmp(reinterpret_cast<const void*>(hasPlayerVehicle), has, sizeof has) == 0;
+        const build::Site telemetrySites[] = {game->telemetryFill, game->hasPlayerVehicle};
+        telemetryOn = build::MatchesAll("rumble telemetry", telemetrySites);
         Log("rumble: engine %.0f%%, braking %.0f%% from rFactor's telemetry%s", engineShare * 100, brakeShare * 100,
             telemetryOn ? "" : ": off, the game's telemetry code is not as expected");
     }
@@ -1019,9 +1035,9 @@ void Install() noexcept {
 
 void OnFrame() noexcept {
     if(!telemetryOn || stopping.load()) return;
-    if(*reinterpret_cast<const int*>(gameState) != 5 || *reinterpret_cast<const BYTE*>(pauseFlag)) return;
-    if(!reinterpret_cast<HasVehicleFn>(hasPlayerVehicle)()) return;
-    const uintptr_t vehicle = *reinterpret_cast<const uintptr_t*>(playerVehicle);
+    if(*reinterpret_cast<const int*>(globals->gameState) != 5 || *reinterpret_cast<const BYTE*>(globals->paused)) return;
+    if(!reinterpret_cast<HasVehicleFn>(game->hasPlayerVehicle.at)()) return;
+    const uintptr_t vehicle = *reinterpret_cast<const uintptr_t*>(game->playerVehicle);
     if(!vehicle || !*reinterpret_cast<const uintptr_t*>(vehicle + 4)) return;
     alignas(8) static BYTE info[0x400]; // TelemInfoV2 is telSize; room to spare
     std::memset(info, 0, sizeof info);

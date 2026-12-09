@@ -7,11 +7,42 @@
 namespace rf1vr {
 namespace {
 
-// Steam 1.255. The caller has already enumerated and selected a display.
-constexpr uintptr_t kValidateMode = 0x4912bc;
-constexpr uintptr_t kVideoState = 0x77a920;
-const uintptr_t fullscreenResume = 0x4914b0; // the stock mode-record path
-const uintptr_t windowResume = 0x4914e6;     // dimensions are already in registers here
+// The game's video start-up, after it has enumerated and selected a display: the hook replaces its
+// check of Config.ini's VideoGUID and VideoMode (which starts rF Config.exe on a mismatch) and
+// resumes either in the stock path that reads the selected mode's record, or where the window is
+// created with the dimensions already chosen. The video state object (+4 the mode table, +8 the
+// adapter, +0x18..+0x24 width, height, format, refresh) is the same in both builds.
+struct Game {
+    build::Site validate;                     // hooked: mov ecx,[VideoGUID]; ...
+    build::Site fullscreenResume, windowResume;
+    bool windowOnStack;                       // the window path reads width, height, format and refresh from stack slots
+    uintptr_t videoState, videoMode, windowedMode;
+    build::Site findMode, getMode, addMode;   // the mode table's
+};
+constexpr Game kGame[build::Count] = {
+    { // Steam 1.255: the window path takes width, height, format and refresh in esi, edi, ebx, ebp
+        .validate = {0x4912BC, "8B 0D 38 6B AF 00 3B CD"},                // mov ecx,[0AF6B38h]; cmp ecx,ebp
+        .fullscreenResume = {0x4914B0, "8B 0D 24 A9 77 00 BE 80 02 00 00"}, // mov ecx,[77A924h]; mov esi,280h
+        .windowResume = {0x4914E6, "0F B6 05 58 6B AF 00 50 57 56"},        // movzx eax,[WindowedMode]; push eax; push edi; push esi
+        .windowOnStack = false,
+        .videoState = 0x77A920, .videoMode = 0xAF6B44, .windowedMode = 0xAF6B58,
+        .findMode = {0x6167D0, "53 55 56 8D B1 20 01 00 00 57 8B CE"},
+        .getMode = {0x6167C0, "81 C1 20 01 00 00"},
+        .addMode = {0x616A00, "51 56 57 8B F9 8D B7 20 01 00 00 8B"},
+    },
+    { // 1.255 (2007): the window path reads them from [esp+14h], [esp+18h], [esp+0Ch], [esp+10h]
+        .validate = {0x4798A1, "8B 0D 48 BF A6 00 85 C9 75 05"},          // mov ecx,[0A6BF48h]; test ecx,ecx; jne
+        .fullscreenResume = {0x479AAF, "8D 54 24 10 52 8D 44 24 10 50"},  // the mode record into those slots
+        .windowResume = {0x479AF3, "0F B6 0D 68 BF A6 00 8B 74 24 18 8B 7C 24 14"}, // movzx ecx,[WindowedMode]; mov esi,[esp+18h]; mov edi,[esp+14h]
+        .windowOnStack = true,
+        .videoState = 0x9943B8, .videoMode = 0xA6BF54, .windowedMode = 0xA6BF68,
+        .findMode = {0x5C2FB0, "53 55 56 8D B1 20 01 00 00 57 8B CE"},
+        .getMode = {0x5C2FA0, "81 C1 20 01 00 00"},
+        .addMode = {0x5C31D0, "51 56 57 8B F9 8D B7 20 01 00 00 8B"},
+    },
+};
+const Game* game{};
+uintptr_t fullscreenResume, windowResume; // read by the naked hooks
 unsigned videoWidth, videoHeight, supportedFullscreenRefresh;
 bool windowed{}, active{};
 
@@ -31,10 +62,10 @@ bool __cdecl SelectMode() {
     videoWidth = config.videoWidth;
     videoHeight = config.videoHeight;
     windowed = config.videoWindowed;
-    auto modes = *reinterpret_cast<void* const*>(kVideoState + 0x04);
-    const auto find = reinterpret_cast<FindMode>(0x6167d0);
-    const auto get = reinterpret_cast<GetMode>(0x6167c0);
-    const auto add = reinterpret_cast<AddMode>(0x616a00);
+    auto modes = *reinterpret_cast<void* const*>(game->videoState + 0x04);
+    const auto find = reinterpret_cast<FindMode>(game->findMode.at);
+    const auto get = reinterpret_cast<GetMode>(game->getMode.at);
+    const auto add = reinterpret_cast<AddMode>(game->addMode.at);
     if(!windowed && modes) {
         const auto formats = config.videoBits == 32 ? std::initializer_list<int>{8, 14, 15}
                                                     : std::initializer_list<int>{6, 5};
@@ -43,7 +74,7 @@ bool __cdecl SelectMode() {
             const int* selected = get(modes, index);
             if(!selected || selected[2] != int(videoWidth) || selected[3] != int(videoHeight) ||
                selected[5] != format || (refresh && selected[6] != int(refresh))) return false;
-            *reinterpret_cast<int*>(0xaf6b44) = index;
+            *reinterpret_cast<int*>(game->videoMode) = index;
             active = true;
             Log("video: selected fullscreen %ux%u %u bit @%d (game mode %d)", videoWidth, videoHeight,
                 config.videoBits, selected[6], index);
@@ -53,7 +84,7 @@ bool __cdecl SelectMode() {
             if(selectFullscreen(format, config.videoRefresh)) return false;
 
         // gMotor omits some modes the driver reports. Add only a mode confirmed on this adapter.
-        if(supportedFullscreenRefresh && *reinterpret_cast<const unsigned*>(kVideoState + 0x08) == config.videoAdapter) {
+        if(supportedFullscreenRefresh && *reinterpret_cast<const unsigned*>(game->videoState + 0x08) == config.videoAdapter) {
             const int format = *formats.begin();
             add(modes, videoWidth, videoHeight, format, supportedFullscreenRefresh);
             if(selectFullscreen(format, supportedFullscreenRefresh)) return false;
@@ -64,16 +95,16 @@ bool __cdecl SelectMode() {
         Log("video: selected fullscreen mode unavailable in gMotor; using a window");
         MarkVideoOutcome(L"video-windowed-fallback.txt");
     }
-    *reinterpret_cast<BYTE*>(0xaf6b58) = 1; // the game's WindowedMode
+    *reinterpret_cast<BYTE*>(game->windowedMode) = 1; // the game's WindowedMode
     active = true;
     if(modes) {
         // Register the window size so gMotor initialises its UI and viewports for it.
-        const int format = *reinterpret_cast<const int*>(kVideoState + 0x20);
+        const int format = *reinterpret_cast<const int*>(game->videoState + 0x20);
         add(modes, videoWidth, videoHeight, format, 0);
         const int index = find(modes, videoWidth, videoHeight, format, 0);
         const int* selected = get(modes, index);
         if(selected && selected[2] == int(videoWidth) && selected[3] == int(videoHeight) && selected[5] == format) {
-            *reinterpret_cast<int*>(0xaf6b44) = index;
+            *reinterpret_cast<int*>(game->videoMode) = index;
             Log("video: selected windowed %ux%u (game mode %d)", videoWidth, videoHeight, index);
             return false;
         }
@@ -106,6 +137,35 @@ __declspec(naked) void SelectModeHook() {
     }
 }
 
+// 1.255 (2007): the window path's width, height, format and refresh go into its stack slots
+// (offsets from esp once ebx is pushed, as at the resume point).
+__declspec(naked) void SelectModeHookStack() {
+    __asm {
+        pushfd
+        pushad
+        call SelectMode
+        test al, al
+        jz fullscreen
+        popad
+        popfd
+        push ebx             // saved before the validation branch, as in the stock code
+        push eax
+        mov eax, videoWidth
+        mov dword ptr [esp + 18h], eax  // [esp+14h] once eax is popped
+        mov eax, videoHeight
+        mov dword ptr [esp + 1Ch], eax  // [esp+18h]
+        mov dword ptr [esp + 10h], 0FFh // [esp+0Ch]: the game's desktop-format sentinel
+        mov dword ptr [esp + 14h], 60   // [esp+10h]: refresh
+        pop eax
+        jmp dword ptr [windowResume]
+    fullscreen:
+        popad
+        popfd
+        push ebx
+        jmp dword ptr [fullscreenResume]
+    }
+}
+
 bool VideoSetupName(const char* text) {
     if(!text) return false;
     while(*text == ' ' || *text == '\t') ++text;
@@ -129,7 +189,7 @@ bool VideoSetupName(const char* text) {
 
 void DetectFullscreenMode(IDirect3D9* api) noexcept {
     const auto& config = GetConfig();
-    if(!api || !GetHost().supported || !config.videoWidth || config.videoWindowed || supportedFullscreenRefresh ||
+    if(!api || !ForBuild(kGame) || !config.videoWidth || config.videoWindowed || supportedFullscreenRefresh ||
        config.videoAdapter >= api->GetAdapterCount()) return;
     const auto format = config.videoBits == 32 ? D3DFMT_X8R8G8B8 : D3DFMT_R5G6B5;
     const UINT count = api->GetAdapterModeCount(config.videoAdapter, format);
@@ -145,14 +205,20 @@ void DetectFullscreenMode(IDirect3D9* api) noexcept {
 }
 
 void InstallVideoMode() noexcept {
-    if(!GetHost().supported || !GetConfig().videoWidth) return;
-    static const BYTE original[] = {0x8B, 0x0D, 0x38, 0x6B, 0xAF, 0x00, 0x3B, 0xCD};
-    auto target = reinterpret_cast<void*>(kValidateMode);
-    if(memcmp(target, original, sizeof original) != 0) {
-        Log("video: legacy validation address did not match the supported startup");
+    game = ForBuild(kGame);
+    if(!game || !GetConfig().videoWidth) return;
+    const build::Site sites[] = {game->validate, game->fullscreenResume, game->windowResume, game->findMode, game->getMode,
+                                 game->addMode};
+    if(!build::MatchesAll("video", sites)) {
+        Log("video: the game's video start-up is not the expected code; the launcher's mode is not applied");
+        game = nullptr;
         return;
     }
-    auto result = MH_CreateHook(target, reinterpret_cast<void*>(&SelectModeHook), nullptr);
+    fullscreenResume = game->fullscreenResume.at;
+    windowResume = game->windowResume.at;
+    auto target = reinterpret_cast<void*>(game->validate.at);
+    auto result = MH_CreateHook(target, game->windowOnStack ? reinterpret_cast<void*>(&SelectModeHookStack)
+                                                            : reinterpret_cast<void*>(&SelectModeHook), nullptr);
     if(result == MH_OK) result = MH_EnableHook(target);
     Log("video: launcher mode hook %s", MH_StatusToString(result));
 }
@@ -183,7 +249,7 @@ void ApplyVideoSamples(IDirect3D9* api, UINT adapter, D3DDEVTYPE deviceType, D3D
 }
 
 bool BlocksVideoSetup(const char* application, const char* command) noexcept {
-    if(!GetConfig().videoWidth || !GetHost().supported || (!VideoSetupName(application) && !VideoSetupName(command))) return false;
+    if(!GetConfig().videoWidth || !ForBuild(kGame) || (!VideoSetupName(application) && !VideoSetupName(command))) return false;
     MarkVideoOutcome(L"video-setup-blocked.txt");
     Log("video: blocked legacy Video Setup; the launcher will report the failed mode");
     LogFlush();

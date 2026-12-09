@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <d3d9.h>
 #include <cstdint>
+#include "game_build.h"
 
 // Shared declarations for the rFactor1VR d3d9.dll proxy.
 //
@@ -76,12 +77,18 @@ void LogFlush() noexcept;
 struct Host {
     bool isGame{};          // main module is named rFactor.exe
     bool supported{};       // its SHA-256 is a build listed in game_build.h
+    int build = -1;         // which one (build::Id), -1 none
     char sha256[65]{};
     uintptr_t imageBase{}, imageEnd{};
     uintptr_t textBegin{}, textEnd{};
     wchar_t path[MAX_PATH]{};
 };
 const Host& GetHost() noexcept;
+// The running build's entry of a per-build table (null when the build is unknown or not the game).
+template <class T> const T* ForBuild(const T (&table)[build::Count]) noexcept {
+    const Host& host = GetHost();
+    return host.supported ? &table[host.build] : nullptr;
+}
 bool InGameText(uintptr_t address) noexcept;
 // Heuristic call chain: scans the stack from `from` for values that point just after a CALL
 // instruction inside the game's .text. Works without frame pointers. Returns the count.

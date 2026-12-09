@@ -8,14 +8,14 @@ track, installs downloaded car and track mods, and keeps seat and HUD settings f
 You need:
 - **Windows 10/11 (64-bit)** and a graphics card with Direct3D 12. The game's Direct3D 9 runs
   through Windows' own D3D9On12.
-- **rFactor from Steam, build 1.255.** Other builds are refused with a message; the game runs as
-  usual without VR.
+- **rFactor 1.255**: the Steam version, or a copy of the 2007 release updated to 1.255. Other builds
+  are refused with a message; the game runs as usual without VR.
 - A headset with a **32-bit OpenXR runtime that supports Direct3D 12**, such as Virtual Desktop
   (VDXR) or SteamVR.
-- Steam running and signed in.
+- For the Steam version, Steam running and signed in.
 
-1. Start rFactor once from Steam and create your driver profile. It runs its DirectX setup and the
-   rF Config dialog on the first start.
+1. Start rFactor once (the Steam version from Steam) and create your driver profile. It runs its
+   DirectX setup and the rF Config dialog on the first start.
 2. Close rFactor and run `rFactor1VR-<version>-Setup.exe`. Keep the detected rFactor folder, or
    choose another one. The launcher goes into `<rFactor>\rFactor1VR`; no game file is changed by
    the installer.

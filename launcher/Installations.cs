@@ -16,10 +16,16 @@ internal static partial class Installations
     public const int SteamAppId = 339790;
     public const string GameExe = "rFactor.exe";
 
-    // Builds the proxy supports (src/game_build.h).
-    public static readonly (string Sha256, string Name)[] SupportedBuilds =
+    // Builds the proxy supports (src/game_build.h, same names). Steam: the 2015 Steam rebuild, which
+    // SteamStub starts only with Steam running; the 2007 release of 1.255 has no Steam in it.
+    // ControllerCodes: the size of the build's input-name table (ControllerCodes.cs): the 2007 build's
+    // is the Steam table's first 193 codes, JOY1-JOY3 with buttons 1-32.
+    public sealed record GameBuild(string Sha256, string Name, bool Steam, int ControllerCodes);
+
+    public static readonly GameBuild[] SupportedBuilds =
     [
-        ("84CB37A9E8E63ABAF057AF6E4AA2011125A9E915BFBE1F160AFC2DA0D19D1466", "Steam 1.255"),
+        new("84CB37A9E8E63ABAF057AF6E4AA2011125A9E915BFBE1F160AFC2DA0D19D1466", "Steam 1.255", Steam: true, ControllerCodes: 577),
+        new("0D7E79B03036952175FBBF1A4FD81E7347E2E207815389A02D096533830686C7", "1.255 (2007)", Steam: false, ControllerCodes: 193),
     ];
 
     public static string Normalize(string folder) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
@@ -75,15 +81,17 @@ internal static partial class Installations
         return hash;
     }
 
-    public static string? BuildName(string folder)
+    public static GameBuild? Build(string folder)
     {
         try
         {
             var hash = ExeHash(folder);
-            return SupportedBuilds.FirstOrDefault(b => b.Sha256.Equals(hash, StringComparison.OrdinalIgnoreCase)).Name;
+            return SupportedBuilds.FirstOrDefault(b => b.Sha256.Equals(hash, StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
+
+    public static string? BuildName(string folder) => Build(folder)?.Name;
 
     // Why this folder cannot be used, or null when it can.
     public static string? Problem(string? folder)
@@ -93,7 +101,7 @@ internal static partial class Installations
         if (!File.Exists(Path.Combine(folder, GameExe))) return $"{folder} does not contain {GameExe}.";
         if (!Directory.Exists(Path.Combine(folder, "GameData"))) return $"{folder} has no GameData folder; it is not a complete rFactor install.";
         if (BuildName(folder) is null)
-            return $"This {GameExe} is not a version rFactor 1 VR supports. Supported: {string.Join(", ", SupportedBuilds.Select(b => b.Name))} (update rFactor through Steam).";
+            return $"This {GameExe} is not a version rFactor 1 VR supports. Supported: {string.Join(", ", SupportedBuilds.Select(b => b.Name))}. On Steam, let Steam update rFactor.";
         return null;
     }
 

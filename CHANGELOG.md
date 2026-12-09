@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **rFactor 1.255 from 2007, not only Steam's.** The mod now also runs with rFactor 1.255 as released in 2007 (boxed and download copies updated to 1.255), not only with the Steam version, which is a 2015 rebuild of it. VR, the launcher's display settings, skipping the intro, starting on the track, closing the window with the session's results and replay, the swingman chase camera and controller rumble all work with it. That build needs no Steam: the launcher no longer asks for Steam to be running when it starts it. Its controls read only the first three controllers and their first 32 buttons; a launcher binding past those keeps the profile's own, with a note.
+
 ## 0.1.9 (Experimental)
 
 - **Modern interface.** The launcher now opens in a new interface in the style of Content Manager: pages grouped under Drive, Results, Content, Media and Settings, with sections that fold and the same settings, presets, times, setups, replays and championships as before. **Content → Cars** and **Content → Tracks** are new: every installed car and track as a picture, with a filter, a series list, the details of the selected one and your best laps with it. **Select for Quick drive**, or a double-click, puts it on Quick drive and picks a series that has it; **Change…** on Quick drive's car and track cards opens them. The earlier window is still there as the **Classic** interface: switch under Settings → Advanced (and back on Classic's Advanced tab), or start `rFactor1VR.exe --classic` or `--modern` for one launch. Classic's **Modern interface** switch, which sets its dark blue colours, is now called **Dark blue style**.

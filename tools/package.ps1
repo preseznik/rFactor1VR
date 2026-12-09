@@ -104,6 +104,10 @@ Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName | ForEac
 $inventory = [ordered]@{
     schema = 1; product = 'rFactor 1 VR'; version = $Version; channel = $Channel; revision = $revision; builtUtc = $builtUtc
     supportedGame = [ordered]@{ appId = 339790; build = '1.255'; exeSha256 = '84cb37a9e8e63abaf057af6e4aa2011125a9e915bfbe1f160afc2da0d19d1466' }
+    supportedBuilds = @(
+        [ordered]@{ name = 'Steam 1.255'; appId = 339790; exeSha256 = '84cb37a9e8e63abaf057af6e4aa2011125a9e915bfbe1f160afc2da0d19d1466' }
+        [ordered]@{ name = '1.255 (2007)'; exeSha256 = '0d7e79b03036952175fbbf1a4fd81e7347e2e207815389a02d096533830686c7' }
+    )
     files = $files
 }
 [IO.File]::WriteAllText("$stage\package.json", ($inventory | ConvertTo-Json -Depth 4), $utf8)

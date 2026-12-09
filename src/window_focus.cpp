@@ -6,7 +6,8 @@
 #include <MinHook.h>
 #include <cstring>
 
-// The game window (Steam 1.255): closing it, and focus loss in VR sessions.
+// The game window: closing it, and focus loss in VR sessions. Addresses below are Steam 1.255's;
+// each build's are in kGame.
 //
 // rFactor's window procedure (0x463A80):
 //   WM_CLOSE (0x463C0A) is ignored unless the game is already shutting down (state [0x779A0C] 7),
@@ -53,14 +54,54 @@
 namespace rf1vr {
 namespace {
 
-constexpr uintptr_t gameState = 0x779A0C, pump = 0x464490, shutdown = 0x4622C0, shutdownThis = 0x779A08,
-                    crtExit = 0x67649A, closeCheck = 0x463C0A, introPending = 0x85EF42;
+struct Game {
+    uintptr_t gameState, shutdownThis, introPending;
+    build::Site pump, shutdown, crtExit, closeCheck;          // closing
+    uintptr_t steward;
+    build::Site stewardCalls, writeSession, writeResults;      // its results, on an on-track close
+    uintptr_t replaySystem, recordingOpen, recordReplays, saveAllReplays, sessionKind, sessionTime;
+    build::Site sessionEndCall, endReplaySession, replayRule; // its replay, on an on-track close
+};
+constexpr Game kGame[build::Count] = {
+    { // Steam 1.255
+        .gameState = 0x779A0C, .shutdownThis = 0x779A08, .introPending = 0x85EF42,
+        .pump = {0x464490, "A1 A8 8E AE 00 83 EC 1C 53 55 56"},             // mov eax,[0AE8EA8h]; sub esp,1Ch; ...
+        .shutdown = {0x4622C0, "B8 07 00 00 00 39 41 04 74 0E"},             // mov eax,7; cmp [ecx+4],eax; je
+        .crtExit = {0x67649A, "8B FF 55 8B EC 6A 00 6A 00 FF 75 08"},        // exit(code): doexit(code, 0, 0)
+        .closeCheck = {0x463C0A, "83 3D 0C 9A 77 00 07"},                    // WM_CLOSE: cmp [779A0Ch],7
+        .steward = 0xAF5728,
+        // mov ecx,0AF5728h; call 48E990h; mov ecx,0AF5728h; call 48D9E0h (the game's own call site)
+        .stewardCalls = {0x54E9B9, "B9 28 57 AF 00 E8 CD FF F3 FF B9 28 57 AF 00 E8 13 F0 F3 FF"},
+        // push ebp; mov ebp,esp; and esp,..; push -1; push (handler): each one's frame
+        .writeSession = {0x48E990, "55 8B EC 83 E4 C0 6A FF 68 03 78 69 00"},
+        .writeResults = {0x48D9E0, "55 8B EC 83 E4 F8 6A FF 68 A7 77 69 00"},
+        .replaySystem = 0x8715D0, .recordingOpen = 0x8715DC + 0xD88, .recordReplays = 0x876094, .saveAllReplays = 0x8760B8,
+        .sessionKind = 0x779A14, .sessionTime = 0x77A9A4,
+        .sessionEndCall = {0x460B7D, "6A 00 B9 D0 15 87 00 E8 67 24 FE FF"},  // push 0; mov ecx,8715D0h; call 442FF0h
+        .endReplaySession = {0x442FF0, "6A FF 68 C9 3D 69 00 64 A1 00 00 00 00"}, // push -1; push (handler); mov eax,fs:[0]
+        // cmp [8760B8h],bl; jne; cmp [779A14h],7: the rule's Save All Replay Sessions and race checks
+        .replayRule = {0x443034, "38 1D B8 60 87 00 75 0D 83 3D 14 9A 77 00 07"},
+    },
+    { // 1.255 (2007): the same code but for the shutdown's and the replay end's prologues
+        .gameState = 0x986964, .shutdownThis = 0x986960, .introPending = 0x6FD230,
+        .pump = {0x453220, "A1 0C 6A 98 00 83 EC 1C 53 55 56"},             // mov eax,[986A0Ch]; sub esp,1Ch; ...
+        .shutdown = {0x451430, "56 8B F1 83 7E 04 07 74 07 6A 07"},          // push esi; mov esi,ecx; cmp [esi+4],7; je; push 7
+        .crtExit = {0x620EE1, "6A 00 6A 00 FF 74 24 0C E8 11 FF FF FF"},     // exit(code): doexit(code, 0, 0)
+        .closeCheck = {0x452B2C, "83 3D 64 69 98 00 07"},                    // WM_CLOSE: cmp [986964h],7
+        .steward = 0x993230,
+        .stewardCalls = {0x51545E, "B9 30 32 99 00 E8 78 23 F6 FF B9 30 32 99 00 E8 FE 14 F6 FF"},
+        .writeSession = {0x4777E0, "55 8B EC 83 E4 C0 81 EC 70 01 00 00"},
+        .writeResults = {0x476970, "55 8B EC 83 E4 F8 81 EC 14 03 00 00"},
+        .replaySystem = 0x70F0F8, .recordingOpen = 0x70F104 + 0xD88, .recordReplays = 0x713BBC, .saveAllReplays = 0x713BE0,
+        .sessionKind = 0x98696C, .sessionTime = 0x994440,
+        .sessionEndCall = {0x44FB0D, "6A 00 B9 F8 F0 70 00 E8 A7 EC FE FF"},  // push 0; mov ecx,70F0F8h; call 43E7C0h
+        .endReplaySession = {0x43E7C0, "81 EC 30 02 00 00 53 33 DB"},         // sub esp,230h; push ebx; xor ebx,ebx
+        .replayRule = {0x43E7F3, "38 1D E0 3B 71 00 75 0D 83 3D 6C 69 98 00 07"},
+    },
+};
+const Game* game{};
+constexpr unsigned stewardOpen = 0x120;
 constexpr int menus = 2; // game state [0x779A0C]: 2 the menus, 5 a session on the track, 7 shutting down
-constexpr uintptr_t steward = 0xAF5728, stewardOpen = 0x120, writeSession = 0x48E990, writeResults = 0x48D9E0,
-                    stewardCalls = 0x54E9B9;
-constexpr uintptr_t replaySystem = 0x8715D0, endReplaySession = 0x442FF0, sessionEndCall = 0x460B7D, replayRule = 0x443034,
-                    recordingOpen = 0x8715DC + 0xD88, recordReplays = 0x876094, saveAllReplays = 0x8760B8, sessionKind = 0x779A14,
-                    sessionTime = 0x77A9A4;
 
 HWND window{};
 WNDPROC stockProc{};
@@ -78,12 +119,12 @@ using ExitFn = void(__cdecl*)(int);
 using EndReplayFn = void(__fastcall*)(void*, void*, int); // __thiscall with one argument
 PumpFn realPump{};
 
-int State() { return *reinterpret_cast<const volatile int*>(gameState); }
+int State() { return *reinterpret_cast<const volatile int*>(game->gameState); }
 
 // SEH apart from anything with a destructor. False if the game's code faulted.
 bool CallSteward(uintptr_t function) {
     __try {
-        reinterpret_cast<ShutdownFn>(function)(reinterpret_cast<void*>(steward), nullptr);
+        reinterpret_cast<ShutdownFn>(function)(reinterpret_cast<void*>(game->steward), nullptr);
         return true;
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -93,12 +134,12 @@ bool CallSteward(uintptr_t function) {
 // Has rFactor write the results of the weekend so far, as leaving the track would.
 void WriteResults() {
     if(!resultsInstalled) return;
-    if(!*reinterpret_cast<const volatile int*>(steward + stewardOpen)) {
+    if(!*reinterpret_cast<const volatile int*>(game->steward + stewardOpen)) {
         Log("window: no results to write (the steward's results are closed)");
         return;
     }
     const ULONGLONG start = GetTickCount64();
-    const bool written = CallSteward(writeSession) && CallSteward(writeResults);
+    const bool written = CallSteward(game->writeSession.at) && CallSteward(game->writeResults.at);
     Log("window: %s (%llu ms)", written ? "rFactor wrote the session's results" : "writing the results faulted",
         GetTickCount64() - start);
     LogFlush();
@@ -106,7 +147,7 @@ void WriteResults() {
 
 bool CallEndReplay() {
     __try {
-        reinterpret_cast<EndReplayFn>(endReplaySession)(reinterpret_cast<void*>(replaySystem), nullptr, 0);
+        reinterpret_cast<EndReplayFn>(game->endReplaySession.at)(reinterpret_cast<void*>(game->replaySystem), nullptr, 0);
         return true;
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -116,15 +157,15 @@ bool CallEndReplay() {
 // Ends the session's replay as leaving the track would: saved or dropped by the profile's rule.
 void SaveReplay(int state) {
     if(!replayInstalled || (state != 4 && state != 5)) return;
-    const bool open = *reinterpret_cast<const volatile int*>(recordingOpen) != 0;
+    const bool open = *reinterpret_cast<const volatile int*>(game->recordingOpen) != 0;
     if(!open) {
         Log("window: no replay to save (nothing is being recorded)");
         return;
     }
-    const int kind = *reinterpret_cast<const volatile int*>(sessionKind);
-    const bool record = *reinterpret_cast<const volatile int*>(recordReplays) != 0;
-    const bool saveAll = *reinterpret_cast<const volatile BYTE*>(saveAllReplays) != 0;
-    const double seconds = *reinterpret_cast<const volatile double*>(sessionTime);
+    const int kind = *reinterpret_cast<const volatile int*>(game->sessionKind);
+    const bool record = *reinterpret_cast<const volatile int*>(game->recordReplays) != 0;
+    const bool saveAll = *reinterpret_cast<const volatile BYTE*>(game->saveAllReplays) != 0;
+    const double seconds = *reinterpret_cast<const volatile double*>(game->sessionTime);
     const bool saves = record && (kind == 7 || saveAll) && seconds > 5.0;
     Log("window: ending the replay (session %d%s, %.0f s; Record Replays %d, Save All Replay Sessions %d): rFactor %s it",
         kind, kind == 7 ? ", a race" : "", seconds, record ? 1 : 0, saveAll ? 1 : 0, saves ? "saves" : "drops");
@@ -151,13 +192,13 @@ int __fastcall HookPump(void* self, void* edx) {
     if(closeRequested == 1 && InterlockedCompareExchange(&closeRequested, 2, 1) == 1) {
         const int state = State();
         // The game also reports state 2 during the intro. Its menu shutdown can fault in the movie thread.
-        if(state == menus && !*reinterpret_cast<const volatile BYTE*>(introPending)) {
+        if(state == menus && !*reinterpret_cast<const volatile BYTE*>(game->introPending)) {
             Log("window: closing from the menus: the game's shutdown, then exit(0)");
             LogFlush();
-            reinterpret_cast<ShutdownFn>(shutdown)(reinterpret_cast<void*>(shutdownThis), nullptr);
+            reinterpret_cast<ShutdownFn>(game->shutdown.at)(reinterpret_cast<void*>(game->shutdownThis), nullptr);
             Log("window: shutdown done");
             LogFlush();
-            reinterpret_cast<ExitFn>(crtExit)(0); // does not return
+            reinterpret_cast<ExitFn>(game->crtExit.at)(0); // does not return
         }
         // Elsewhere (on the track, loading) the game's shutdown crashes releasing the session
         // (0x609AC7 under 0x46236B): the game itself always unloads the track first. Quit as a
@@ -227,48 +268,27 @@ LRESULT CALLBACK GameWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
                    : CallWindowProcA(stockProc, hwnd, message, wParam, lParam);
 }
 
-bool Matches(uintptr_t address, const BYTE* expect, size_t size) {
-    return memcmp(reinterpret_cast<const void*>(address), expect, size) == 0;
-}
-
 } // namespace
 
 void InstallGameClose() noexcept {
-    if(!GetHost().supported) return;
-    static const BYTE pumpBytes[] = {0xA1, 0xA8, 0x8E, 0xAE, 0x00, 0x83, 0xEC, 0x1C, 0x53, 0x55, 0x56};   // mov eax,[0AE8EA8h]; sub esp,1Ch; ...
-    static const BYTE shutdownBytes[] = {0xB8, 0x07, 0x00, 0x00, 0x00, 0x39, 0x41, 0x04, 0x74, 0x0E};    // mov eax,7; cmp [ecx+4],eax; je
-    static const BYTE exitBytes[] = {0x8B, 0xFF, 0x55, 0x8B, 0xEC, 0x6A, 0x00, 0x6A, 0x00, 0xFF, 0x75, 0x08}; // exit(code): doexit(code, 0, 0)
-    static const BYTE closeBytes[] = {0x83, 0x3D, 0x0C, 0x9A, 0x77, 0x00, 0x07};                          // WM_CLOSE: cmp [779A0Ch],7
+    game = ForBuild(kGame);
+    if(!game) return;
     MH_STATUS status = MH_ERROR_UNSUPPORTED_FUNCTION;
-    if(Matches(pump, pumpBytes, sizeof pumpBytes) && Matches(shutdown, shutdownBytes, sizeof shutdownBytes) &&
-       Matches(crtExit, exitBytes, sizeof exitBytes) && Matches(closeCheck, closeBytes, sizeof closeBytes)) {
-        const auto target = reinterpret_cast<void*>(pump);
+    const build::Site closing[] = {game->pump, game->shutdown, game->crtExit, game->closeCheck};
+    if(build::MatchesAll("window close", closing)) {
+        const auto target = reinterpret_cast<void*>(game->pump.at);
         status = MH_CreateHook(target, reinterpret_cast<void*>(&HookPump), reinterpret_cast<void**>(&realPump));
         if(status == MH_OK) status = MH_EnableHook(target);
     }
     closeInstalled = status == MH_OK;
     Log("window close: %s", closeInstalled ? "Alt+F4 and the X button quit rFactor" : MH_StatusToString(status));
     if(!closeInstalled) return;
-    // mov ecx,0AF5728h; call 48E990h; mov ecx,0AF5728h; call 48D9E0h (the game's own call site)
-    static const BYTE callBytes[] = {0xB9, 0x28, 0x57, 0xAF, 0x00, 0xE8, 0xCD, 0xFF, 0xF3, 0xFF,
-                                     0xB9, 0x28, 0x57, 0xAF, 0x00, 0xE8, 0x13, 0xF0, 0xF3, 0xFF};
-    // push ebp; mov ebp,esp; and esp,..; push -1; push (handler): each one's frame
-    static const BYTE sessionBytes[] = {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xC0, 0x6A, 0xFF, 0x68, 0x03, 0x78, 0x69, 0x00};
-    static const BYTE resultsBytes[] = {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF8, 0x6A, 0xFF, 0x68, 0xA7, 0x77, 0x69, 0x00};
-    resultsInstalled = Matches(stewardCalls, callBytes, sizeof callBytes) &&
-                       Matches(writeSession, sessionBytes, sizeof sessionBytes) &&
-                       Matches(writeResults, resultsBytes, sizeof resultsBytes);
+    const build::Site results[] = {game->stewardCalls, game->writeSession, game->writeResults};
+    resultsInstalled = build::MatchesAll("window close, results", results);
     Log("window close: %s", resultsInstalled ? "on the track, rFactor writes its results first"
                                              : "the game's results code is not as expected: an on-track close loses them");
-    // push 0; mov ecx,8715D0h; call 442FF0h (the game's end of session, 0x460B7D)
-    static const BYTE endCallBytes[] = {0x6A, 0x00, 0xB9, 0xD0, 0x15, 0x87, 0x00, 0xE8, 0x67, 0x24, 0xFE, 0xFF};
-    // push -1; push (handler); mov eax,fs:[0]
-    static const BYTE endReplayBytes[] = {0x6A, 0xFF, 0x68, 0xC9, 0x3D, 0x69, 0x00, 0x64, 0xA1, 0x00, 0x00, 0x00, 0x00};
-    // cmp [8760B8h],bl; jne; cmp [779A14h],7: the rule's Save All Replay Sessions and race checks
-    static const BYTE ruleBytes[] = {0x38, 0x1D, 0xB8, 0x60, 0x87, 0x00, 0x75, 0x0D, 0x83, 0x3D, 0x14, 0x9A, 0x77, 0x00, 0x07};
-    replayInstalled = Matches(sessionEndCall, endCallBytes, sizeof endCallBytes) &&
-                      Matches(endReplaySession, endReplayBytes, sizeof endReplayBytes) &&
-                      Matches(replayRule, ruleBytes, sizeof ruleBytes);
+    const build::Site replay[] = {game->sessionEndCall, game->endReplaySession, game->replayRule};
+    replayInstalled = build::MatchesAll("window close, replay", replay);
     Log("window close: %s", replayInstalled ? "on the track, rFactor saves its replay first, as leaving the track would"
                                             : "the game's replay code is not as expected: an on-track close loses the replay");
 }

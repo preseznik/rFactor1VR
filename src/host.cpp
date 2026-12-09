@@ -256,8 +256,11 @@ Host LoadHost() {
     name = name ? name + 1 : h.path;
     h.isGame = _wcsicmp(name, L"rFactor.exe") == 0;
     if(Sha256File(h.path, h.sha256)) {
-        for(const auto& known : build::kKnownBuilds)
-            if(strcmp(known.sha256, h.sha256) == 0) h.supported = h.isGame;
+        for(int i = 0; i < build::Count; ++i)
+            if(strcmp(build::kKnownBuilds[i].sha256, h.sha256) == 0 && h.isGame) {
+                h.supported = true;
+                h.build = i;
+            }
     }
     const auto base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
     const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
@@ -332,6 +335,37 @@ void Log(const char* format, ...) noexcept {
 void LogFlush() noexcept {
     std::lock_guard lock(logLock);
     if(logFile != INVALID_HANDLE_VALUE) FlushFileBuffers(logFile);
+}
+
+namespace {
+int HexDigit(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+} // namespace
+
+bool build::Matches(const Site& site) noexcept {
+    const Host& h = GetHost();
+    if(!site.at || !site.bytes || site.at < h.imageBase || site.at >= h.imageEnd) return false;
+    auto p = reinterpret_cast<const BYTE*>(site.at);
+    for(const char* c = site.bytes; *c;) {
+        if(*c == ' ') { ++c; continue; }
+        if(reinterpret_cast<uintptr_t>(p) >= h.imageEnd) return false;
+        if(c[0] == '?' && c[1] == '?') { ++p; c += 2; continue; }
+        const int high = HexDigit(c[0]), low = high < 0 ? -1 : HexDigit(c[1]);
+        if(low < 0 || *p++ != BYTE(high << 4 | low)) return false;
+        c += 2;
+    }
+    return true;
+}
+
+bool build::MatchesAll(const char* what, const Site* sites, unsigned count) noexcept {
+    for(unsigned i = 0; i < count; ++i)
+        if(!Matches(sites[i])) {
+            if(sites[i].at) Log("%s: the game's code at %08x is not as expected", what, unsigned(sites[i].at));
+            else Log("%s: not known for %s", what, GetHost().supported ? kKnownBuilds[GetHost().build].name : "this build");
+            return false;
+        }
+    return true;
 }
 
 bool InGameText(uintptr_t address) noexcept {

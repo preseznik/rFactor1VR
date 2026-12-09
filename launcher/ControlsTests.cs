@@ -52,6 +52,10 @@ internal static class ControlsTests
         Check(ControllerCodes.KeyFromMessage(System.Windows.Forms.Keys.Return, (0x1CL << 16) | (1L << 24)) == 0x9C && ControllerCodes.KeyFromMessage(System.Windows.Forms.Keys.Return, 0x1CL << 16) == 0x1C,
             "the numpad's Enter and the main Enter are told apart");
         Check(!ControllerCodes.ValidKey(89) && ControllerCodes.KeyName(30).Length > 0, "the empty marker (89) is not a bindable key");
+        var steam = Installations.SupportedBuilds.Single(b => b.Steam);
+        var retail = Installations.SupportedBuilds.Single(b => !b.Steam);
+        Check(steam.ControllerCodes == ControllerCodes.Count && retail.ControllerCodes == 193 && ControllerCodes.JoystickName(retail.ControllerCodes - 1) == "JOY3 B32",
+            "the 2007 build reads the Steam table's first 193 codes (JOY1-JOY3, buttons 1-32)");
     }
 
     private static DrivingBinding Pad(string action, string input, string id = "{00000000-0000-0000-0000-000000000002}") =>
@@ -138,6 +142,14 @@ internal static class ControlsTests
         notes.Clear();
         keys = KeysOf(controls, [WheelSlot, PadSlot with { Index = 6 }], notes);
         Check(!keys.ContainsKey("Control - Shift Up") && notes.Any(n => n.Contains("first 6")), "a seventh controller cannot be bound");
+        notes.Clear();
+        var past = new DrivingControls { Enabled = true, Bindings = [Wheel("Steer Left", "X-"), Pad("Shift Up", "B33"), Pad("Shift Down", "B32")] };
+        keys = past.ControllerKeys([WheelSlot, PadSlot with { Index = 3 }], null, notes, 193).ToDictionary(k => k.Key, k => k.Value);
+        Check(keys["Control - Steer Left"] == "(1, 2)" && !keys.ContainsKey("Control - Shift Up") && !keys.ContainsKey("Control - Shift Down") &&
+              notes.Count == 2 && notes.All(n => n.Contains("JOY1-JOY3")), "the 2007 build: JOY4 and buttons past 32 are left out, with a note");
+        notes.Clear();
+        keys = past.ControllerKeys([WheelSlot, PadSlot with { Index = 2 }], null, notes, 193).ToDictionary(k => k.Key, k => k.Value);
+        Check(keys["Control - Shift Down"] == "(1, 192)" && !keys.ContainsKey("Control - Shift Up") && notes.Count == 1, "the 2007 build: JOY3 B32 is its last code");
 
         var steering = new DrivingControls { UseSteering = true, Steering = new() { WheelRange = 900, SpeedSensitive = 0.25m, FeedbackType = 1, FeedbackLevel = 4, FeedbackGain = 0.75m, FeedbackReversed = true } };
         var file = GameTextFile.Parse(Encoding.ASCII.GetBytes("FFB steer force input max=\"11500.00000\" // c\r\n"));

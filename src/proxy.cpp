@@ -55,9 +55,9 @@ static void OnGameCodeReady() {
     const Config& config = GetConfig();
     const Host& host = GetHost();
     Log("rFactor1VR renderer (d3d9.dll), built " __DATE__ " " __TIME__);
-    Log("host %ls game=%d supported=%d sha256=%s image %08x-%08x text %08x-%08x", host.path, host.isGame,
-        host.supported, host.sha256, unsigned(host.imageBase), unsigned(host.imageEnd), unsigned(host.textBegin),
-        unsigned(host.textEnd));
+    Log("host %ls game=%d supported=%d (%s) sha256=%s image %08x-%08x text %08x-%08x", host.path, host.isGame,
+        host.supported, host.supported ? build::kKnownBuilds[host.build].name : "unknown build", host.sha256,
+        unsigned(host.imageBase), unsigned(host.imageEnd), unsigned(host.textBegin), unsigned(host.textEnd));
     Log("config vr=%d on12=%d skipIntro=%d start=%u dump=%d traceFrame=%u x%u shots=%u log=%ls", config.vr, config.on12,
         config.skipIntro, config.startMode, config.dumpImage, config.traceFrame, config.traceFrames, config.shotCount, config.logDir);
     Log("config seat (%.2f %.2f %.2f) m, hud %.2f m ahead, %.2f m down, %.2f m wide, %.2f m right; recenter key %02x mods %u%s, mirrors once %d, shadows once %d, near clip %.3f m, pad rumble %u%% (engine %u%%, braking %u%%)",
