@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.11 (Experimental)
 
 - Fixed: car previews captured from the rFactor showroom cut off the roof of most saloon and rally cars. A capture now starts higher in the showroom picture, just under rFactor's money buttons, and the Quick drive card keeps the top of a car picture when it has to trim it. Previews captured before keep the old picture: **⋯ → Capture from rFactor showroom** on the Quick drive car card captures one again.
 
