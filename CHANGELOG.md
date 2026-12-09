@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: car previews captured from the rFactor showroom cut off the roof of most saloon and rally cars. A capture now starts higher in the showroom picture, just under rFactor's money buttons, and the Quick drive card keeps the top of a car picture when it has to trim it. Previews captured before keep the old picture: **⋯ → Capture from rFactor showroom** on the Quick drive car card captures one again.
+
 ## 0.1.10 (Experimental)
 
 - **rFactor 1.255 from 2007, not only Steam's.** rFactor 1 VR now also works with rFactor 1.255 as ISI released it in 2007, the 1.255 update for copies bought outside Steam. Until now it worked only with the Steam version, a 2015 rebuild of the same game. VR, the launcher's display settings, skipping the intro videos, starting straight on the track, closing the window with the session's results and replay kept, and controller rumble all work with it.

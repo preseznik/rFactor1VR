@@ -481,6 +481,10 @@ internal static class SelfTests
         try { car.Import(folder, tga, replace: false); } catch (IOException) { kept = true; }
         Check(kept && car.HasPreview(folder) && SafeFiles.Sha256(car.OverridePath(folder)) == existing,
             "a bulk capture cannot replace artwork added before its image is saved");
+        Check(PreviewSource.ShowroomCrop(640, 480) == new System.Drawing.Rectangle(128, 150, 512, 264),
+            "a showroom preview starts under the money buttons, so a saloon's roof is in it");
+        Check(PreviewSource.ShowroomCrop(1280, 960) is { Right: <= 1280, Bottom: <= 960 } big && big.Width == 1024 && big.Height == 528,
+            "the showroom crop scales with the frame and stays inside it");
         Check(DriveContentPicker.Matches(new Option(@"GameData\Vehicles\WRC\07267.veh", "Subaru Impreza"), "SUBARU 07267") &&
               !DriveContentPicker.Matches(new Option("07267.veh", "Subaru Impreza"), "SUBARU Civic"), "the picker filters by both display name and filename");
     }

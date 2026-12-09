@@ -43,12 +43,16 @@ internal sealed record PreviewSource(string ContentPath, bool IsTrack, string? T
         return present is not null;
     }
 
+    // The car in a showroom frame: the spinner is on the right of the stock main menu, under its money
+    // buttons (which end at 31 % of the height). Leave the menu's title and controls out, and start just
+    // under the buttons: a saloon's roof reaches up to 32 %. 512x264 of a 640x480 frame.
+    internal static Rectangle ShowroomCrop(int width, int height) =>
+        new(width / 5, height * 5 / 16, width * 4 / 5, height * 11 / 20);
+
     internal void Import(string game, string path, bool showroom = false, bool replace = true)
     {
         using var image = Read(path);
-        // The spinner is on the right of the stock main menu. Leave its title and controls out.
-        using var crop = showroom ? image.Clone(new Rectangle(image.Width / 5, image.Height * 7 / 20,
-            image.Width * 4 / 5, image.Height * 11 / 20), PixelFormat.Format32bppPArgb) : null;
+        using var crop = showroom ? image.Clone(ShowroomCrop(image.Width, image.Height), PixelFormat.Format32bppPArgb) : null;
         var target = OverridePath(game);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";

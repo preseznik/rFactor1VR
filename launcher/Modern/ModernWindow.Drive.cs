@@ -42,7 +42,7 @@ internal sealed partial class ModernWindow
     private void BuildDrivePage()
     {
         var page = Page("Drive", "Drive", "Quick drive", 1400);
-        driveCarCard = new DriveCard("Car", car);
+        driveCarCard = new DriveCard("Car", car, keepTop: true);
         driveTrackCard = new DriveCard("Track", track);
         captureCar = driveCarCard.CaptureButton;
         page.Add(new Columns(driveCarCard, driveTrackCard, 760) { Margin = new Thickness(0, 10, 0, 4) });
@@ -324,10 +324,13 @@ internal sealed class DriveCard : Border
     public TextButton PreviewMenu { get; }
     public TextButton CaptureButton { get; }
 
-    public DriveCard(string title, ComboBox selector)
+    public DriveCard(string title, ComboBox selector, bool keepTop = false)
     {
         this.selector = selector;
         this.Named(Ui.Id(selector) + "Card");
+        // A car picture is cut at the bottom when the card is wider than the picture: under the car is
+        // only the showroom floor, which the name covers anyway.
+        if (keepTop) picture.VerticalAlignment = VerticalAlignment.Top;
         CornerRadius = new CornerRadius(6);
         BorderThickness = new Thickness(1);
         SetResourceReference(BackgroundProperty, "Panel");
