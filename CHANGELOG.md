@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.14 (Experimental)
 
 - Fixed: rFactor ran on a single CPU core. Unless started with `+fullproc`, it keeps its whole process on the first core, so the graphics driver, D3D9On12, the VR runtime and the sound all shared that core with the game. In VR this could hold the frame rate under the headset's and show as one core at 100%. The launcher now starts rFactor with `+fullproc`, and the renderer gives a game started without it every core.
 - Added: **VR resolution** on the VR page (50–150%, default 100%): the size of the eye images as a share of what the VR runtime asks for. SteamVR asks for larger images on faster graphics cards and on wide-angle headsets; when rFactor cannot keep up with the headset, a lower value gives it room.
