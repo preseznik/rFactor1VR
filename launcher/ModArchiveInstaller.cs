@@ -101,7 +101,7 @@ internal sealed class ModArchiveException(string message) : IOException(message)
 
 // Installs rFactor mods from untrusted .zip/.rar/.7z archives: unpack into a fresh staging folder, map the
 // GameData/rFm content onto the game folder, copy with backups and a receipt so every install can be undone.
-internal static class ModArchiveInstaller
+internal static partial class ModArchiveInstaller
 {
     public const string ReceiptFileName = "receipt.json";
     private const string BackupFolderName = "backup";
@@ -472,10 +472,18 @@ internal static class ModArchiveInstaller
                 files.Add(parts);
         }
 
-        // GameData/rFm anywhere wins; only without them are bare Vehicles/Locations folders taken as GameData.
+        // GameData/rFm anywhere wins; only without them are bare Vehicles/Locations folders taken as GameData, and
+        // only without those are the cars and tracks placed by their own files (see ModArchiveInstaller.Content.cs).
+        string? problem = null;
         var rootMode = files.Any(parts => FindFolder(parts, RootFolders) >= 0);
+        var looseMode = !rootMode && files.Any(parts => FindFolder(parts, LooseAnchorFolders) >= 0);
+        var content = rootMode || looseMode ? null : FindContent(files, staging, name, out problem);
         var anchorParents = ParentsOf(files, rootMode ? RootFolders : LooseAnchorFolders);
-        var outsideReason = rootMode ? "not part of the GameData, rFm, UIData, Music or MovieFiles folders" : "not inside a Vehicles or Locations folder";
+        var outsideReason = rootMode ? "not part of the GameData, rFm, UIData, Music or MovieFiles folders"
+            : looseMode ? "not inside a Vehicles or Locations folder"
+            : "not part of a car or track found in the archive";
+        if (content is { Count: > 0 })
+            notes.Add($"{name} has no GameData folder, so each track and car in it was placed where its own .scn or .gen file looks for it.");
 
         foreach (var parts in files)
         {
@@ -487,22 +495,17 @@ internal static class ModArchiveInstaller
                 installers.Add(relative);
             if (isArchive) nested.Add(relative);
 
-            var index = !rootMode ? FindBeside(parts, GameDataFolders, anchorParents)
-                : FindFolder(parts, RootFolders) is var root and >= 0 ? root
-                : FindBeside(parts, CompanionFolders, anchorParents);
+            var place = content is not null ? PlaceByContent(parts, content) : PlaceByFolders(parts, rootMode, anchorParents);
             var reason = isArchive ? "an archive inside the archive; it is not unpacked automatically"
-                : index < 0 ? outsideReason
+                : place is null ? outsideReason
                 : isProgram ? "programs are never installed from mod archives"
                 : null;
             if (reason is not null) { ignored.Add(new(relative, reason)); continue; }
 
-            var folder = Canonical(parts[index]);
-            var gameFolder = rootMode ? folder : "GameData\\" + folder;
-            mapped.Add(new(relative, gameFolder + "\\" + string.Join('\\', parts[(index + 1)..]), string.Join('\\', parts[..(index + 1)]),
-                gameFolder, new FileInfo(Path.Combine(staging, relative)).Length));
+            var (target, archiveFolder, gameFolder) = place!.Value;
+            mapped.Add(new(relative, target, archiveFolder, gameFolder, new FileInfo(Path.Combine(staging, relative)).Length));
         }
 
-        string? problem = null;
         // Two archive folders feeding the same game file: fine when identical, otherwise these are alternatives.
         var final = new List<Mapped>();
         var sameCopies = 0;
@@ -521,10 +524,13 @@ internal static class ModArchiveInstaller
 
         if (final.Count == 0)
         {
-            problem = files.Count == 0 ? $"{name} is empty."
+            problem ??= files.Count == 0 ? $"{name} is empty."
                 : installers.Count > 0 ? $"{name} contains an installer program ({installers[0]}) instead of game files. The launcher never runs programs from mod archives; run it yourself only if you trust it."
                 : nested.Count > 0 ? $"{name} contains another archive ({nested[0]}) instead of game files. Choose that archive instead; it is in the unpacked folder."
-                : $"No GameData, rFm, Vehicles or Locations folder was found in {name}, so there is nothing to install.";
+                : content is not null && files.Any(parts => HasExtension(parts, ".veh"))
+                    ? $"{name} has cars (.veh files) but no GameData folder and no .gen file that says where they go: it is probably a skin or team pack " +
+                      "for a car mod you have. Unpack it into that mod's folder under GameData\\Vehicles yourself."
+                : $"No GameData, rFm, Vehicles or Locations folder, and no track (.scn and .gdb) or car (.gen), was found in {name}, so there is nothing to install.";
         }
 
         var anchors = final
@@ -536,6 +542,18 @@ internal static class ModArchiveInstaller
         return new ModArchivePlan(archivePath, name, sha, format, staging, anchors,
             final.Select(file => new ModArchiveFile(file.Staged, file.Target, file.Size)).ToList(),
             ignored, nested, notes, problem);
+    }
+
+    // Where a file lands by the archive's GameData/rFm folders (rootMode) or its bare Vehicles/Locations folders.
+    private static (string Target, string ArchiveFolder, string GameFolder)? PlaceByFolders(string[] parts, bool rootMode, HashSet<string> anchorParents)
+    {
+        var index = !rootMode ? FindBeside(parts, GameDataFolders, anchorParents)
+            : FindFolder(parts, RootFolders) is var root and >= 0 ? root
+            : FindBeside(parts, CompanionFolders, anchorParents);
+        if (index < 0) return null;
+        var folder = Canonical(parts[index]);
+        var gameFolder = rootMode ? folder : "GameData\\" + folder;
+        return (gameFolder + "\\" + string.Join('\\', parts[(index + 1)..]), string.Join('\\', parts[..(index + 1)]), gameFolder);
     }
 
     // Index of the first folder (never the file name itself) named like one of the given names.

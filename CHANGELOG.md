@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: many tracks and some cars on the mod sites could not be installed: "No GameData, rFm, Vehicles or Locations folder was found in Melbourne25.rar, so there is nothing to install." Their archives hold the track's own folder (`Melbourne25\...`), or its files loose, or a car mod's folder, without the `GameData\Locations` or `GameData\Vehicles` around them. The launcher now places them where their own files look for them: a track's scene file (`.scn`) names its folder under `GameData\Locations`, and a car's `.gen` names its folder under `GameData\Vehicles`. A mod's `.rfm` beside them goes into `rFm`. The preview shows which folder goes where, as before. An archive of skins for a car mod, with no `.gen` to say where it goes, is still not guessed at: the launcher says to unpack it into that mod's folder.
+
 ## 0.1.15 (Experimental)
 
 - Added: **Content → Get mods** opens Classic Motorsport Hub, OverTake and ModDB in a browser inside the launcher, and puts an **Install** button beside each mod on their pages.

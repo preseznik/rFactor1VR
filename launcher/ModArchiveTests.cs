@@ -16,6 +16,7 @@ internal static class ModArchiveTests
         var context = new Context(data, check);
         NestedRoot(context);
         DirectVehiclesAndLocations(context);
+        PlacedByOwnFiles(context);
         UnsafeEntries(context);
         ZipBombCaps(context);
         NothingInstallable(context);
@@ -97,6 +98,107 @@ internal static class ModArchiveTests
             "direct Vehicles/Locations at the top map under GameData (with sibling Sounds): " + string.Join(", ", targets));
         c.Check(Same(plan.Ignored.Select(file => file.Path), @"Docs\Sounds\not-game-data.wav", "Readme.txt"),
             "direct Vehicles/Locations: unrelated Sounds folder and readme ignored");
+        ModArchiveInstaller.DeleteStaging(plan);
+    }
+
+    // Archives with no GameData, rFm, Vehicles or Locations folder, as tracks and cars are often shared: placed by
+    // the folders their own .scn and .gen files name (as Melbourne25.rar and WaterWorld.zip on the mod sites).
+    private const string MelbourneScene = "// scene\r\nSearchPath=Melbourne25\r\nSearchPath=Melbourne25\\Melbourne \r\nSearchPath=.\r\n" +
+                                          "MASFile=sky.mas\r\nMASFile=melbourne.mas\r\nMASFile=COMMONMAPS.MAS\r\nInstance=track\r\n";
+
+    private static void PlacedByOwnFiles(Context c)
+    {
+        string[] Targets(ModArchivePlan plan) => plan.Files.Select(file => file.TargetPath).ToArray();
+        string Anchors(ModArchivePlan plan) => string.Join("; ", plan.Anchors.Select(a => $"\"{a.ArchiveFolder}\" -> {a.GameFolder} ({a.FileCount})"));
+
+        // The track's own folder at the top, as Melbourne25.rar.
+        var plan = ModArchiveInstaller.Inspect(c.Zip(
+            ("Melbourne25/Melbourne/Melbourne.scn", MelbourneScene),
+            ("Melbourne25/Melbourne/Melbourne.gdb", "gdb"),
+            ("Melbourne25/Melbourne/Melbourne.aiw", "aiw"),
+            ("Melbourne25/melbourne.mas", "mas"),
+            ("Melbourne25/sky.mas", "sky")), c.Staging);
+        c.Check(plan.CanInstall && Same(Targets(plan), @"GameData\Locations\Melbourne25\Melbourne\Melbourne.aiw", @"GameData\Locations\Melbourne25\Melbourne\Melbourne.gdb",
+                    @"GameData\Locations\Melbourne25\Melbourne\Melbourne.scn", @"GameData\Locations\Melbourne25\melbourne.mas", @"GameData\Locations\Melbourne25\sky.mas") &&
+                Anchors(plan) == @"""Melbourne25"" -> GameData\Locations\Melbourne25 (5)" && plan.Notes.Any(note => note.Contains("no GameData folder")),
+            "own files: a track's folder at the top goes under GameData\\Locations, as its .scn says: " + Describe(plan));
+        var game = MakeGame(Path.Combine(c.Data, "game-own-files"));
+        var before = Snapshot(game);
+        var receipt = ModArchiveInstaller.Install(plan, game, c.Receipts);
+        c.Check(Read(game, @"GameData\Locations\Melbourne25\Melbourne\Melbourne.scn") == MelbourneScene && Read(game, @"GameData\Locations\Melbourne25\sky.mas") == "sky",
+            "own files: the track installs into GameData\\Locations\\Melbourne25");
+        c.Check(ModArchiveInstaller.Uninstall(receipt, game).Clean && Snapshot(game) == before, "own files: uninstalling the track leaves the game folder as before");
+        ModArchiveInstaller.DeleteStaging(plan);
+
+        // The track's files loose at the top, as WaterWorld.zip: its .scn names the folder.
+        plan = ModArchiveInstaller.Inspect(c.Zip(
+            ("WaterWorld.scn", "SearchPath=.\r\nSearchPath=WaterWorld\\\r\nMASFile=WaterWorld.mas\r\nMASFile=RFE_75Tracks.MAS\r\n"),
+            ("WaterWorld.gdb", "gdb"),
+            ("WaterWorld.mas", "mas"),
+            ("xfinish.gmt", "gmt")), c.Staging);
+        c.Check(plan.CanInstall && Same(Targets(plan), @"GameData\Locations\WaterWorld\WaterWorld.gdb", @"GameData\Locations\WaterWorld\WaterWorld.mas",
+                    @"GameData\Locations\WaterWorld\WaterWorld.scn", @"GameData\Locations\WaterWorld\xfinish.gmt") &&
+                Anchors(plan) == @""""" -> GameData\Locations\WaterWorld (4)",
+            "own files: a track's loose files go into the folder its .scn names: " + Describe(plan));
+        ModArchiveInstaller.DeleteStaging(plan);
+
+        // A wrapper folder of another name around a part of the track's path: the names that match are the game's.
+        plan = ModArchiveInstaller.Inspect(c.Zip(
+            ("Albert Park v2/Melbourne/Melbourne.scn", MelbourneScene),
+            ("Albert Park v2/Melbourne/Melbourne.gdb", "gdb"),
+            ("Albert Park v2/melbourne.mas", "mas"),
+            ("Albert Park v2/sky.mas", "sky")), c.Staging);
+        c.Check(plan.CanInstall && Same(Targets(plan), @"GameData\Locations\Melbourne25\Melbourne\Melbourne.gdb", @"GameData\Locations\Melbourne25\Melbourne\Melbourne.scn",
+                    @"GameData\Locations\Melbourne25\melbourne.mas", @"GameData\Locations\Melbourne25\sky.mas"),
+            "own files: a renamed wrapper folder takes the name the .scn looks for: " + Describe(plan));
+        ModArchiveInstaller.DeleteStaging(plan);
+
+        // The whole path under a wrapper with a readme beside it: the wrapper and the readme stay out.
+        plan = ModArchiveInstaller.Inspect(c.Zip(
+            ("Melbourne 2025 by Someone/Readme.txt", "read me"),
+            ("Melbourne 2025 by Someone/Melbourne25/Melbourne/Melbourne.scn", MelbourneScene),
+            ("Melbourne 2025 by Someone/Melbourne25/Melbourne/Melbourne.gdb", "gdb"),
+            ("Melbourne 2025 by Someone/Melbourne25/melbourne.mas", "mas")), c.Staging);
+        c.Check(plan.CanInstall && Same(Targets(plan), @"GameData\Locations\Melbourne25\Melbourne\Melbourne.gdb", @"GameData\Locations\Melbourne25\Melbourne\Melbourne.scn",
+                    @"GameData\Locations\Melbourne25\melbourne.mas") &&
+                Same(plan.Ignored.Select(file => file.Path), @"Melbourne 2025 by Someone\Readme.txt"),
+            "own files: a wrapper folder and its readme are left out: " + Describe(plan));
+        ModArchiveInstaller.DeleteStaging(plan);
+
+        // A car mod's folder: its .gen names its .mas under <VEHDIR>; spinner .gen files name nothing; the .rfm goes to rFm.
+        plan = ModArchiveInstaller.Inspect(c.Zip(
+            ("LEMANS98/911 GT1/911GT1.gen", "SearchPath=<VEHDIR>\r\nMASFile=LEMANS98\\911 GT1\\911GT1.MAS\r\n"),
+            ("LEMANS98/911 GT1/911GT1_spinner.gen", "Instance=spinner\r\n"),
+            ("LEMANS98/911 GT1/911GT1.MAS", "mas"),
+            ("LEMANS98/911 GT1/Team/98008_911GT1.veh", "veh"),
+            ("LEMANS98/Vview.scn", "SearchPath=<VEHDIR>LEMANS98\r\n"),
+            ("LeMans98.rfm", "rfm")), c.Staging);
+        c.Check(plan.CanInstall && Same(Targets(plan), @"GameData\Vehicles\LEMANS98\911 GT1\911GT1.gen", @"GameData\Vehicles\LEMANS98\911 GT1\911GT1.MAS",
+                    @"GameData\Vehicles\LEMANS98\911 GT1\911GT1_spinner.gen", @"GameData\Vehicles\LEMANS98\911 GT1\Team\98008_911GT1.veh",
+                    @"GameData\Vehicles\LEMANS98\Vview.scn", @"rFm\LeMans98.rfm"),
+            "own files: a car mod's folder goes under GameData\\Vehicles, as its .gen says, and its .rfm into rFm: " + Describe(plan));
+        ModArchiveInstaller.DeleteStaging(plan);
+
+        // A .scn names folders outside the game: those names are dropped and the track keeps its own folder.
+        plan = ModArchiveInstaller.Inspect(c.Zip(
+            ("Track/Track.scn", "SearchPath=..\\..\\Windows\r\nSearchPath=C:\\Windows\r\nSearchPath=<VEHDIR>x\r\nMASFile=..\\evil.mas\r\n"),
+            ("Track/Track.gdb", "gdb"),
+            ("Track/Track.mas", "mas")), c.Staging);
+        c.Check(plan.CanInstall && Same(Targets(plan), @"GameData\Locations\Track\Track.gdb", @"GameData\Locations\Track\Track.mas", @"GameData\Locations\Track\Track.scn"),
+            "own files: search paths that leave the game folder are ignored: " + Describe(plan));
+        ModArchiveInstaller.DeleteStaging(plan);
+
+        // Two tracks loose at the top that ask for different folders: refused rather than guessed.
+        plan = ModArchiveInstaller.Inspect(c.Zip(
+            ("A.scn", "SearchPath=TrackA\r\n"), ("A.gdb", "gdb"),
+            ("B.scn", "SearchPath=TrackB\r\n"), ("B.gdb", "gdb")), c.Staging);
+        c.Check(!plan.CanInstall && plan.Problem?.Contains("different folders") == true, $"own files: conflicting tracks at the top are refused: {plan.Problem}");
+        ModArchiveInstaller.DeleteStaging(plan);
+
+        // Skins for a car mod: .veh files with no .gen to say where; a car mod's .scn without a .gdb is no track.
+        plan = ModArchiveInstaller.Inspect(c.Zip(
+            ("Blue Team/blue.veh", "veh"), ("Blue Team/blue.dds", "dds"), ("Vview.scn", "SearchPath=<VEHDIR>Mod\r\n")), c.Staging);
+        c.Check(!plan.CanInstall && plan.Problem?.Contains("skin or team pack") == true, $"own files: a skin pack is not placed by guessing: {plan.Problem}");
         ModArchiveInstaller.DeleteStaging(plan);
     }
 

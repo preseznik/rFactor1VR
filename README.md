@@ -177,7 +177,8 @@ kept.
 - **Mods → Install from an archive** takes a downloaded `.rar`, `.zip` or `.7z` car or track mod.
   The archive is unpacked into a temporary folder first. You see which files go where, and which
   existing files would be replaced, before anything changes. Programs inside archives are never
-  run.
+  run. An archive without a `GameData` folder, such as a track's own folder or its files loose,
+  is placed by the track's `.scn` or the car's `.gen` file, which name the folders they belong in.
 - **Content → Get mods** (the Classic interface: **Get mods…** on the Mods tab) shows Classic
   Motorsport Hub, OverTake and ModDB in a browser inside the launcher. Their pages get an
   **Install** button beside each mod. It downloads the mod the site's own way and installs it into
