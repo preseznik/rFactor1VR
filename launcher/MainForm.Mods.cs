@@ -8,6 +8,8 @@ internal sealed partial class MainForm
     private readonly ListView modList = List("ModList", ("Mod", 260), ("Version", 90), ("Cars", 60), ("Tracks", 60), ("File", 200));
     private readonly Label looseSummary = TextLabel("");
     private readonly Button installArchive = Button("Install from archive…", "InstallArchive");
+    private readonly Button getMods = Button("Get mods…", "GetMods");
+    private Modern.GetModsWindow? getModsWindow;
     private readonly ListView receipts = List("Receipts", ("Archive", 300), ("Installed", 150), ("Files", 70), ("State", 90));
     private readonly Button uninstallArchive = Button("Uninstall", "UninstallArchive");
 
@@ -25,7 +27,9 @@ internal sealed partial class MainForm
 
         Section(page, "Install from an archive");
         page.Controls.Add(Hint("Downloaded car and track mods come as .rar, .zip or .7z files. The archive is unpacked into a temporary folder first; you see which files go where, and which existing files would be replaced, before anything changes. Programs inside archives are never run."));
-        page.Controls.Add(installArchive);
+        page.Controls.Add(Row(installArchive, getMods));
+        page.Controls.Add(Hint("Get mods… opens Classic Motorsport Hub, OverTake and ModDB in a browser of the launcher's own, with an Install button beside each mod: " +
+                               "it downloads the mod and installs it here, after the same preview."));
 
         Section(page, "Installed with rFactor 1 VR");
         page.Controls.Add(receipts);
@@ -33,6 +37,7 @@ internal sealed partial class MainForm
         page.Controls.Add(Hint("Uninstall removes exactly the files that mod added and puts back any file it replaced. Files changed since are left alone."));
 
         installArchive.Click += (_, _) => InstallArchive();
+        getMods.Click += (_, _) => OpenGetMods();
         uninstallArchive.Click += (_, _) => UninstallArchive();
         receipts.SelectedIndexChanged += (_, _) => EnableActions();
     }
@@ -72,11 +77,28 @@ internal sealed partial class MainForm
             }
         }
         finally { receipts.EndUpdate(); }
+        getModsWindow?.Browser.InstalledChanged(); // Get mods marks what is installed
+    }
+
+    // Get mods (Modern/ModBrowser.cs) in a window of its own, installing with this window's install.
+    private void OpenGetMods()
+    {
+        if (getModsWindow is not null)
+        {
+            getModsWindow.WindowState = System.Windows.WindowState.Normal;
+            getModsWindow.Activate();
+            return;
+        }
+        getModsWindow = new Modern.GetModsWindow(new Modern.ModBrowserHost(SelectedInstall, InstallArchiveFile, text => notice.Text = text));
+        new System.Windows.Interop.WindowInteropHelper(getModsWindow).Owner = Handle;
+        System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(getModsWindow);
+        getModsWindow.Closed += (_, _) => getModsWindow = null;
+        getModsWindow.Show();
     }
 
     private async void InstallArchive()
     {
-        if (SelectedInstall() is not { } game) return;
+        if (SelectedInstall() is null) return;
         using var dialog = new OpenFileDialog
         {
             Title = "Choose a car or track mod archive",
@@ -84,7 +106,18 @@ internal sealed partial class MainForm
             CheckFileExists = true,
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        var archive = dialog.FileName;
+        await InstallArchiveFile(dialog.FileName);
+    }
+
+    private bool installingArchive;
+
+    // Installs a mod archive into the selected install, after showing what goes where (Install from
+    // archive…, and Get mods' downloads). True when it was installed.
+    private async Task<bool> InstallArchiveFile(string archive)
+    {
+        if (SelectedInstall() is not { } game) return false;
+        if (installingArchive) { notice.Text = "Another mod is being installed: try again when it is done."; return false; }
+        installingArchive = true;
         var staging = Path.Combine(Installations.DataFolder(game), "staging");
         installArchive.Enabled = false;
         ModArchivePlan? plan = null;
@@ -95,11 +128,11 @@ internal sealed partial class MainForm
             if (!plan.CanInstall)
             {
                 notice.Text = plan.Problem ?? "Nothing in that archive can be installed.";
-                return;
+                return false;
             }
             var preview = await Task.Run(() => ModArchiveInstaller.Preview(plan, game));
-            if (!ConfirmInstall(plan, preview)) { notice.Text = "Nothing was installed."; return; }
-            if (Installations.IsRunning(game)) { notice.Text = "Close rFactor before installing mods."; return; }
+            if (!ConfirmInstall(plan, preview)) { notice.Text = "Nothing was installed."; return false; }
+            if (Installations.IsRunning(game)) { notice.Text = "Close rFactor before installing mods."; return false; }
             notice.Text = $"Installing {plan.ArchiveName}…";
             var progress = new Progress<(int Done, int Total)>(p => notice.Text = $"Installing {plan.ArchiveName}: {p.Done} of {p.Total} files…");
             IProgress<(int, int)> report = progress;
@@ -107,13 +140,16 @@ internal sealed partial class MainForm
             notice.Text = $"Installed {receipt.ArchiveName}: {receipt.Files.Count} file(s)" + (receipt.Files.Any(f => f.Replaced) ? $", {receipt.Files.Count(f => f.Replaced)} replaced (kept for Uninstall)." : ".");
             RefreshArchiveList();
             LoadContent(game);
+            return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             notice.Text = "The mod could not be installed: " + error.Message;
+            return false;
         }
         finally
         {
+            installingArchive = false;
             if (plan is not null)
             {
                 try { ModArchiveInstaller.DeleteStaging(plan); }
@@ -121,6 +157,13 @@ internal sealed partial class MainForm
             }
             EnableActions();
         }
+    }
+
+    // Self-tests.
+    internal Modern.GetModsWindow? OpenGetModsForTest()
+    {
+        OpenGetMods();
+        return getModsWindow;
     }
 
     private bool ConfirmInstall(ModArchivePlan plan, ModArchivePreview preview)

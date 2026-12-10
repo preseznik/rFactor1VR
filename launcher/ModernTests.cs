@@ -15,7 +15,7 @@ using RFactor1VR.Modern;
 internal static class ModernTests
 {
     private static readonly string[] Pages =
-        ["Drive", "Championships", "Times", "Statistics", "Cars", "Tracks", "Mods", "Setups", "Replays", "Screenshots", "Video", "VR", "Controls", "Advanced", "Logs"];
+        ["Drive", "Championships", "Times", "Statistics", "Cars", "Tracks", "Mods", "GetMods", "Setups", "Replays", "Screenshots", "Video", "VR", "Controls", "Advanced", "Logs"];
 
     public static void Run(string output, string? game, Action<bool, string> check)
     {

@@ -64,7 +64,7 @@ if (-not (Test-Path -LiteralPath $InnoCompiler)) { throw "Inno Setup 7 compiler 
 $builtUtc = [DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm') + ' UTC'
 $output = Join-Path $root ("artifacts\packages\$Version-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $stage = Join-Path $output 'rFactor1VR'
-New-Item -ItemType Directory -Path "$stage\renderer", "$stage\licenses\OpenXR", "$stage\licenses\MinHook", "$stage\licenses\SharpCompress" -Force | Out-Null
+New-Item -ItemType Directory -Path "$stage\renderer", "$stage\licenses\OpenXR", "$stage\licenses\MinHook", "$stage\licenses\SharpCompress", "$stage\licenses\WebView2" -Force | Out-Null
 Write-Host "Packaging rFactor 1 VR $Version $Channel ($revision) into $output"
 
 # The 32-bit renderer, built in Release from the current source, apart from the development build.
@@ -90,11 +90,12 @@ $stamped = (Get-Item -LiteralPath "$stage\rFactor1VR.exe").VersionInfo.ProductVe
 if (-not $stamped.StartsWith($Version)) { throw "The launcher reports version '$stamped', not $Version." }
 
 Copy-Item -LiteralPath (Join-Path $root 'README.md'), (Join-Path $root 'CHANGELOG.md') -Destination $stage
-# The OpenXR loader and MinHook are linked into d3d9.dll; SharpCompress into the launcher.
+# The OpenXR loader and MinHook are linked into d3d9.dll; SharpCompress and the WebView2 SDK (Get mods) into the launcher.
 Copy-Item -LiteralPath (Join-Path $openXr 'LICENSE') -Destination "$stage\licenses\OpenXR\LICENSE.txt"
 Get-ChildItem -LiteralPath (Join-Path $openXr 'LICENSES') -File | Copy-Item -Destination "$stage\licenses\OpenXR"
 Copy-Item -LiteralPath (Join-Path $minHook 'LICENSE.txt') -Destination "$stage\licenses\MinHook\LICENSE.txt"
 Copy-Item -LiteralPath (Join-Path $root 'installer\licenses\SharpCompress-LICENSE.txt') -Destination "$stage\licenses\SharpCompress\LICENSE.txt"
+Copy-Item -LiteralPath (Join-Path $root 'installer\licenses\WebView2-LICENSE.txt') -Destination "$stage\licenses\WebView2\LICENSE.txt"
 
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $files = [ordered]@{}

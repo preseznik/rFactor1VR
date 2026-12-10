@@ -28,6 +28,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- RAR (4 and 5), 7z and zip mod archives (MIT; its license text ships in licenses\SharpCompress). -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="SharpCompress" Version="0.48.1" />
   </ItemGroup>
   <ItemGroup>
@@ -40,6 +41,7 @@
     <AssemblyMetadata Include="BuildRevision" Value="$(BuildRevision)" />
     <EmbeddedResource Include="assets\logo-display.png" LogicalName="RFactor1VR.logo-display.png" />
     <EmbeddedResource Include="assets\logo.ico" LogicalName="RFactor1VR.logo.ico" />
+    <EmbeddedResource Include="ModSites.js" LogicalName="RFactor1VR.ModSites.js" />
     <!-- The d3d9.dll proxy (native build, tools/build.ps1), staged into the game folder per session. -->
     <Content Condition="Exists('$(NativeBin)\d3d9.dll')" Include="$(NativeBin)\d3d9.dll" Link="renderer\d3d9.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <!-- Reads controllers for the Controls tab and the controller recentre button (DrivingInput.cs). -->

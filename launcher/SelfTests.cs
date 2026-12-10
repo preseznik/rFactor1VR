@@ -49,6 +49,7 @@ internal static class SelfTests
             Window(output);
             if (game is not null) Install(output, Installations.Normalize(game));
             ModernTests.Run(output, game is null ? null : Installations.Normalize(game), (condition, detail) => Check(condition, detail));
+            GetModsTests.Browser(Directory.CreateDirectory(Path.Combine(output, "modern")).FullName, (condition, detail) => Check(condition, detail));
         }
         catch (Exception error)
         {
@@ -75,6 +76,7 @@ internal static class SelfTests
         SteamVrStartChecks();
         RatingsChecks();
         ScreenshotsChecks();
+        GetModsTests.Core((condition, detail) => Check(condition, detail));
         Check(GameSession.IsCrashDumpName("rFactor-1234.dmp") && !GameSession.IsCrashDumpName("rFactor-.dmp") && !GameSession.IsCrashDumpName("rFactor-12a.dmp") &&
               !GameSession.IsCrashDumpName("rFactor.exe.1234.dmp") && !GameSession.IsCrashDumpName("other-1234.dmp"), "only the renderer's own dump names count as crash dumps");
 
@@ -716,6 +718,13 @@ internal static class SelfTests
                 $"the Replays tab counts the install's screenshots and says what takes them ({shotsShown.Summary} {shotsShown.HowTo})");
         }
         finally { File.Delete(shotPath); }
+
+        // Get mods…: the Mods tab opens the mod sites' browser in a window of its own (once).
+        var getModsButton = Find<Button>("GetMods");
+        var getMods = form.OpenGetModsForTest();
+        Check(getModsButton.Text == "Get mods…" && getMods is { IsVisible: true } && getMods.Browser is not null && form.OpenGetModsForTest() == getMods,
+            "the Mods tab's Get mods… opens the mod sites' browser in a window of its own, once");
+        getMods?.Close();
         var replayOptions = profileFile is null ? new ReplaySettings() : ReplaySettings.FromPlayer(profileFile);
         var quality = Find<ComboBox>("ReplayQuality");
         Check(replayOptions.Quality is null ? !quality.Enabled : quality.SelectedItem is Option { Value: var shownQuality } && shownQuality == replayOptions.Quality.ToString(),

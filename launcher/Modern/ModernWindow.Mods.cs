@@ -92,11 +92,12 @@ internal sealed partial class ModernWindow
             }
         }
         receipts.Fill(rows);
+        modBrowser?.InstalledChanged(); // Get mods marks what is installed
     }
 
     private async void InstallArchive()
     {
-        if (SelectedInstall() is not { } game) return;
+        if (SelectedInstall() is null) return;
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
             Title = "Choose a car or track mod archive",
@@ -104,7 +105,18 @@ internal sealed partial class ModernWindow
             CheckFileExists = true,
         };
         if (dialog.ShowDialog(this) != true) return;
-        var archive = dialog.FileName;
+        await InstallArchiveFile(dialog.FileName);
+    }
+
+    private bool installingArchive;
+
+    // Installs a mod archive into the selected install, after showing what goes where (Install from
+    // archive…, and Get mods' downloads). True when it was installed.
+    private async Task<bool> InstallArchiveFile(string archive)
+    {
+        if (SelectedInstall() is not { } game) return false;
+        if (installingArchive) { notice.Text = "Another mod is being installed: try again when it is done."; return false; }
+        installingArchive = true;
         var staging = Path.Combine(Installations.DataFolder(game), "staging");
         installArchive.IsEnabled = false;
         ModArchivePlan? plan = null;
@@ -115,11 +127,11 @@ internal sealed partial class ModernWindow
             if (!plan.CanInstall)
             {
                 notice.Text = plan.Problem ?? "Nothing in that archive can be installed.";
-                return;
+                return false;
             }
             var preview = await Task.Run(() => ModArchiveInstaller.Preview(plan, game));
-            if (!ConfirmInstall(plan, preview)) { notice.Text = "Nothing was installed."; return; }
-            if (Installations.IsRunning(game)) { notice.Text = "Close rFactor before installing mods."; return; }
+            if (!ConfirmInstall(plan, preview)) { notice.Text = "Nothing was installed."; return false; }
+            if (Installations.IsRunning(game)) { notice.Text = "Close rFactor before installing mods."; return false; }
             notice.Text = $"Installing {plan.ArchiveName}…";
             var progress = new Progress<(int Done, int Total)>(p => notice.Text = $"Installing {plan.ArchiveName}: {p.Done} of {p.Total} files…");
             IProgress<(int, int)> report = progress;
@@ -127,13 +139,16 @@ internal sealed partial class ModernWindow
             notice.Text = $"Installed {receipt.ArchiveName}: {receipt.Files.Count} file(s)" + (receipt.Files.Any(f => f.Replaced) ? $", {receipt.Files.Count(f => f.Replaced)} replaced (kept for Uninstall)." : ".");
             RefreshArchiveList();
             LoadContent(game);
+            return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             notice.Text = "The mod could not be installed: " + error.Message;
+            return false;
         }
         finally
         {
+            installingArchive = false;
             if (plan is not null)
             {
                 try { ModArchiveInstaller.DeleteStaging(plan); }

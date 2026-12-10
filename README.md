@@ -178,6 +178,15 @@ kept.
   The archive is unpacked into a temporary folder first. You see which files go where, and which
   existing files would be replaced, before anything changes. Programs inside archives are never
   run.
+- **Content → Get mods** (the Classic interface: **Get mods…** on the Mods tab) shows Classic
+  Motorsport Hub, OverTake and ModDB in a browser inside the launcher. Their pages get an
+  **Install** button beside each mod. It downloads the mod the site's own way and installs it into
+  the install chosen on Quick drive, after the same preview as **Install from an archive**. Some
+  OverTake downloads need a free account there, which you sign in to in that browser.
+  **Clear sign-ins** signs you out again. Only mod archives (`.zip`, `.rar`, `.7z`) are
+  downloaded, into `%LOCALAPPDATA%\rFactor1VR\Downloads`; for anything else, **Open in your
+  browser** opens the page in your own. Get mods needs Microsoft Edge WebView2, which comes with
+  Windows 11 and most Windows 10 PCs.
 - **Mods → Installed with rFactor 1 VR → Uninstall** removes exactly the files a mod added and puts
   back any file it replaced. Files changed since then are left alone.
 - Cars and tracks that no mod lists (loose content) can be driven with **None: any car on any
@@ -208,8 +217,8 @@ For a crash, tick **Diagnostic logging** on the Logs tab and reproduce it: the s
 also holds rFactor's own trace (`trace.txt`), the last files rFactor opened (in `proxy.log`) and a
 full-memory crash dump (`rFactor-<process id>.dmp`, often over 1 GB; only the newest three are kept).
 Each part can be turned off on its own.
-Settings, mod receipts and logs live in `%LOCALAPPDATA%\rFactor1VR`. They are kept when you update
-or uninstall.
+Settings, mod receipts, logs, Get mods' downloads and its sign-ins live in
+`%LOCALAPPDATA%\rFactor1VR`. They are kept when you update or uninstall.
 
 Uninstalling rFactor 1 VR leaves mods you installed with it in the game folder. To remove them,
 uninstall them on the Mods tab first.

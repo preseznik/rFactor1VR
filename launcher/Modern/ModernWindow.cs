@@ -177,6 +177,7 @@ internal sealed partial class ModernWindow : Window
         BuildCarsPage();
         BuildTracksPage();
         BuildModsPage();
+        BuildGetModsPage();
         BuildSetupsPage();
         BuildReplaysPage();
         BuildScreenshotsPage();
