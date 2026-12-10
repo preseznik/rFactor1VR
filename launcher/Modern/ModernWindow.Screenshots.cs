@@ -9,9 +9,10 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 // Media -> Screenshots (ProJict ccf5b048): the pictures rFactor's Screenshot control saved
-// (Screenshots.cs), newest first as tiles, the selected one large beside them; and the profile's
-// screenshot format, which goes into the profile only when changed here and on launch (as the replay
-// options do).
+// (Screenshots.cs), newest first as tiles, the selected one large beside them with the car and track it
+// was taken with (from the session's results, Screenshots.Session), which it can become the picture of;
+// and the profile's screenshot format, which goes into the profile only when changed here and on launch
+// (as the replay options do).
 internal sealed partial class ModernWindow
 {
     private const int ShotThumbnailPixels = 400, ShotDetailPixels = 1280;
@@ -31,7 +32,10 @@ internal sealed partial class ModernWindow
     private readonly TextButton copyShot = Ui.Button("Copy", "CopyScreenshot");
     private readonly TextButton deleteShot = Ui.Button("Delete", "DeleteScreenshot");
     private readonly TextButton openShotsFolder = Ui.Button("Open folder", "OpenScreenshotFolder");
-    private FrameworkElement? shotDetails, shotNone;
+    private readonly TextButton shotAsCar = Ui.Button("Use as car preview", "ScreenshotAsCarPreview");
+    private readonly TextButton shotAsTrack = Ui.Button("Use as track preview", "ScreenshotAsTrackPreview");
+    private FrameworkElement? shotDetails, shotNone, shotPreviews;
+    private Dictionary<string, ScreenshotSession> shotSessions = new(StringComparer.OrdinalIgnoreCase);
     private List<ScreenshotFile> screenshots = [];
     private string? screenshotsFolder;
     private (int Width, int Height)? shotSize;
@@ -95,6 +99,10 @@ internal sealed partial class ModernWindow
         actions.Margin = new Thickness(0, 10, 0, 2);
         detailStack.Children.Add(actions);
         detailStack.Children.Add(Ui.Row(copyShot, deleteShot));
+        shotPreviews = Ui.Row(shotAsCar, shotAsTrack);
+        shotPreviews.Margin = new Thickness(0, 8, 0, 0);
+        foreach (var button in new[] { shotAsCar, shotAsTrack }) ToolTipService.SetShowOnDisabled(button, true);
+        detailStack.Children.Add(shotPreviews);
         Ui.Tip(openShot, "Opens it in Windows' picture viewer.");
         Ui.Tip(copyShot, "Copies the picture, to paste into a message or an image editor.");
         Ui.Tip(deleteShot, "Moves it to the Recycle Bin.");
@@ -134,6 +142,8 @@ internal sealed partial class ModernWindow
             ShowInExplorer(folder);
         };
         copyShot.Click += (_, _) => CopyScreenshot();
+        shotAsCar.Click += (_, _) => UseScreenshotAsPreview(isTrack: false);
+        shotAsTrack.Click += (_, _) => UseScreenshotAsPreview(isTrack: true);
         deleteShot.Click += (_, _) => _ = DeleteScreenshot();
         // rFactor saves them while it runs: read them again whenever the page is opened.
         PageShown += key => { if (!WindowClosing && key == "Screenshots") LoadScreenshots(); };
@@ -145,7 +155,8 @@ internal sealed partial class ModernWindow
         try
         {
             var start = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
-            start.ArgumentList.Add(argument);
+            // A folder without its closing "\": Explorer opens Documents for a quoted one that ends in it.
+            start.ArgumentList.Add(argument.StartsWith("/select,", StringComparison.Ordinal) ? argument : Path.TrimEndingDirectorySeparator(argument));
             Process.Start(start)?.Dispose();
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException) { notice.Text = error.Message; }
@@ -162,19 +173,24 @@ internal sealed partial class ModernWindow
         var game = SelectedInstall();
         var folder = game is null || Installations.Problem(game) is not null ? null : Screenshots.Folder(game);
         var found = new List<ScreenshotFile>();
+        var sessions = new Dictionary<string, ScreenshotSession>(StringComparer.OrdinalIgnoreCase);
         if (folder is not null)
         {
+            var known = timesGame == game ? times : null;
             try { found = await Task.Run(() => Screenshots.Load(folder)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            try { sessions = await Task.Run(() => ShotSessions(game!, found, known)); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
         if (WindowClosing || version != screenshotsVersion) return;
         var keep = select ?? SelectedScreenshot()?.Path;
         screenshots = found;
+        shotSessions = sessions;
         screenshotsFolder = folder;
         shotLoads?.Cancel();
         shotLoads = null;
         shotTiles.Items.Clear();
-        foreach (var shot in found) shotTiles.Items.Add(new ScreenshotTile(shot));
+        foreach (var shot in found) shotTiles.Items.Add(new ScreenshotTile(shot, sessions.GetValueOrDefault(shot.Path)));
         shotTiles.SelectedItem = shotTiles.Items.OfType<ScreenshotTile>().FirstOrDefault(t => t.Shot.Path.Equals(keep, StringComparison.OrdinalIgnoreCase))
                                  ?? shotTiles.Items.OfType<ScreenshotTile>().FirstOrDefault();
         var control = Screenshots.Control(game, Ui.Selected(profile));
@@ -186,6 +202,27 @@ internal sealed partial class ModernWindow
         ShowScreenshot();
         if (currentPage == "Screenshots") await LoadScreenshotThumbnailsAsync();
     }
+
+    // Each screenshot's session (Screenshots.Session), from the results files the launcher keeps: new ones
+    // archived first, and the Times page's when it has read all of them already.
+    private static Dictionary<string, ScreenshotSession> ShotSessions(string game, List<ScreenshotFile> shots, ResultsLibrary? known)
+    {
+        var sessions = new Dictionary<string, ScreenshotSession>(StringComparer.OrdinalIgnoreCase);
+        if (shots.Count == 0) return sessions;
+        try { ResultsArchive.Import(game); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        var archive = ResultsArchive.Folder(game);
+        var count = Directory.Exists(archive) ? Directory.EnumerateFiles(archive, "*.xml").Count() : 0;
+        var results = known is not null && known.Files.Count + known.Unreadable == count ? known : ResultsLibrary.Load(archive);
+        var written = Screenshots.Written(results);
+        foreach (var shot in shots)
+            if (Screenshots.Session(shot.Taken, written) is { } session) sessions[shot.Path] = session;
+        return sessions;
+    }
+
+    // The installed car and track a screenshot was taken with, when they are known and installed.
+    private (DriveContent.CarEntry? Car, DriveContent.TrackEntry? Track) ShotContent(ScreenshotSession? session) =>
+        session is not null && content is { } catalog ? (catalog.ResultsCarEntry(session.VehFile, session.CarName), catalog.ResultsTrackEntry(session.Track, session.Venue)) : (null, null);
 
     private static string ShotKey(ScreenshotFile shot) => shot.Path + "|" + shot.Taken.Ticks.ToString(CultureInfo.InvariantCulture) + "|" + shot.Size.ToString(CultureInfo.InvariantCulture);
 
@@ -251,6 +288,7 @@ internal sealed partial class ModernWindow
         copyShot.IsEnabled = shot?.CanShow == true;
         shotSize = null;
         if (shot is null) return;
+        ShowShotPreviews(shot);
         shotOverline.Text = "SCREENSHOT  ·  " + shot.Format;
         shotTitle.Text = shot.Taken.ToString("f", CultureInfo.CurrentCulture);
         ShowShotFacts(shot);
@@ -268,7 +306,17 @@ internal sealed partial class ModernWindow
     {
         shotFacts.Children.Clear();
         shotFacts.RowDefinitions.Clear();
-        List<(string, string)> facts = [("Taken", shot.Taken.ToString("G", CultureInfo.CurrentCulture))];
+        List<(string, string)> facts = [];
+        var session = shotSessions.GetValueOrDefault(shot.Path);
+        if (session is not null)
+        {
+            var (car, track) = ShotContent(session);
+            facts.Add(("Car", car?.Label ?? session.CarName));
+            facts.Add(("Track", track?.Label ?? session.Track));
+            facts.Add(("Session", session.Label));
+        }
+        else facts.Add(("Car, track", "Not known: rFactor wrote no results for when it was taken (in the menus, or a session left without them)."));
+        facts.Add(("Taken", shot.Taken.ToString("G", CultureInfo.CurrentCulture)));
         if (shotSize is { } size) facts.Add(("Picture", $"{size.Width} × {size.Height} pixels"));
         facts.Add(("Size", Replays.SizeText(shot.Size)));
         facts.Add(("File", screenshotsFolder is { } folder && shot.Path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(folder, shot.Path) : shot.Path));
@@ -282,6 +330,51 @@ internal sealed partial class ModernWindow
             text.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             Grid.SetRow(name, row); Grid.SetRow(text, row); Grid.SetColumn(text, 1);
             shotFacts.Children.Add(name); shotFacts.Children.Add(text);
+        }
+    }
+
+    // Use as car / track preview: shown when the car and track are known; on when they are installed and
+    // the picture can be read.
+    private void ShowShotPreviews(ScreenshotFile shot)
+    {
+        if (shotPreviews is null) return;
+        var session = shotSessions.GetValueOrDefault(shot.Path);
+        Ui.Shown(shotPreviews, session is not null);
+        if (session is null) return;
+        var (car, track) = ShotContent(session);
+        var game = SelectedInstall();
+        shotAsCar.IsEnabled = shot.CanShow && car is not null && game is not null;
+        shotAsTrack.IsEnabled = shot.CanShow && track is not null && game is not null;
+        string Tip(string? label, string name, string noun, string page) =>
+            !shot.CanShow ? "Windows cannot read DDS pictures, so this one cannot be a preview." :
+            label is null ? $"{name} is not in this install, or more than one {noun} in it has that name." :
+            $"Shows this screenshot as {label}'s picture in the launcher: on Quick drive and in Content → {page}. The mod's files are not changed.";
+        Ui.Tip(shotAsCar, Tip(car?.Label, session.CarName, "car", "Cars"));
+        Ui.Tip(shotAsTrack, Tip(track?.Label, session.Track, "track", "Tracks"));
+    }
+
+    // The screenshot becomes the car's or the track's picture in the launcher (as Picture... on the Cars
+    // and Tracks pages does). One you chose or captured before is replaced after asking.
+    private void UseScreenshotAsPreview(bool isTrack, bool confirm = true)
+    {
+        if (SelectedScreenshot() is not { CanShow: true } shot || SelectedInstall() is not { } game || content is not { } catalog ||
+            shotSessions.GetValueOrDefault(shot.Path) is not { } session) return;
+        var (car, track) = ShotContent(session);
+        var (path, label) = isTrack ? (track?.Path, track?.Label) : (car?.Path, car?.Label);
+        if (path is null || catalog.Preview(path, isTrack) is not { } source) return;
+        var noun = isTrack ? "track" : "car";
+        if (confirm && File.Exists(source.OverridePath(game)) &&
+            !ModernDialog.Confirm(this, $"{label} already shows a picture you chose or captured. Show this screenshot instead?", $"Use as {noun} preview", "Use this one"))
+            return;
+        try
+        {
+            source.Import(game, shot.Path);
+            PreviewsChanged(source);
+            notice.Text = $"{label}: its picture is now the screenshot of {shot.Taken.ToString("g", CultureInfo.CurrentCulture)}.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or System.Runtime.InteropServices.ExternalException)
+        {
+            notice.Text = "The screenshot could not be used as a preview: " + error.Message;
         }
     }
 
@@ -360,11 +453,19 @@ internal sealed partial class ModernWindow
         return screenshots.Count;
     }
 
+    internal DriveContent? ContentForTest => content;
+
+    internal (bool Shown, bool Car, bool Track) ScreenshotPreviewsForTest() =>
+        (shotPreviews?.Visibility == Visibility.Visible, shotAsCar.IsEnabled, shotAsTrack.IsEnabled);
+
+    internal void UseScreenshotAsPreviewForTest(bool isTrack) => UseScreenshotAsPreview(isTrack, confirm: false);
+
     internal void ChooseScreenshotFormatForTest(int value) => Ui.SelectValue(shotFormat, value.ToString(CultureInfo.InvariantCulture));
 
     internal (bool Enabled, string? Selected) ScreenshotFormatForTest() => (shotFormat.IsEnabled, Ui.Selected(shotFormat));
 
-    // A screenshot as a tile: its picture, when it was taken, and its format and size.
+    // A screenshot as a tile: its picture, when it was taken, and the track and car when known (else its
+    // format and size).
     private sealed class ScreenshotTile : Grid
     {
         private readonly Image picture = new() { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -373,7 +474,7 @@ internal sealed partial class ModernWindow
         public bool PictureLoaded { get; private set; }
         public bool HasPicture => picture.Source is not null;
 
-        public ScreenshotTile(ScreenshotFile shot)
+        public ScreenshotTile(ScreenshotFile shot, ScreenshotSession? session)
         {
             Shot = shot;
             Width = BrowserTile.TileWidth;
@@ -390,13 +491,13 @@ internal sealed partial class ModernWindow
             var words = new StackPanel { Margin = new Thickness(9, 6, 9, 8) };
             var when = new TextBlock { Text = shot.Taken.ToString("g", CultureInfo.CurrentCulture), TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold };
             when.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-            var detail = new TextBlock { Text = shot.Format + "  ·  " + Replays.SizeText(shot.Size), TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12, Margin = new Thickness(0, 1, 0, 0) };
+            var detail = new TextBlock { Text = session is null ? shot.Format + "  ·  " + Replays.SizeText(shot.Size) : session.Track + "  ·  " + session.CarName, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12, Margin = new Thickness(0, 1, 0, 0) };
             detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             words.Children.Add(when);
             words.Children.Add(detail);
             SetRow(words, 1);
             Children.Add(words);
-            ToolTip = shot.Name;
+            ToolTip = session is null ? shot.Name : $"{shot.Name}\n{session.CarName} at {session.Track}, {session.Label}";
         }
 
         public void Show(BitmapSource? image)

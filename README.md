@@ -76,7 +76,10 @@ changes at once and is remembered.
 Press **F12** in rFactor, flat or in VR, to take a screenshot (F12 is rFactor's Screenshot control;
 rebind it on the **Controls** page if you like). **Media → Screenshots** shows them, newest first,
 with Open, Show in folder, Copy and Delete; **Save them as** picks JPG, PNG (no loss), BMP or DDS.
-rFactor keeps them in the install's `UserData\ScreenShots` folder.
+rFactor keeps them in the install's `UserData\ScreenShots` folder. A screenshot taken while driving
+shows the car, track and session it was taken in (from rFactor's results for that session), and
+**Use as car preview** or **Use as track preview** makes it that car's or track's picture in the
+launcher.
 
 The **Classic** interface is the earlier window with tabs. Both use the same settings, presets,
 times and championships. Switch under **Settings → Advanced** (in Classic, on the **Advanced**

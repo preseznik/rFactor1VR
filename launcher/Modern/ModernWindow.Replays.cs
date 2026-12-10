@@ -97,7 +97,8 @@ internal sealed partial class ModernWindow
             try
             {
                 var start = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
-                start.ArgumentList.Add(replay is not null ? "/select," + replay.Path : replaysFolder!);
+                // A folder without its closing "\": Explorer opens Documents for a quoted one that ends in it.
+                start.ArgumentList.Add(replay is not null ? "/select," + replay.Path : Path.TrimEndingDirectorySeparator(replaysFolder!));
                 Process.Start(start)?.Dispose();
             }
             catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException) { notice.Text = error.Message; }

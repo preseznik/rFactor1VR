@@ -247,7 +247,7 @@ internal static class ModernTests
             var setups = Wait(window.LoadSetupsForTest());
             check(setups >= 0, $"the Setups page reads the profile's setups ({setups})");
             testShots = MakeTestScreenshots(Screenshots.Folder(game));
-            ScreenshotsPage(window, game, testShots, check);
+            ScreenshotsPage(window, game, testShots, check, shots);
             window.SaveDrivePresetForTest("Modern self-test preset");
             check(DrivePresets.Load().Any(p => p.Name == "Modern self-test preset"), "a drive preset is saved from the Modern window");
             window.DeleteDrivePresetForTest();
@@ -351,6 +351,63 @@ internal static class ModernTests
               LauncherSettings.Load().Theme == Themes.DarkBlue, "Dark blue again: its colours, corners and headings are back, and saved");
     }
 
+    // A screenshot taken during a session shows its car, track and session, from the session's results
+    // file in the launcher's archive, and can become the car's picture. The results file (20 minutes ago
+    // to 6 minutes ago, with a car and a track of the install) is removed again, and so is the picture.
+    private static void ScreenshotSessions(ModernWindow window, string game, Action<bool, string> check, string pictures)
+    {
+        static string TrackName(DriveContent.TrackEntry e) => ModCatalog.FirstNonEmpty(e.Track.TrackName, e.Track.EventName, e.Track.VenueName);
+        var catalog = window.ContentForTest;
+        var car = catalog?.CarEntries.FirstOrDefault(e => catalog.ResultsCarEntry(Path.GetFileName(e.Path), "") == e);
+        var track = catalog?.TrackEntries.FirstOrDefault(e => catalog.ResultsTrackEntry(TrackName(e), "") == e);
+        if (catalog is null || car is null || track is null) { check(false, "the test install has a car and a track with names of their own"); return; }
+        var results = Path.Combine(Directory.CreateDirectory(ResultsArchive.Folder(game)).FullName, "rF1VR-selftest-screenshots.xml");
+        var source = catalog.Preview(car.Path, false)!;
+        var picture = source.OverridePath(game);
+        var kept = File.Exists(picture) ? File.ReadAllBytes(picture) : null;
+        try
+        {
+            File.WriteAllBytes(results, ResultsTests.Fixture(started: DateTimeOffset.Now.AddMinutes(-20).ToUnixTimeSeconds(), car: Path.GetFileName(car.Path),
+                carName: car.Car.Description, track: TrackName(track)));
+            File.SetLastWriteTime(results, DateTime.Now.AddMinutes(-6));
+            Wait(window.LoadScreenshotsForTest());
+            var shots = Screenshots.Load(Screenshots.Folder(game));
+            int Index(string name) => shots.FindIndex(s => s.Path.EndsWith(name, StringComparison.OrdinalIgnoreCase));
+            var during = Wait(window.SelectScreenshotForTest(Index("rF1VR-selftest-2.jpg")));
+            var buttons = window.ScreenshotPreviewsForTest();
+            Pump(() => false, 250);
+            Render(window, Path.Combine(pictures, "screenshots-session.png"));
+            check(during.Facts.Contains("Car: " + car.Label) && during.Facts.Contains("Track: " + track.Label) && during.Facts.Contains("Session: Practice 1") &&
+                  buttons is { Shown: true, Car: true, Track: true },
+                $"a screenshot taken during a session shows its car, track and session, and can be their preview ({during.Facts.Replace('\n', ';')})");
+            var later = Wait(window.SelectScreenshotForTest(Index("rF1VR-selftest-1.png")));
+            check(later.Facts.Contains("Car, track: Not known") && !window.ScreenshotPreviewsForTest().Shown,
+                $"one taken after the session has none, and no preview buttons ({later.Facts.Replace('\n', ';')})");
+            Wait(window.SelectScreenshotForTest(Index("rF1VR-selftest-2.jpg")));
+            window.UseScreenshotAsPreviewForTest(isTrack: false);
+            var width = 0;
+            if (File.Exists(picture))
+                using (var stream = File.OpenRead(picture)) width = BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0].PixelWidth;
+            check(width == 1500, $"Use as car preview makes the screenshot (1920 wide, made at most 1500) the car's picture ({width})");
+        }
+        finally
+        {
+            File.Delete(results);
+            // Quick drive's card may still be reading the new picture: let it finish.
+            for (var attempt = 0; ; ++attempt)
+            {
+                try
+                {
+                    if (kept is null) File.Delete(picture);
+                    else File.WriteAllBytes(picture, kept);
+                    break;
+                }
+                catch (IOException) when (attempt < 20) { Pump(() => false, 100); }
+            }
+        }
+        Wait(window.LoadScreenshotsForTest());
+    }
+
     // Screenshots (ProJict ccf5b048): pictures in the install's screenshot folder, as rFactor's Screenshot
     // control saves them. Named so they cannot be anyone's, and removed when the window's tests end.
     private static List<string> MakeTestScreenshots(string folder)
@@ -387,7 +444,7 @@ internal static class ModernTests
         ];
     }
 
-    private static void ScreenshotsPage(ModernWindow window, string game, List<string> testShots, Action<bool, string> check)
+    private static void ScreenshotsPage(ModernWindow window, string game, List<string> testShots, Action<bool, string> check, string shotsFolder)
     {
         var onDisk = Screenshots.Load(Screenshots.Folder(game));
         window.ShowPage("Screenshots");
@@ -412,6 +469,8 @@ internal static class ModernTests
                 $"Save them as PNG goes into the launch's profile changes, and back to the profile's format nothing does (profile {kept})");
         }
         else check(!format.Enabled, "without the profile's screenshot format, Save them as is off");
+
+        ScreenshotSessions(window, game, check, shotsFolder);
 
         var ddsIndex = onDisk.FindIndex(s => s.Path.EndsWith("rF1VR-selftest-3.dds", StringComparison.OrdinalIgnoreCase));
         var dds = Wait(window.SelectScreenshotForTest(ddsIndex));

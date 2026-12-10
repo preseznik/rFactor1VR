@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added: **Media → Screenshots** shows the car, the track and the session each screenshot was taken in, beside it and on its tile. The launcher works them out from rFactor's results file for that session, so screenshots taken before this version show them too. Screenshots taken in the menus, or in a session rFactor wrote no results for, show none.
+  - **Use as car preview** and **Use as track preview** make the screenshot that car's or track's picture in the launcher (Quick drive, **Content → Cars** and **Tracks**), as **Picture…** there does. The mod's files are not changed. A picture you chose or captured before is replaced only after you confirm.
+- Fixed: **Open folder** on the Screenshots page opened Documents instead of the screenshot folder, when the folder's path has a space in it (as `C:\Program Files (x86)\Steam\...` does). **Open folder** on the Replays page with no replay selected did the same, in both interfaces.
+
 ## 0.1.16 (Experimental)
 
 - Added: two more looks for the Modern interface, chosen under **Settings → Advanced → Appearance → Theme**.

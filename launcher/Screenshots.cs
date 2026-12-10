@@ -11,6 +11,11 @@ internal sealed record ScreenshotFile(string Path, long Size, DateTime Taken)
     public bool CanShow => !Path.EndsWith(".dds", StringComparison.OrdinalIgnoreCase);
 }
 
+// What a screenshot shows, from the results of the session it was taken in (Screenshots.Session): the
+// player's car (the .veh file name and its name), the layout (the GDB's TrackName) and its venue, and
+// the session (Practice 1, Race, ...).
+internal sealed record ScreenshotSession(string VehFile, string CarName, string Track, string Venue, string Label, DateTimeOffset Started);
+
 // The control that takes a screenshot, as the next launch has it: Text names it ("F12", "JOY1 B5"),
 // or is "Not bound"; FromLauncher when it is the Controls page's binding rather than the profile's.
 internal sealed record ScreenshotControl(string Text, bool Bound, bool FromLauncher);
@@ -30,8 +35,11 @@ internal static class Screenshots
     // The formats to choose from, rFactor's value for each (its 2, also JPG, shows as JPG).
     public static readonly (int Value, string Label)[] Formats = [(0, "JPG"), (3, "PNG (larger, no loss)"), (1, "BMP"), (4, "DDS (not shown here)")];
 
-    // The install's screenshot folder, as Config.ini names it.
-    public static string Folder(string game)
+    // The install's screenshot folder, as Config.ini names it, without the "\" it ends with there: Explorer
+    // opens Documents instead of a quoted folder that ends in "\" (C:\Program Files (x86)\...\ScreenShots\).
+    public static string Folder(string game) => Path.TrimEndingDirectorySeparator(Configured(game));
+
+    private static string Configured(string game)
     {
         var configured = DefaultFolder;
         try
@@ -65,6 +73,52 @@ internal static class Screenshots
     }
 
     public static void Delete(string path, bool recycle = true) => Replays.Delete(path, recycle);
+
+    // ---- the car and track ----
+
+    // The results files with when each was written, for Session.
+    public static List<(ResultFile File, DateTimeOffset Written)> Written(ResultsLibrary results)
+    {
+        var files = new List<(ResultFile, DateTimeOffset)>();
+        foreach (var file in results.Files)
+        {
+            try { if (File.Exists(file.Path)) files.Add((file, new DateTimeOffset(File.GetLastWriteTime(file.Path)))); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+        }
+        return files;
+    }
+
+    // The session a screenshot was taken in, from rFactor's results files: each weekend's file names the
+    // track, the player's car and when each session started, and is written when the player leaves the
+    // track, so after the pictures taken on it. A screenshot up to a minute before the first session
+    // (while it loads) or three after the file was written (the garage and results screens) counts too.
+    // When weekends overlap so, the one it was taken inside of, else the one that started last. The
+    // launcher keeps every results file (ResultsArchive), so older screenshots are found as well; ones
+    // taken in the menus, or in a session rFactor wrote no results for, have none.
+    public static ScreenshotSession? Session(DateTime taken, IReadOnlyList<(ResultFile File, DateTimeOffset Written)> files)
+    {
+        var when = new DateTimeOffset(taken);
+        (ResultFile File, DateTimeOffset Start, bool Inside)? best = null;
+        foreach (var (file, written) in files)
+        {
+            var played = file.Sessions.Where(s => s.Player is not null).ToList();
+            if (played.Count == 0) continue;
+            var start = played.Min(s => Started(s, file));
+            if (written < start || when < start - Early || when > written + Late) continue;
+            var inside = when >= start && when <= written;
+            if (best is not { } current || (inside && !current.Inside) || (inside == current.Inside && start > current.Start)) best = (file, start, inside);
+        }
+        if (best is not { File: var weekend }) return null;
+        var sessions = weekend.Sessions.Where(s => s.Player is not null).OrderBy(s => Started(s, weekend)).ToList();
+        var session = sessions.LastOrDefault(s => Started(s, weekend) <= when + Early) ?? sessions[0];
+        var player = session.Player!;
+        return new ScreenshotSession(player.VehFile, ModCatalog.FirstNonEmpty(player.VehName, Path.GetFileNameWithoutExtension(player.VehFile)),
+            weekend.Track, weekend.Venue, session.Label, Started(session, weekend));
+    }
+
+    private static readonly TimeSpan Early = TimeSpan.FromMinutes(1), Late = TimeSpan.FromMinutes(3);
+
+    private static DateTimeOffset Started(ResultSession session, ResultFile file) => session.Started != DateTimeOffset.MinValue ? session.Started : file.Started;
 
     // ---- the profile's format ----
     public static int? FileType(GameTextFile player) => RaceSettings.WholeNumber(player, FileTypeKey) is { } value && value is >= 0 and <= 4 ? value : null;

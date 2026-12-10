@@ -1166,7 +1166,8 @@ internal sealed partial class ModernWindow : Window
         try
         {
             Directory.CreateDirectory(folder);
-            Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { folder }, UseShellExecute = false })?.Dispose();
+            // Without a closing "\": Explorer opens Documents for a quoted folder that ends in one.
+            Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { Path.TrimEndingDirectorySeparator(folder) }, UseShellExecute = false })?.Dispose();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { notice.Text = error.Message; }
     }

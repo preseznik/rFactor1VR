@@ -85,6 +85,23 @@ internal sealed class DriveContent
 
     public static string? ResultsCar(string? selection) => selection is null ? null : Path.GetFileName(selection);
 
+    // The installed car and layout a results file names (a screenshot's, Screenshots.Session), when only
+    // one fits: the .veh file name, and by its name when several have it; the GDB's TrackName, and by
+    // the venue when several have it.
+    public CarEntry? ResultsCarEntry(string vehFile, string carName)
+    {
+        var named = CarEntries.Where(e => Path.GetFileName(e.Path).Equals(vehFile, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (named.Count > 1) named = [.. named.Where(e => e.Car.Description.Equals(carName, StringComparison.OrdinalIgnoreCase))];
+        return named.Count == 1 ? named[0] : null;
+    }
+
+    public TrackEntry? ResultsTrackEntry(string track, string venue)
+    {
+        var named = TrackEntries.Where(e => ModCatalog.FirstNonEmpty(e.Track.TrackName, e.Track.EventName, e.Track.VenueName).Equals(track, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (named.Count > 1) named = [.. named.Where(e => e.Track.VenueName.Equals(venue, StringComparison.OrdinalIgnoreCase))];
+        return named.Count == 1 ? named[0] : null;
+    }
+
     // The garage's setups folder for the selected layout (UserData\<profile>\Settings\<this>).
     public string? SetupsFolder(string? selection) => selection is not null && catalog.FindTrack(selection) is { } track ? track.SettingsFolder : null;
 

@@ -76,6 +76,7 @@ internal static class SelfTests
         SteamVrStartChecks();
         RatingsChecks();
         ScreenshotsChecks();
+        ScreenshotSessionChecks();
         GetModsTests.Core((condition, detail) => Check(condition, detail));
         Check(GameSession.IsCrashDumpName("rFactor-1234.dmp") && !GameSession.IsCrashDumpName("rFactor-.dmp") && !GameSession.IsCrashDumpName("rFactor-12a.dmp") &&
               !GameSession.IsCrashDumpName("rFactor.exe.1234.dmp") && !GameSession.IsCrashDumpName("other-1234.dmp"), "only the renderer's own dump names count as crash dumps");
@@ -897,15 +898,37 @@ internal static class SelfTests
 
     // rFactor's screenshots (ProJict ccf5b048): the folder Config.ini names, the pictures in it newest first,
     // the profile's format, and the control that takes them.
+    // The session a screenshot was taken in, from the results files: the weekend it was taken inside of
+    // (a minute early or three late still count), and in it the session that had started by then.
+    private static void ScreenshotSessionChecks()
+    {
+        var t0 = new DateTimeOffset(2026, 12, 10, 14, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 10, 14, 0, 0)));
+        var you = ChampionshipTests.Driver("You", 1, player: true, car: "NSC06_0.VEH");
+        var first = ChampionshipTests.Race("a.xml", t0, "Toban Raceway Park Short", "Practice1", you) with { Venue = "Toban" };
+        first = first with { Sessions = [.. first.Sessions, new ResultSession("Race", t0.AddMinutes(20), 5, 0, [you])] };
+        var second = ChampionshipTests.Race("b.xml", t0.AddMinutes(31), "Orchard Lake Oval", "Practice1",
+            ChampionshipTests.Driver("You", 1, player: true, car: "RF302.VEH"));
+        var nobody = ChampionshipTests.Race("c.xml", t0.AddHours(2), "Empty", "Practice1", ChampionshipTests.Driver("AI", 1));
+        List<(ResultFile, DateTimeOffset)> files = [(first, t0.AddMinutes(30)), (second, t0.AddMinutes(60)), (nobody, t0.AddHours(3))];
+        string At(double minutes) => Screenshots.Session(t0.AddMinutes(minutes).LocalDateTime, files) is { } s ? $"{s.VehFile} {s.Track} {s.Label}" : "none";
+        Check(At(5) == "NSC06_0.VEH Toban Raceway Park Short Practice 1" && At(25) == "NSC06_0.VEH Toban Raceway Park Short Race",
+            $"a screenshot during a weekend has its car, track and the session that had started ({At(5)}; {At(25)})");
+        Check(At(-0.5) == "NSC06_0.VEH Toban Raceway Park Short Practice 1" && At(-2) == "none",
+            $"half a minute before the first session counts (loading), two minutes do not ({At(-0.5)}; {At(-2)})");
+        Check(At(32) == "RF302.VEH Orchard Lake Oval Practice 1" && At(65) == "none" && At(62) == "RF302.VEH Orchard Lake Oval Practice 1",
+            $"after a weekend's results were written: the next weekend it was taken in, else three minutes of the last ({At(32)}; {At(62)}; {At(65)})");
+        Check(At(150) == "none" && Screenshots.Session(t0.LocalDateTime, []) is null, "a weekend without the player, or no results, gives none");
+    }
+
     private static void ScreenshotsChecks()
     {
         var game = Path.Combine(LauncherSettings.DataDirectory, "screenshot-test");
         if (Directory.Exists(game)) Directory.Delete(game, true);
         Directory.CreateDirectory(game);
-        Check(Screenshots.Folder(game) == Path.Combine(game, @"UserData\ScreenShots\"), "screenshots go to UserData\\ScreenShots without a Config.ini");
+        Check(Screenshots.Folder(game) == Path.Combine(game, @"UserData\ScreenShots"), "screenshots go to UserData\\ScreenShots without a Config.ini, named without a closing \\ (Explorer opens Documents for one)");
         File.WriteAllText(Path.Combine(game, "Config.ini"), "[ Directories ]\r\nScreenShotsDir=Pictures\\Shots\\\r\n");
         var folder = Screenshots.Folder(game);
-        Check(folder == Path.Combine(game, @"Pictures\Shots\"), $"the screenshot folder is Config.ini's ScreenShotsDir ({folder})");
+        Check(folder == Path.Combine(game, @"Pictures\Shots"), $"the screenshot folder is Config.ini's ScreenShotsDir ({folder})");
 
         Directory.CreateDirectory(Path.Combine(folder, "Old"));
         var now = DateTime.Now;
