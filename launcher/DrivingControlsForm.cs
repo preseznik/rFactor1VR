@@ -29,10 +29,26 @@ internal sealed class DrivingControlsForm : LauncherForm
     private DrivingControls settings;
     private readonly ControlsContext context;
     private readonly CheckBox enabled = new() { Name = "BindingsEnabled", Text = "Use these bindings for launcher sessions", AutoSize = true, UseMnemonic = false };
-    private readonly ListView rows = new() { Name = "BindingRows", View = View.Details, FullRowSelect = true, MultiSelect = false, Dock = DockStyle.Fill, HideSelection = false, ShowItemToolTips = true };
+    private readonly ListView rows = new BufferedListView { Name = "BindingRows", View = View.Details, FullRowSelect = true, MultiSelect = false, Dock = DockStyle.Fill, HideSelection = false, ShowItemToolTips = true };
     private readonly Label selection = new() { AutoSize = true, Tag = "hint", Margin = new Padding(0, 6, 0, 0), UseMnemonic = false };
     private readonly Button bind, clear, useProfile, calibrate;
     public DrivingControls Result => settings;
+
+    // Live: while the window is in front, each binding lights up while its input is pressed (an axis
+    // past a tenth of its travel): bright where a launcher session uses it, dim where it does not (the
+    // profile's under a launcher binding). The Live column says how far, or that the controller is missing.
+    private const double LitAt = 0.1;
+    private readonly System.Windows.Forms.Timer liveTimer = new() { Interval = 40 };
+    private readonly Dictionary<string, DrivingBinding> profileBound = [];
+    private readonly Dictionary<string, LiveState> liveShown = [];
+    private DrivingInput? live;
+    private Font? bold;
+    private readonly record struct LiveState(int Control, int Launcher, int Profile, string Live);
+
+    private sealed class BufferedListView : ListView
+    {
+        public BufferedListView() => DoubleBuffered = true; // the lit cells repaint without flicker
+    }
 
     public DrivingControlsForm(DrivingControls current, ControlsContext context)
     {
@@ -41,17 +57,24 @@ internal sealed class DrivingControlsForm : LauncherForm
         Text = Branding.Title + " — Driving bindings"; ClientSize = new(1000, 760); MinimumSize = new(780, 560);
         StartPosition = FormStartPosition.CenterParent; AutoScaleMode = AutoScaleMode.Dpi; Font = new Font("Segoe UI", 9.5f);
         enabled.Checked = settings.Enabled;
-        rows.Columns.Add("Control", 210); rows.Columns.Add("Launcher binding", 330); rows.Columns.Add("Profile's binding", 300); rows.Columns.Add("Note", 120);
+        rows.Columns.Add("Control", 200); rows.Columns.Add("Launcher binding", 280); rows.Columns.Add("Profile's binding", 245);
+        rows.Columns.Add("Note", 105); rows.Columns.Add("Live", 95); // 925 in all: no sideways scrolling at the default size
+        // Lit cells are drawn here, so that they show in the selected row too; the rest as Windows draws them.
+        rows.OwnerDraw = true;
+        rows.DrawColumnHeader += DrawHeader;
+        rows.DrawItem += (_, e) => e.DrawDefault = false;
+        rows.DrawSubItem += DrawLiveCell;
         foreach (var group in DrivingControls.Groups) rows.Groups.Add(new ListViewGroup(group.Name, group.Note.Length > 0 ? $"{group.Name} ({group.Note})" : group.Name));
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(16), RowCount = 6, ColumnCount = 1 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(16), RowCount = 7, ColumnCount = 1 };
         layout.ColumnStyles.Add(new(SizeType.Percent, 100));
-        for (var i = 0; i < 6; ++i) layout.RowStyles.Add(new(i == 3 ? SizeType.Percent : SizeType.AutoSize, i == 3 ? 100 : 0));
+        for (var i = 0; i < 7; ++i) layout.RowStyles.Add(new(i == 3 ? SizeType.Percent : SizeType.AutoSize, i == 3 ? 100 : 0));
         layout.Controls.Add(enabled, 0, 0);
         var profileText = context.ProfileFile is null
             ? "The profile's controls could not be read (no profile chosen on the Drive tab, or rFactor has not created its controller file yet)."
             : $"Controls you bind here replace the profile's ({context.Profile}) for launcher sessions only; the others keep the profile's, as set in rFactor's Controls menu. " +
               "Controllers are found by name at each launch, so a re-plugged wheel keeps its bindings.";
+        profileText += " Press a button or key, or move an axis, to see its bindings light up: bright where a launcher session uses them.";
         layout.Controls.Add(new Label { Text = profileText, AutoSize = true, MaximumSize = new(940, 0), Margin = new(0, 6, 0, 10), Tag = "hint", UseMnemonic = false }, 0, 1);
 
         Button Add(FlowLayoutPanel panel, string name, string label, Action action)
@@ -63,8 +86,29 @@ internal sealed class DrivingControlsForm : LauncherForm
         {
             var row = new TableLayoutPanel { Name = name, Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
             row.ColumnStyles.Add(new(SizeType.AutoSize)); row.ColumnStyles.Add(new(SizeType.Percent, 100));
-            var actions = new FlowLayoutPanel { Name = name + "Actions", Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = Padding.Empty };
-            row.Controls.Add(new Label { Text = caption, AutoSize = true, MinimumSize = new(80, 0), Anchor = AnchorStyles.Left, Margin = new(0, 0, 8, 0), Tag = "section" });
+            // An auto-sized flow panel here is measured before it has its width, as if each button
+            // had a line of its own, and the row then stood that tall. Its height is set from its
+            // width instead, and the caption sits level with the first line of buttons.
+            var actions = new FlowLayoutPanel { Name = name + "Actions", Dock = DockStyle.Fill, AutoSize = false, WrapContents = true, Margin = Padding.Empty, Height = 1 };
+            var label = new Label { Text = caption, AutoSize = true, MinimumSize = new(80, 0), Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new(0, 0, 8, 0), Tag = "section" };
+            void Fit()
+            {
+                if (actions.Width <= 0 || actions.Controls.Count == 0) return;
+                var height = actions.GetPreferredSize(new Size(actions.Width, 0)).Height;
+                if (actions.Height != height)
+                {
+                    actions.Height = height;
+                    // Set during the window's layout, the new height would not reach the rows around it:
+                    // they are laid out again once that is done.
+                    if (actions.IsHandleCreated) actions.BeginInvoke(() => actions.Parent?.PerformLayout(actions, nameof(Bounds)));
+                }
+                var first = actions.Controls[0];
+                var top = Math.Max(0, first.Margin.Top + (first.Height - label.Height) / 2);
+                if (label.Margin.Top != top) label.Margin = new(0, top, 8, 0);
+            }
+            actions.SizeChanged += (_, _) => Fit();
+            actions.ControlAdded += (_, e) => { e.Control!.SizeChanged += (_, _) => Fit(); Fit(); };
+            row.Controls.Add(label);
             row.Controls.Add(actions); return (row, actions);
         }
         var setup = Toolbar("BindingSetup", "Set up");
@@ -86,9 +130,10 @@ internal sealed class DrivingControlsForm : LauncherForm
         calibrate = Add(selected.Actions, "BindingCalibrate", "Axis settings…", Calibrate);
         clear = Add(selected.Actions, "BindingClear", "No input", () => { settings.Assign(DrivingBinding.None(SelectedAction())); enabled.Checked = true; RefreshRows(); });
         useProfile = Add(selected.Actions, "BindingUseProfile", "Use the profile's", () => { settings.Remove(SelectedAction()); RefreshRows(); });
-        var selectedPanel = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2, Margin = new(0, 8, 0, 0) };
-        selectedPanel.Controls.Add(selected.Row); selectedPanel.Controls.Add(selection);
-        layout.Controls.Add(selectedPanel, 0, 4);
+        // Rows of the window itself: in a table of their own, the row would not grow when its buttons wrap.
+        selected.Row.Margin = new(0, 8, 0, 0);
+        layout.Controls.Add(selected.Row, 0, 4);
+        layout.Controls.Add(selection, 0, 5);
 
         var profiles = Toolbar("BindingProfiles", "Saved sets");
         Add(profiles.Actions, "BindingSaveProfile", "Save…", SaveProfile);
@@ -99,11 +144,124 @@ internal sealed class DrivingControlsForm : LauncherForm
         dialogButtons.Controls.Add(cancel); CancelButton = cancel;
         var footer = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new(0, 12, 0, 0) };
         footer.ColumnStyles.Add(new(SizeType.Percent, 100)); footer.ColumnStyles.Add(new(SizeType.AutoSize));
-        footer.Controls.Add(profiles.Row); footer.Controls.Add(dialogButtons); layout.Controls.Add(footer, 0, 5);
+        footer.Controls.Add(profiles.Row); footer.Controls.Add(dialogButtons); layout.Controls.Add(footer, 0, 6);
         rows.SelectedIndexChanged += (_, _) => UpdateSelection();
         rows.DoubleClick += (_, _) => Guard(() => CaptureBinding(SelectedAction(), false));
         Controls.Add(layout);
+        if (context.ProfileFile is { } profileFile)
+            foreach (var binding in DrivingControls.FromControllerFile(profileFile, context.Connected).Bindings) profileBound[binding.Action] = binding;
         RefreshRows();
+        liveTimer.Tick += (_, _) => PollLive();
+        Shown += (_, _) => { OpenLive(); liveTimer.Start(); };
+    }
+
+    private void OpenLive()
+    {
+        if (live is not null || !DrivingInput.Available) return; // keyboard bindings still light up
+        try { live = new DrivingInput(Handle); }
+        catch (Exception error) when (error is IOException or DllNotFoundException or BadImageFormatException or EntryPointNotFoundException) { live = null; }
+    }
+
+    private void PollLive()
+    {
+        if (IsDisposed) return;
+        if (ActiveForm != this) { ShowLive(_ => null); return; } // not while another window has the keyboard
+        var samples = new Dictionary<string, DrivingInput.Sample?>(StringComparer.OrdinalIgnoreCase);
+        ShowLive(binding =>
+        {
+            if (binding.Unbound) return null;
+            if (binding.Keyboard) return KeyHeld(binding.Key) ? 1 : 0;
+            if (live is null) return null; // controllers cannot be read
+            if (!samples.TryGetValue(binding.DeviceId, out var sample))
+                samples[binding.DeviceId] = sample = live.Devices.FirstOrDefault(d => d.Id.Equals(binding.DeviceId, StringComparison.OrdinalIgnoreCase)) is { } device ? live.Read(device) : null;
+            return sample is { Connected: not 0 } read ? DrivingInput.Level(binding, read) : double.NaN; // NaN: not connected
+        });
+    }
+
+    // level: how far a binding's input is pressed (0 to 1), NaN when its controller is missing, null when unknown.
+    private void ShowLive(Func<DrivingBinding, double?> level)
+    {
+        static bool Lit(double? value) => value is >= LitAt;
+        foreach (ListViewItem row in rows.Items)
+        {
+            if (row.Tag is not string action || row.SubItems.Count < 5) continue;
+            var mine = settings.For(action);
+            profileBound.TryGetValue(action, out var theirs);
+            var launcherUsed = enabled.Checked && mine is not null;
+            var used = launcherUsed ? mine : theirs;
+            var launcherLevel = mine is null ? null : level(mine);
+            var profileLevel = theirs is null ? null : level(theirs);
+            var usedLevel = launcherUsed ? launcherLevel : profileLevel;
+            var text = usedLevel is not { } value || used is null ? "" : double.IsNaN(value) ? "Not connected" : value < LitAt ? "" :
+                used.Axis ? Math.Round(value * 100).ToString(CultureInfo.InvariantCulture) + "%" : "On";
+            var state = new LiveState(Lit(usedLevel) ? 2 : 0, Lit(launcherLevel) ? (launcherUsed ? 2 : 1) : 0, Lit(profileLevel) ? (launcherUsed ? 1 : 2) : 0, text);
+            if (liveShown.TryGetValue(action, out var shown) && shown == state) continue;
+            liveShown[action] = state;
+            row.SubItems[4].Text = state.Live;
+            rows.Invalidate(row.Bounds);
+        }
+    }
+
+    // 2: the input a launcher session uses; 1: one it does not (the profile's under a launcher binding).
+    internal static (Color Back, Color Fore) LitColors(int strength, Color ink) => strength == 2
+        ? LauncherAppearance.Dark ? (Color.FromArgb(28, 122, 68), Color.White) : (Color.FromArgb(170, 228, 186), Color.FromArgb(10, 56, 26))
+        : LauncherAppearance.Dark ? (Color.FromArgb(30, 64, 50), ink) : (Color.FromArgb(222, 242, 227), ink);
+
+    // An owner-drawn list's header loses the dark mode's light text: drawn as the dark mode draws it.
+    private void DrawHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
+    {
+        if (!Application.IsDarkModeEnabled || e.Header is null) { e.DrawDefault = true; return; }
+        using (var back = new SolidBrush(Color.FromArgb(25, 25, 25))) e.Graphics.FillRectangle(back, e.Bounds);
+        using (var line = new Pen(Color.FromArgb(99, 99, 99))) e.Graphics.DrawLine(line, e.Bounds.Right - 1, e.Bounds.Top, e.Bounds.Right - 1, e.Bounds.Bottom - 1);
+        TextRenderer.DrawText(e.Graphics, e.Header.Text, rows.Font, Rectangle.FromLTRB(e.Bounds.Left + 6, e.Bounds.Top, e.Bounds.Right - 4, e.Bounds.Bottom), rows.ForeColor,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    private void DrawLiveCell(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        var strength = e.Item?.Tag is string action && liveShown.TryGetValue(action, out var state)
+            ? e.ColumnIndex switch { 0 or 4 => state.Control, 1 => state.Launcher, 2 => state.Profile, _ => 0 }
+            : 0;
+        if (strength == 0 || e.SubItem is null) { e.DrawDefault = true; return; }
+        var (back, fore) = LitColors(strength, rows.ForeColor);
+        var bounds = e.Bounds;
+        if (e.ColumnIndex == 0) bounds.Width = Math.Min(bounds.Width, rows.Columns[0].Width); // the first cell's bounds can span the row
+        using (var brush = new SolidBrush(back)) e.Graphics.FillRectangle(brush, bounds);
+        TextRenderer.DrawText(e.Graphics, e.SubItem.Text, e.SubItem.Font, Rectangle.FromLTRB(bounds.Left + 6, bounds.Top, bounds.Right - 2, bounds.Bottom), fore,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    // rFactor's key numbers (DirectInput scan codes) to Windows' virtual keys, the left and right
+    // Shift, Ctrl and Alt apart.
+    private static readonly Lazy<Dictionary<int, int>> VirtualKeys = new(() =>
+    {
+        var keys = new Dictionary<int, int>();
+        foreach (var vk in new[] { 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5 }.Concat(Enumerable.Range(1, 254)))
+            if (vk is not (0x10 or 0x11 or 0x12) && ControllerCodes.KeyFromVirtualKey(vk) is { } dik) keys.TryAdd(dik, vk);
+        return keys;
+    });
+
+    private static bool KeyHeld(int dik) => VirtualKeys.Value.TryGetValue(dik, out var vk) && (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+
+    internal (int Control, int Launcher, int Profile, string Live) LiveForTest(string action, Func<DrivingBinding, double?> level)
+    {
+        liveTimer.Stop();
+        ShowLive(level);
+        var state = liveShown[action];
+        return (state.Control, state.Launcher, state.Profile, state.Live);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            liveTimer.Dispose();
+            live?.Dispose(); live = null;
+        }
+        base.Dispose(disposing);
+        if (disposing) bold?.Dispose();
     }
 
     private void Guard(Action action)
@@ -148,12 +306,19 @@ internal sealed class DrivingControlsForm : LauncherForm
                 row.SubItems.Add(context.ProfileBindings.TryGetValue(action, out var value) ? ControllerCodes.Describe(value, context.JoystickName) : "—");
                 var shared = SharedWith(action);
                 row.SubItems.Add(shared.Count > 0 ? "Shared ⚠" : binding is null ? "" : "Launcher");
+                row.SubItems.Add(""); // Live
+                row.UseItemStyleForSubItems = false; // cells light up on their own
                 row.ToolTipText = shared.Count > 0 ? "Also on this input: " + string.Join(", ", shared) : binding is null ? "The profile's binding applies." : DrivingControls.Describe(binding);
-                if (binding is not null) row.Font = new Font(rows.Font, FontStyle.Bold);
+                if (binding is not null)
+                {
+                    bold ??= new Font(rows.Font, FontStyle.Bold);
+                    foreach (ListViewItem.ListViewSubItem cell in row.SubItems) cell.Font = bold;
+                }
                 rows.Items.Add(row);
                 if (action == keep) row.Selected = true;
             }
         rows.EndUpdate();
+        liveShown.Clear(); // new rows: light them afresh
         rows.SelectedItems.Cast<ListViewItem>().FirstOrDefault()?.EnsureVisible();
         UpdateSelection();
     }

@@ -30,6 +30,41 @@ internal sealed class DriveContent
 
     public static DriveContent Load(string game) => new(ModCatalog.Load(game, Installations.DataFolder(game)));
 
+    // What changed since the install was read before, for the launcher to say after reading it again
+    // (cars, tracks and mods copied in or deleted by hand); null when nothing did: the catalog then is
+    // the same object (ModCatalog.Load returns it when no file changed).
+    public string? ChangesSince(DriveContent before)
+    {
+        if (ReferenceEquals(before.catalog, catalog)) return null;
+        static (List<T> Added, List<T> Removed) Diff<T>(IEnumerable<T> was, IEnumerable<T> now, Func<T, string> key)
+        {
+            var old = was.DistinctBy(key, StringComparer.OrdinalIgnoreCase).ToDictionary(key, StringComparer.OrdinalIgnoreCase);
+            var current = now.DistinctBy(key, StringComparer.OrdinalIgnoreCase).ToDictionary(key, StringComparer.OrdinalIgnoreCase);
+            return ([.. current.Where(p => !old.ContainsKey(p.Key)).Select(p => p.Value)], [.. old.Where(p => !current.ContainsKey(p.Key)).Select(p => p.Value)]);
+        }
+        static string Count<T>(List<T> items, Func<T, string> label, string one, string many) => items.Count switch
+        {
+            0 => "",
+            1 => $"{one} ({label(items[0])})",
+            <= 3 => $"{items.Count} {many} ({string.Join(", ", items.Select(label))})",
+            _ => $"{items.Count} {many}",
+        };
+        static string List(IEnumerable<string> parts)
+        {
+            var shown = parts.Where(p => p.Length > 0).ToList();
+            return shown.Count <= 1 ? shown.FirstOrDefault() ?? "" : string.Join(", ", shown[..^1]) + " and " + shown[^1];
+        }
+        var series = Diff(before.mods, mods, m => m.Path);
+        var cars = Diff(before.drivable, drivable, c => c.Path);
+        var tracks = Diff(before.catalog.Tracks, catalog.Tracks, t => t.ScnPath);
+        var found = List([Count(series.Added, m => m.Name, "a new series", "new series"), Count(cars.Added, c => c.Description, "a new car", "new cars"),
+            Count(tracks.Added, t => t.SceneDescription, "a new track", "new tracks")]);
+        var gone = List([Count(series.Removed, m => m.Name, "a series", "series"), Count(cars.Removed, c => c.Description, "a car", "cars"),
+            Count(tracks.Removed, t => t.SceneDescription, "a track", "tracks")]);
+        var text = (found.Length > 0 ? "Found " + found + ". " : "") + (gone.Length > 0 ? "No longer installed: " + gone + "." : "");
+        return text.Length > 0 ? text.Trim() : "The installed cars and tracks changed, and were read again.";
+    }
+
     public string Summary =>
         $"{mods.Count} mod(s), {drivable.Count} car(s), {catalog.Tracks.Count} track(s)" +
         (catalog.LooseCars.Count + catalog.LooseTracks.Count > 0 ? $", of which {catalog.LooseCars.Count} car(s) and {catalog.LooseTracks.Count} track(s) are in no mod." : ".");

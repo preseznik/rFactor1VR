@@ -82,7 +82,7 @@ internal sealed partial class MainForm
 
         driveInstallSection = Section(page, "Installation and profile");
         Field(page, "Game folder", install);
-        page.Controls.Add(Row(addInstall, removeInstall));
+        page.Controls.Add(Row(addInstall, removeInstall, refreshContent));
         Field(page, "Profile", profile);
         page.Controls.Add(skipIntro);
         tips.SetToolTip(modes, "Practice starts alone on track. Race uses the profile’s quick-race opponents and laps.");

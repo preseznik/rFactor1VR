@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Added: cars, tracks and mods you copy into the game folder yourself (or delete from it) show up without restarting the launcher. It reads the install again whenever you switch back to it, and says what it found ("Found 2 new cars (…) and a new track (…)."). Nothing on screen moves when nothing changed, and it does not read while rFactor runs.
+  - **Refresh** beside the install summary at the top right (Modern), **Refresh content** beside **Add folder…** (Classic), or F5 in either, read it again at once.
+- Added: **Edit bindings…** lights up a binding while its input is pressed, so you can check that each control is on the button, key, pedal or axis you meant. An axis lights up from a tenth of its travel, and the new **Live** column shows how far (62%), "On" for a button or key, or "Not connected" when that binding's controller is missing.
+  - The control's name and its binding light up bright green where a launcher session uses that binding. The profile's binding under a launcher binding lights up dim green: rFactor will not use it in launcher sessions.
+  - It reads controllers and the keyboard only while the window is in front.
+- Fixed: in **Edit bindings…** the rows of buttons above and below the list ("Set up", "Selected") stood several times taller than their buttons, with their captions floating below them, which left the list little room. They are now as tall as their buttons, with each caption beside its first line.
+
 ## 0.1.17 (Experimental)
 
 - Added: **Media → Screenshots** shows the car, the track and the session each screenshot was taken in, beside it and on its tile. The launcher works them out from rFactor's results file for that session, so screenshots taken before this version show them too. Screenshots taken in the menus, or in a session rFactor wrote no results for, show none.

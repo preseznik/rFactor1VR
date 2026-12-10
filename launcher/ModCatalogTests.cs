@@ -16,6 +16,7 @@ internal static class ModCatalogTests
         Section(check, "fixture", () => Fixture(Path.Combine(data, "game1"), Path.Combine(data, "cache"), check));
         Section(check, "config.ini", () => ConfigIni(Path.Combine(data, "game2"), check));
         Section(check, "errors", () => Errors(data, check));
+        Section(check, "rescan", () => Rescan(Path.Combine(data, "game3"), check));
         if (File.Exists(Path.Combine(SteamGame, "rFactor.exe")))
             Section(check, "steam install", () => RealInstall(Path.Combine(data, "steam-cache"), check));
     }
@@ -273,6 +274,37 @@ internal static class ModCatalogTests
         check(afterCorrupt.ParsedFiles == afterCorrupt.Cars.Count + afterCorrupt.Tracks.Count && afterCorrupt.Mods.Count == 5,
             $"cache: a corrupt JSON cache is ignored and rebuilt (parsed {afterCorrupt.ParsedFiles})");
         check(Throws<ArgumentException>(() => ModCatalog.Load(game, Path.Combine(game, "UserData"))), "cache: a cache folder inside the game folder is refused");
+    }
+
+    // What the launcher says after reading an install again: cars, tracks and mods copied in or deleted by hand.
+    private static void Rescan(string game, Action<bool, string> check)
+    {
+        BuildFixture(game);
+        var first = DriveContent.Load(game);
+        check(DriveContent.Load(game).ChangesSince(first) is null, "rescan: nothing changed, nothing to say");
+
+        var veh = Path.Combine(game, @"GameData\Vehicles\Loose\l5.veh");
+        Write(veh, "Description=Fifth Racer\nClasses=Indie\n");
+        var withCar = DriveContent.Load(game);
+        var said = withCar.ChangesSince(first);
+        check(said == "Found a new car (Fifth Racer).", $"rescan: a car copied in is named ({said})");
+
+        Write(Path.Combine(game, @"GameData\Locations\Delta\Delta_Ring.gdb"), "Delta_Ring\n{\n  Filter Properties = IndieTrack\n  TrackName = Delta Ring\n}\n");
+        Write(Path.Combine(game, @"GameData\Locations\Delta\Delta_Ring.scn"), "SearchPath=.\n");
+        Write(Path.Combine(game, @"rFm\Delta.rfm"), "Mod Name = Delta Cup\nVehicle Filter = Indie\nTrack Filter = IndieTrack\n");
+        var withMore = DriveContent.Load(game);
+        said = withMore.ChangesSince(withCar);
+        check(said == "Found a new series (Delta Cup) and a new track (Delta Ring).", $"rescan: a series and a track copied in are named ({said})");
+
+        File.Delete(veh);
+        Directory.Delete(Path.Combine(game, @"GameData\Locations\Delta"), recursive: true);
+        said = DriveContent.Load(game).ChangesSince(withMore);
+        check(said == "No longer installed: a car (Fifth Racer) and a track (Delta Ring).", $"rescan: deleted ones are named ({said})");
+
+        for (var i = 1; i <= 4; ++i) Write(Path.Combine(game, $@"GameData\Vehicles\Many\m{i}.veh"), $"Description=Many {i}\nClasses=Indie\n");
+        said = DriveContent.Load(game).ChangesSince(withMore);
+        check(said is not null && said.StartsWith("Found 4 new cars. ", StringComparison.Ordinal) && said.EndsWith("No longer installed: a car (Fifth Racer) and a track (Delta Ring).", StringComparison.Ordinal),
+            $"rescan: many are counted, not listed ({said})");
     }
 
     private static void ConfigIni(string game, Action<bool, string> check)

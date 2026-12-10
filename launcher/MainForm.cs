@@ -36,6 +36,9 @@ internal sealed partial class MainForm : LauncherForm
     // Drive
     private readonly ComboBox install = Combo("Install");
     private readonly Button addInstall = Button("Add folder…", "AddInstall");
+    private readonly Button refreshContent = Button("Refresh content", "RefreshContent");
+    private DateTime contentCheckedAt;
+    private bool contentChecking;
     private readonly Button removeInstall = Button("Remove", "RemoveInstall");
     private readonly ComboBox profile = Combo("Profile");
     private readonly ComboBox mod = Combo("Mod");
@@ -111,6 +114,13 @@ internal sealed partial class MainForm : LauncherForm
         var help = new Button { Text = "?", Name = "HelpAbout", AccessibleName = "Help / About", Size = new Size(36, 36), Anchor = AnchorStyles.Right };
         help.Click += (_, _) => ShowAbout();
         HelpRequested += (_, e) => { e.Handled = true; ShowAbout(); }; // F1
+        KeyDown += (_, e) => { if (e.KeyCode == Keys.F5 && e.Modifiers == Keys.None) { e.Handled = true; if (refreshContent.Enabled) RescanContent(asked: true); } };
+        // Cars, tracks and mods copied into the game folder (or deleted) by hand show up when the
+        // launcher comes back to the front.
+        Activated += (_, _) => RescanContent(asked: false);
+        refreshContent.Click += (_, _) => RescanContent(asked: true);
+        tips.SetToolTip(refreshContent, "Reads the install's cars, tracks and mods again (F5), for ones you copied into the game folder or deleted yourself. " +
+                                        "The launcher also does this whenever you switch back to it.");
         tips.SetToolTip(help, "Help / About, with updates. You can also press F1.");
         updateButton.Click += (_, _) => ShowAbout(); // as in GRID2VR and DIRT3VR: beside ?, while a newer release exists
         Shown += async (_, _) =>
@@ -491,6 +501,56 @@ internal sealed partial class MainForm : LauncherForm
             state.Text = "The mods could not be read: " + error;
             return;
         }
+        contentCheckedAt = DateTime.UtcNow;
+        ShowContent(game, loaded);
+    }
+
+    // Reads the install again, off the window's thread, and shows what changed; nothing on screen moves
+    // when nothing did. When the window comes back to the front: at most every 5 seconds, and not while
+    // rFactor runs (it reads the same files) or the content is being read anyway. Refresh and F5 always.
+    private async void RescanContent(bool asked)
+    {
+        if (IsDisposed || SelfTesting && !asked || SelectedInstall() is not { } game || content is not { } before) return;
+        if (contentChecking || !asked && (supervisor is { HasExited: false } || DateTime.UtcNow - contentCheckedAt < TimeSpan.FromSeconds(5))) return;
+        contentChecking = true;
+        contentCheckedAt = DateTime.UtcNow;
+        var version = contentVersion;
+        if (asked) notice.Text = "Reading the installed cars, tracks and mods…";
+        DriveContent? loaded = null;
+        string? error = null;
+        try { loaded = await Task.Run(() => DriveContent.Load(game)); }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { error = failure.Message; }
+        finally { contentChecking = false; }
+        if (IsDisposed) return;
+        if (version != contentVersion || SelectedInstall() != game || content != before)
+        {
+            if (asked && notice.Text == "Reading the installed cars, tracks and mods…") notice.Text = ""; // read in full meanwhile
+            return;
+        }
+        if (loaded is null)
+        {
+            if (asked) notice.Text = "The mods could not be read: " + error;
+            return;
+        }
+        if (loaded.ChangesSince(before) is not { } changes)
+        {
+            if (asked) notice.Text = "No cars, tracks or mods were added or removed.";
+            return;
+        }
+        ++contentVersion;
+        ShowContent(game, loaded);
+        notice.Text = changes;
+    }
+
+    internal async Task<string> RescanContentForTest()
+    {
+        RescanContent(asked: true);
+        for (var i = 0; i < 500 && contentChecking; ++i) await Task.Delay(10);
+        return notice.Text;
+    }
+
+    private void ShowContent(string game, DriveContent loaded)
+    {
         content = loaded;
         if (Tabs.SelectedTab?.Text == "Mods") _ = CheckContent(); // otherwise when the tab is opened
         FillMods(choices.For(game));
@@ -671,7 +731,7 @@ internal sealed partial class MainForm : LauncherForm
         endSession.Visible = supervisor is not null || previewBatch is not null;
         endSession.Enabled = previewBatch is { Stop: false } ||
             (previewBatch is null && supervisor is not null && GameSession.ReadStatus(sessionGame ?? "") is { State: SessionStatus.Running });
-        install.Enabled = addInstall.Enabled = !running;
+        install.Enabled = addInstall.Enabled = refreshContent.Enabled = !running;
         EnablePresetButtons();
         EnableSetupButtons();
         EnableReplayButtons();

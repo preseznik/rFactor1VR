@@ -87,6 +87,9 @@ internal sealed partial class ModernWindow : Window
     private readonly TextButton restore = Ui.Button("Restore original files", "RestoreFiles");
     private readonly TextButton openLogs = Ui.Button("Open logs", "OpenLogs");
     private readonly TextButton endSession = Ui.Button("End session", "EndSession");
+    private readonly TextButton refreshContent = Ui.Button("Refresh", "RefreshContent");
+    private DateTime contentCheckedAt;
+    private bool contentChecking;
     private readonly TextButton updateButton = Ui.Button("", "UpdateAvailable");
     private readonly TextButton maximize = new TextButton().Named("Maximize");
 
@@ -203,9 +206,14 @@ internal sealed partial class ModernWindow : Window
             if (!ended) notice.Text = "No rFactor started by rFactor 1 VR is running from that folder.";
         };
         sessionTimer.Tick += (_, _) => PollSession();
+        // Cars, tracks and mods copied into the game folder (or deleted) by hand show up when the
+        // launcher comes back to the front.
+        Activated += (_, _) => RescanContent(asked: false);
+        refreshContent.Click += (_, _) => RescanContent(asked: true);
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.F1) { e.Handled = true; ShowAbout(); }
+            else if (e.Key == Key.F5) { e.Handled = true; if (refreshContent.IsEnabled) RescanContent(asked: true); }
             else if (capturingPanelKey >= 0) CapturePanelKey(e);
         };
         ContentRendered += async (_, _) =>
@@ -319,6 +327,14 @@ internal sealed partial class ModernWindow : Window
         state.FontSize = 12.5;
         state.MaxWidth = 560;
         state.SetResourceReference(ForegroundProperty, "Muted");
+        refreshContent.SetResourceReference(StyleProperty, "Quiet");
+        refreshContent.VerticalAlignment = VerticalAlignment.Center;
+        refreshContent.Margin = new Thickness(6, 0, 0, 0);
+        refreshContent.FontSize = 12.5;
+        Ui.Tip(refreshContent, "Reads the install's cars, tracks and mods again (F5), for ones you copied into the game folder or deleted yourself. " +
+                               "The launcher also does this whenever you switch back to it.");
+        DockPanel.SetDock(refreshContent, Dock.Right);
+        row.Children.Add(refreshContent);
         DockPanel.SetDock(state, Dock.Right);
         row.Children.Add(state);
         row.Children.Add(subNav);
@@ -774,6 +790,56 @@ internal sealed partial class ModernWindow : Window
             state.Text = "The mods could not be read: " + error;
             return;
         }
+        contentCheckedAt = DateTime.UtcNow;
+        ShowContent(game, loaded);
+    }
+
+    // Reads the install again, off the window's thread, and shows what changed; nothing on screen moves
+    // when nothing did. When the window comes back to the front: at most every 5 seconds, and not while
+    // rFactor runs (it reads the same files) or the content is being read anyway. Refresh and F5 always.
+    private async void RescanContent(bool asked)
+    {
+        if (closed || SelfTesting && !asked || SelectedInstall() is not { } game || content is not { } before) return;
+        if (contentChecking || !asked && (supervisor is not null || DateTime.UtcNow - contentCheckedAt < TimeSpan.FromSeconds(5))) return;
+        contentChecking = true;
+        contentCheckedAt = DateTime.UtcNow;
+        var version = contentVersion;
+        if (asked) notice.Text = "Reading the installed cars, tracks and mods…";
+        DriveContent? loaded = null;
+        string? error = null;
+        try { loaded = await Task.Run(() => DriveContent.Load(game)); }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { error = failure.Message; }
+        finally { contentChecking = false; }
+        if (closed) return;
+        if (version != contentVersion || SelectedInstall() != game || content != before)
+        {
+            if (asked && notice.Text == "Reading the installed cars, tracks and mods…") notice.Text = ""; // read in full meanwhile
+            return;
+        }
+        if (loaded is null)
+        {
+            if (asked) notice.Text = "The mods could not be read: " + error;
+            return;
+        }
+        if (loaded.ChangesSince(before) is not { } changes)
+        {
+            if (asked) notice.Text = "No cars, tracks or mods were added or removed.";
+            return;
+        }
+        ++contentVersion;
+        ShowContent(game, loaded);
+        notice.Text = changes;
+    }
+
+    internal async Task<string> RescanContentForTest()
+    {
+        RescanContent(asked: true);
+        for (var i = 0; i < 500 && contentChecking; ++i) await Task.Delay(10);
+        return notice.Text;
+    }
+
+    private void ShowContent(string game, DriveContent loaded)
+    {
         content = loaded;
         if (currentPage == "Mods") _ = CheckContent(); // otherwise when the page is opened
         FillMods(choices.For(game));
@@ -950,7 +1016,7 @@ internal sealed partial class ModernWindow : Window
         endSession.Visibility = supervisor is not null || previewBatch is not null ? Visibility.Visible : Visibility.Collapsed;
         endSession.IsEnabled = previewBatch is { Stop: false } ||
             (previewBatch is null && supervisor is not null && GameSession.ReadStatus(sessionGame ?? "") is { State: SessionStatus.Running });
-        install.IsEnabled = addInstall.IsEnabled = !running;
+        install.IsEnabled = addInstall.IsEnabled = refreshContent.IsEnabled = !running;
         EnablePresetButtons();
         EnableSetupButtons();
         EnableReplayButtons();

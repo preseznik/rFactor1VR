@@ -663,6 +663,8 @@ internal static class SelfTests
         Application.DoEvents();
         var expectedProblems = content.CheckContent();
         var contentChecked = Wait(form.CheckContentForTest());
+        var rescanned = Wait(form.RescanContentForTest());
+        Check(rescanned == "No cars, tracks or mods were added or removed.", $"Refresh content reads the install again ({rescanned})");
         Check(contentChecked.Rows == expectedProblems.Count && contentChecked.Summary.Length > 0, $"the Mods tab checks the install's content ({contentChecked.Summary})");
 
         // Replays: the install's, named from its content; an auto-named one is kept, then deleted.
@@ -870,9 +872,94 @@ internal static class SelfTests
             Check(rows.Items.Count == DrivingControls.Actions.Length && accelerate.SubItems[2].Text == expected && accelerate.SubItems[1].Text == "—",
                 $"the bindings list shows every control with the profile's binding ({accelerate.SubItems[2].Text})");
             bindings.Close();
+            LiveBindings(game, profileName!, controllerFile, output);
         }
         form.Close();
     }
+
+    // Edit bindings lights each binding up while its input is pressed: bright where a launcher session
+    // uses it, dim where it does not, with how far in the Live column (levels given here, not read).
+    private static void LiveBindings(string game, string profileName, string controllerFile, string output)
+    {
+        var wheel = new DrivingBinding { Action = "Steer Left", DeviceId = "{RF1VR-SELF-TEST-WHEEL}", Device = "Self-test wheel", Product = "{RF1VR-SELF-TEST}", Input = "X-", Rest = "centre" };
+        var launcherSet = new DrivingControls { Enabled = true };
+        launcherSet.Assign(wheel);
+        var context = ControlsContext.Load(game, profileName);
+        var profileKeys = DrivingControls.FromControllerFile(GameTextFile.Load(controllerFile), context.Connected).Bindings
+            .Where(b => b.Keyboard).Select(b => b.Action).ToHashSet();
+        using var dialog = new DrivingControlsForm(launcherSet, context);
+        dialog.Show();
+        Application.DoEvents();
+        var rows = (ListView)dialog.Controls.Find("BindingRows", true).Single();
+        double? turned(DrivingBinding b) => b.DeviceId == wheel.DeviceId ? 0.62 : b.Keyboard && b.Action is "Steer Left" or "Accelerate" ? 1 : 0;
+        var steer = dialog.LiveForTest("Steer Left", turned);
+        Check(steer == (2, 2, profileKeys.Contains("Steer Left") ? 1 : 0, "62%"),
+            $"a launcher binding lights up with its control and travel, the profile's under it dimly ({steer})");
+        var accelerate = dialog.LiveForTest("Accelerate", turned);
+        Check(accelerate == (profileKeys.Contains("Accelerate") ? (2, 0, 2, "On") : (0, 0, 0, "")), $"the profile's key lights up where no launcher binding replaces it ({accelerate})");
+        var brake = dialog.LiveForTest("Brake", turned);
+        Check(brake == (0, 0, 0, ""), $"a control whose input is not pressed stays dark ({brake})");
+        var steerRow = rows.Items.Cast<ListViewItem>().First(r => r.Text == "Steer Left");
+        Check(steerRow.SubItems[4].Text == "62%" && rows.OwnerDraw, "the Live column shows the travel, and the list draws the lit cells");
+        var unplugged = dialog.LiveForTest("Steer Left", b => b.DeviceId == wheel.DeviceId ? double.NaN : 0);
+        Check(unplugged == (0, 0, 0, "Not connected"), $"a launcher binding on a missing controller says so ({unplugged})");
+        var released = dialog.LiveForTest("Steer Left", _ => 0);
+        Check(released == (0, 0, 0, "") && steerRow.SubItems[4].Text == "", $"released, the row goes dark again ({released})");
+        ((CheckBox)dialog.Controls.Find("BindingsEnabled", true).Single()).Checked = false;
+        var profileOnly = dialog.LiveForTest("Steer Left", turned);
+        Check(profileOnly == (profileKeys.Contains("Steer Left") ? (2, 1, 2, "On") : (0, 1, 0, "")),
+            $"with the launcher's bindings off, the profile's is the one used ({profileOnly})");
+        ((CheckBox)dialog.Controls.Find("BindingsEnabled", true).Single()).Checked = true;
+        var accelerateRow = rows.Items.Cast<ListViewItem>().First(r => r.Text == "Accelerate");
+        accelerateRow.Selected = true;
+        rows.TopItem = rows.Items[0];
+        dialog.LiveForTest("Steer Left", turned);
+        Toolbars(dialog, rows, "default size");
+        Snap(dialog, Path.Combine(output, "install-bindings-live.png"));
+        dialog.ClientSize = new Size(1, dialog.ClientSize.Height); // as narrow as it goes: the buttons wrap
+        Toolbars(dialog, rows, "narrowest");
+        Snap(dialog, Path.Combine(output, "install-bindings-narrow.png"));
+        dialog.Close();
+    }
+
+    // Each toolbar row is as tall as its lines of buttons, with its caption level with the first line,
+    // and the list has the rest of the window.
+    private static void Toolbars(Form dialog, ListView rows, string size)
+    {
+        for (var i = 0; i < 5; ++i) { Application.DoEvents(); Thread.Sleep(20); }
+        foreach (var name in new[] { "BindingSetup", "BindingSelection", "BindingProfiles" })
+        {
+            var row = (TableLayoutPanel)dialog.Controls.Find(name, true).Single();
+            var actions = (FlowLayoutPanel)dialog.Controls.Find(name + "Actions", true).Single();
+            var caption = row.Controls.OfType<Label>().Single();
+            var buttons = actions.Controls.Cast<Control>().ToList();
+            var bottom = buttons.Max(b => b.Bottom + b.Margin.Bottom);
+            var first = buttons[0];
+            var middle = caption.Top + caption.Height / 2;
+            var shown = buttons.All(b => b.Right <= actions.Width && b.Bottom <= actions.Height) && actions.Bottom <= row.Height &&
+                        row.Parent is { } parent && row.Bottom <= parent.ClientSize.Height;
+            Check(shown && Math.Abs(actions.Height - bottom) <= 2 && Math.Abs(row.Height - bottom) <= 2 && middle >= first.Top && middle <= first.Bottom,
+                $"{size}: the {caption.Text} row is as tall as its buttons ({row.Height} for {bottom}) with its caption beside the first ({middle} in {first.Top}..{first.Bottom})");
+        }
+        Check(rows.Height >= 200, $"{size}: the bindings list has the room the toolbars leave ({rows.Height})");
+    }
+
+    // DrawToBitmap leaves a list view blank: the window draws itself, as on screen.
+    private static void Snap(Form form, string path)
+    {
+        for (var i = 0; i < 5; ++i) { Application.DoEvents(); Thread.Sleep(20); }
+        using var bitmap = new Bitmap(form.Width, form.Height);
+        using (var graphics = Graphics.FromImage(bitmap))
+        {
+            var hdc = graphics.GetHdc();
+            try { PrintWindow(form.Handle, hdc, 2); } // PW_RENDERFULLCONTENT
+            finally { graphics.ReleaseHdc(hdc); }
+        }
+        bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool PrintWindow(nint window, nint hdc, uint flags);
 
     // Without Application.Run, each DoEvents is the outermost message loop, and leaving it puts a
     // plain context back on the thread: the window's awaits would then resume on the thread pool and

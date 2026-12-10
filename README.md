@@ -131,7 +131,10 @@ Set up your wheel, pedals and buttons on the **Controls** tab before you put the
   - **Edit bindings…** lists all of rFactor's controls with the launcher's binding next to the
     profile's. **Bind…** takes a controller input, **Key…** a key, and **Axis settings…** an
     axis's rest position, dead zone and sensitivity. Start from one of rFactor's presets or copy
-    the profile's bindings, and **Save…** or **Load…** sets of bindings.
+    the profile's bindings, and **Save…** or **Load…** sets of bindings. Press a button or key, or
+    move an axis, and its bindings light up: bright green where a launcher session uses them, dim
+    where it does not (the profile's under a launcher binding). The **Live** column shows how far an
+    axis is pressed, or that a binding's controller is not connected.
   - **Live input…** shows what each controller sends, named as rFactor names it (JOY1 X axis −,
     JOY2 Button 5), and tests force feedback.
 
@@ -209,6 +212,9 @@ kept.
   path.
 - **Drive → Add folder…** adds another rFactor folder, for example a copy kept for one league's mods.
   Each folder keeps its own mod receipts and recovery data.
+- Cars, tracks and mods you copy into the game folder yourself show up when you switch back to the
+  launcher; it says what it found. **Refresh** (Modern, top right), **Refresh content** (Classic,
+  beside **Add folder…**) or F5 read the folder again at once.
 
 Another mod's `d3d9.dll` in the game folder (a ReShade or ENB, say) cannot run alongside rFactor 1
 VR; the launcher names it and asks you to move it out first.

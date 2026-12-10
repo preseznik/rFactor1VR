@@ -239,6 +239,10 @@ internal static class ModernTests
 
             // The other pages, from the same data as the Classic window.
             window.ShowPage("Mods");
+            var contentBefore = window.ContentForTest;
+            var rescanned = Wait(window.RescanContentForTest());
+            check(rescanned == "No cars, tracks or mods were added or removed." && ReferenceEquals(window.ContentForTest, contentBefore),
+                $"Refresh reads the install again and keeps the lists when nothing changed ({rescanned})");
             var checkedContent = Wait(window.CheckContentForTest());
             check(checkedContent.Summary.Length > 0 && !checkedContent.Summary.Contains("could not"), $"the content check runs ({checkedContent.Summary})");
             var replays = Wait(window.LoadReplaysForTest());

@@ -255,6 +255,23 @@ internal static class ControlsTests
         Check(DrivingInput.Detect("Pit Menu Up", device, rest, Sample(s => { s.Values[1] = 1f; s.Pov[0] = 9000; })) is { Input: "P0R" }, "a hat pushed right is P0R");
         Check(DrivingInput.Detect("Pit Menu Up", device, rest, Sample(s => { s.Values[1] = 1f; s.Pov[0] = 4500; })) is null, "a diagonal hat binds nothing");
 
+        // How far a binding is pressed, for Edit bindings to light it up.
+        var steer = new DrivingBinding { Action = "Steer Left", DeviceId = WheelSlot.Id, Input = "X-", Rest = "centre" };
+        Check(Math.Abs(DrivingInput.Level(steer, Sample(s => s.Values[0] = -0.62f)) - 0.62) < 0.001 && DrivingInput.Level(steer, Sample(s => s.Values[0] = 0.5f)) == 0,
+            "a steering half is pressed by how far it is turned, and not at all the other way");
+        var pedal = new DrivingBinding { Action = "Accelerate", DeviceId = WheelSlot.Id, Input = "Y-", Rest = "max" };
+        Check(DrivingInput.Level(pedal, Sample(s => s.Values[1] = 1f)) == 0 && Math.Abs(DrivingInput.Level(pedal, Sample(s => s.Values[1] = 0f)) - 0.5) < 0.001 &&
+              DrivingInput.Level(pedal, Sample(s => s.Values[1] = -1f)) == 1, "a pedal resting at its maximum is pressed over its whole travel");
+        var floor = pedal with { Input = "Y+", Rest = "min" };
+        Check(DrivingInput.Level(floor, Sample(s => s.Values[1] = -1f)) == 0 && Math.Abs(DrivingInput.Level(floor, Sample(s => s.Values[1] = 0.5f)) - 0.75) < 0.001,
+            "a pedal resting at its minimum too");
+        var button = new DrivingBinding { Action = "Shift Up", DeviceId = WheelSlot.Id, Input = "B5" };
+        Check(DrivingInput.Level(button, Sample(s => s.Buttons[4] = 1)) == 1 && DrivingInput.Level(button, Sample()) == 0, "a button is pressed while held");
+        var noAxis = Sample(s => s.Values[0] = -1f);
+        noAxis.Axes = 0; // a struct: set here, not in the lambda
+        Check(DrivingInput.Level(steer, DrivingInput.Sample.Empty()) == 0 && DrivingInput.Level(steer, noAxis) == 0,
+            "a missing controller or axis presses nothing");
+
         var capture = new DrivingCapture(device, "Shift Up");
         long now = 0;
         void Feed(DrivingInput.Sample sample, int milliseconds) { for (var t = 0; t < milliseconds; t += 40) capture.Update(sample, now += 40); }

@@ -229,6 +229,22 @@ internal sealed class DrivingInput : IDisposable
         return button is >= 0 and < 128 && sample.Buttons[button] != 0;
     }
 
+    // How far a bound input is pressed in a sample, 0 to 1 (Edit bindings lights a binding by it): an
+    // axis by its travel from where it rests toward the bound direction (a centred axis over its half,
+    // a pedal over its whole range), a button or hat 1 while held.
+    public static double Level(DrivingBinding binding, Sample sample)
+    {
+        if (sample.Connected == 0 || !binding.Controller) return 0;
+        if (!binding.Axis) return Down(binding, sample) ? 1 : 0;
+        var axis = ControllerCodes.AxisIndex(binding.Input);
+        if ((sample.Axes & (1u << axis)) == 0) return 0;
+        var value = Math.Clamp((double)sample.Values[axis], -1, 1);
+        if (!double.IsFinite(value)) return 0;
+        var direction = binding.Input[^1] == '+' ? 1 : -1;
+        var rest = binding.Rest switch { "min" => -1.0, "max" => 1.0, _ => 0.0 };
+        return Math.Clamp((value - rest) * direction / (rest == 0 ? 1 : 2), 0, 1);
+    }
+
     // A deliberate gesture since the rest sample, as an rFactor input. Buttons and hats win over
     // incidental axis travel. Axes: a centred axis (steering, a stick) binds the half it moved to; an
     // axis resting at one end (a pedal) binds its direction of travel, with Rest at that end.
