@@ -137,10 +137,13 @@ internal sealed class DriveContentPicker : LauncherForm
     private readonly ListBox results = new() { Name = "ContentResults", Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true };
     private readonly Button select = new() { Text = "Select", Name = "SelectContent", DialogResult = DialogResult.OK, AutoSize = true };
     private readonly Option[] items;
+    private readonly Func<string, string>? searchText;
 
-    public DriveContentPicker(string title, Option[] items, string? current)
+    // searchText: more words to find an item by (DriveContent.SearchText), besides its name and value.
+    public DriveContentPicker(string title, Option[] items, string? current, Func<string, string>? searchText = null)
     {
         this.items = items;
+        this.searchText = searchText;
         Text = "Browse " + title;
         search.PlaceholderText = "Search " + title;
         results.AccessibleName = title;
@@ -175,8 +178,7 @@ internal sealed class DriveContentPicker : LauncherForm
 
     public string? Selection => (results.SelectedItem as Option)?.Value;
 
-    internal static bool Matches(Option item, string query) => query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-        .All(word => item.Label.Contains(word, StringComparison.OrdinalIgnoreCase) || item.Value.Contains(word, StringComparison.OrdinalIgnoreCase));
+    internal static bool Matches(Option item, string query, string search = "") => DriveSearch.Matches(item, DriveSearch.Words(query), search);
 
     private void Filter(string? current)
     {
@@ -184,7 +186,7 @@ internal sealed class DriveContentPicker : LauncherForm
         try
         {
             results.Items.Clear();
-            results.Items.AddRange(items.Where(item => Matches(item, search.Text)).ToArray());
+            results.Items.AddRange(items.Where(item => Matches(item, search.Text, searchText?.Invoke(item.Value) ?? "")).ToArray());
             var selected = items.FirstOrDefault(item => item.Value.Equals(current, StringComparison.OrdinalIgnoreCase));
             if (selected is not null) results.SelectedItem = selected;
             if (results.SelectedIndex < 0 && results.Items.Count > 0) results.SelectedIndex = 0;

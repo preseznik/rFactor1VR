@@ -58,7 +58,10 @@ The launcher opens in the **Modern** interface: pages grouped under **Drive**, *
 **Content**, **Media** and **Settings**. **Content → Cars** and **Content → Tracks** show every
 installed car and track as a picture, with a filter, a series list, the details of the selected one
 and your best laps with it. **Select for Quick drive** (or a double-click) puts it on Quick drive;
-**Change…** on Quick drive's car and track cards opens these pages.
+**Change…** on Quick drive's car and track cards opens these pages. To pick by name without leaving
+Quick drive, type in **Find a car…** or **Find a track…** beside the list: what matches drops down
+(by name, and for cars also team, driver, number or class; for tracks venue or location), and Enter
+or a click picks it. The Classic interface's **Browse** finds by the same words.
 
 The **Classic** interface is the earlier window with tabs. Both use the same settings, presets,
 times and championships. Switch under **Settings → Advanced** (in Classic, on the **Advanced**

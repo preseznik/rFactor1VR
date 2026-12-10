@@ -3,13 +3,15 @@ namespace RFactor1VR.Modern;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 // Drive -> Quick drive: the car and the track as large pictures (from the content, or captured in the
 // showroom: ContentPreviews.cs), the session, series and preset, the race settings, and the install and
 // profile. Change… opens the Cars or Tracks page to pick by picture; the lists below the pictures pick
-// by name. As the Classic Drive tab (MainForm.Drive.cs), with the same preview batch.
+// by name, and the find box beside each list picks from what its words match (DriveSearch). As the
+// Classic Drive tab (MainForm.Drive.cs), with the same preview batch.
 internal sealed partial class ModernWindow
 {
     private DriveCard? driveCarCard, driveTrackCard;
@@ -92,6 +94,7 @@ internal sealed partial class ModernWindow
 
     private void BindCard(DriveCard card, ComboBox box, bool isTrack)
     {
+        card.SearchText = value => content?.SearchText(value, isTrack) ?? "";
         card.Browse.Click += (_, _) => ShowPage(isTrack ? "Tracks" : "Cars");
         card.PreviewMenu.Click += (_, _) => ShowPreviewMenu(card, box, isTrack);
         if (!isTrack) card.CaptureButton.Click += (_, _) => CaptureSelectedCar();
@@ -307,6 +310,8 @@ internal sealed partial class ModernWindow
     }
 
     // Self-tests: what a card shows.
+    internal DriveCard? DriveCardControlForTest(bool isTrack) => isTrack ? driveTrackCard : driveCarCard;
+
     internal (bool Picture, string Name, string Empty) DriveCardForTest(bool isTrack) =>
         (isTrack ? driveTrackCard : driveCarCard) is { } card ? (card.HasPicture, card.NameText, card.EmptyText) : (false, "", "");
 }
@@ -320,6 +325,15 @@ internal sealed class DriveCard : Border
     private readonly TextBlock name = new();
     private readonly Grid frame = new() { ClipToBounds = true };
     private readonly ComboBox selector;
+    private readonly TextBox find = new() { Width = 210 };
+    private readonly ListBox matches = new() { MaxHeight = 340, Focusable = false };
+    private readonly Popup results = new() { StaysOpen = false, Placement = PlacementMode.Bottom, AllowsTransparency = true };
+    private readonly DockPanel bottom = new();
+    public Func<string, string>? SearchText { get; set; }
+    public TextBox Find => find;
+    public ListBox Matches => matches;
+    public bool MatchesShown => results.IsOpen;
+    internal FrameworkElement FindRow => bottom;
     public TextButton Browse { get; }
     public TextButton PreviewMenu { get; }
     public TextButton CaptureButton { get; }
@@ -376,13 +390,74 @@ internal sealed class DriveCard : Border
         frame.SizeChanged += (_, e) => { if (e.WidthChanged) frame.Height = Math.Clamp(e.NewSize.Width * 0.5, 150, 390); };
         frame.Height = 260;
 
-        selector.Margin = new Thickness(12, 10, 12, 12);
+        selector.Margin = new Thickness(12, 10, 8, 12);
         System.Windows.Automation.AutomationProperties.SetName(selector, title);
+        BuildFind(title.ToLowerInvariant());
         var layout = new DockPanel();
-        DockPanel.SetDock(selector, Dock.Bottom);
-        layout.Children.Add(selector);
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        layout.Children.Add(bottom);
         layout.Children.Add(frame);
         Child = layout;
+    }
+
+    // The find box: what its words match in the list drops down under the row (Up and Down move,
+    // Enter or a click picks, Esc clears); the list keeps everything, so its selection only changes
+    // when the player picks.
+    private void BuildFind(string noun)
+    {
+        find.Named(Ui.Id(selector) + "Find");
+        find.Tag = $"Find a {noun}…";
+        find.Margin = new Thickness(0, 10, 12, 12);
+        System.Windows.Automation.AutomationProperties.SetName(find, $"Find a {noun}");
+        Ui.Tip(find, noun == "car" ? "Type part of a car's name, team, driver, number or class." : "Type part of a track's name, venue, location or layout.");
+        matches.Named(Ui.Id(selector) + "Matches");
+        matches.SetResourceReference(BackgroundProperty, "PanelHigh");
+        results.Child = matches;
+        results.PlacementTarget = bottom;
+        DockPanel.SetDock(find, Dock.Right);
+        bottom.Children.Add(find);
+        bottom.Children.Add(results); // in the card's tree: the window's styles reach the list
+        bottom.Children.Add(selector);
+        find.TextChanged += (_, _) => ShowMatches();
+        find.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key is Key.Down or Key.Up && results.IsOpen && matches.Items.Count > 0 && matches.Items[0] is Option)
+            {
+                matches.SelectedIndex = Math.Clamp(matches.SelectedIndex + (e.Key == Key.Down ? 1 : -1), 0, matches.Items.Count - 1);
+                matches.ScrollIntoView(matches.SelectedItem);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter && results.IsOpen) { Pick(matches.SelectedItem as Option); e.Handled = true; }
+            else if (e.Key == Key.Escape && find.Text.Length > 0) { find.Text = ""; e.Handled = true; }
+        };
+        find.GotKeyboardFocus += (_, _) => { if (find.Text.Length > 0) ShowMatches(); };
+        matches.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (ItemsControl.ContainerFromElement(matches, e.OriginalSource as DependencyObject) is ListBoxItem { Content: Option option }) Pick(option);
+        };
+    }
+
+    private void ShowMatches()
+    {
+        var found = DriveSearch.Find(selector.Items.OfType<Option>(), find.Text, SearchText);
+        matches.Items.Clear();
+        if (DriveSearch.Words(find.Text).Length == 0) { results.IsOpen = false; return; }
+        foreach (var option in found) matches.Items.Add(option);
+        if (found.Count == 0) matches.Items.Add(new ListBoxItem { Content = Ui.Text("Nothing matches"), IsEnabled = false });
+        else matches.SelectedItem = found.FirstOrDefault(o => ReferenceEquals(o, selector.SelectedItem)) ?? found[0];
+        results.Width = Math.Max(bottom.ActualWidth - 24, 260);
+        results.HorizontalOffset = 12;
+        results.IsOpen = true;
+        if (matches.SelectedItem is { } shown) matches.ScrollIntoView(shown);
+    }
+
+    // Selects the option in the list (its SelectionChanged does the rest) and empties the find box.
+    public void Pick(Option? option)
+    {
+        if (option is null) return;
+        selector.SelectedItem = option;
+        find.Text = "";
+        results.IsOpen = false;
     }
 
     public bool HasPicture => picture.Source is not null;

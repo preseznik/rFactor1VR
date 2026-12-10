@@ -119,9 +119,11 @@ internal sealed partial class MainForm
     {
         card.Browse.Click += (_, _) =>
         {
-            using var picker = new DriveContentPicker(isTrack ? "tracks" : "cars", box.Items.OfType<Option>().ToArray(), Selected(box));
+            using var picker = new DriveContentPicker(isTrack ? "tracks" : "cars", box.Items.OfType<Option>().ToArray(), Selected(box),
+                value => content?.SearchText(value, isTrack) ?? "");
             if (picker.ShowDialog(this) == DialogResult.OK && picker.Selection is { } path) SelectValue(box, path);
         };
+        tips.SetToolTip(card.Browse, isTrack ? "Find a track by its name, venue, location or layout." : "Find a car by its name, team, driver, number or class.");
         card.PreviewMenu.Click += (_, _) => ShowPreviewMenu(card, box, isTrack);
         if (!isTrack) card.CaptureButton.Click += (_, _) => CaptureSelectedCar();
     }

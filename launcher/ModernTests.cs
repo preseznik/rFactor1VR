@@ -115,6 +115,47 @@ internal static class ModernTests
         finally { reopened.Close(); }
     }
 
+    // Quick drive's find boxes (ProJict ce872eed): the words typed drop down the matching cars, by name or
+    // what else is known of them; a pick selects it in the list, which itself keeps every car.
+    private static void FindOnQuickDrive(string shots, ModernWindow window, DriveContent content, ComboBox car, ComboBox track, Action<bool, string> check)
+    {
+        var card = window.DriveCardControlForTest(false)!;
+        var all = car.Items.Count;
+        var before = car.SelectedItem as Option;
+        var target = car.Items.OfType<Option>().LastOrDefault(o => !ReferenceEquals(o, before));
+        if (target is null) { check(false, "Quick drive lists at least two cars to find"); return; }
+        var words = content.SearchText(target.Value, false);
+        var team = content.CarEntries.FirstOrDefault(e => e.Path.Equals(target.Value, StringComparison.OrdinalIgnoreCase))?.Car.Team ?? "";
+        card.Find.Text = target.Label.ToUpperInvariant();
+        Pump(() => false, 50);
+        var found = card.Matches.Items.OfType<Option>().ToList();
+        check(card.MatchesShown && found.Contains(target) && found.All(o => DriveSearch.Matches(o, DriveSearch.Words(target.Label), content.SearchText(o.Value, false))) &&
+              car.Items.Count == all && ReferenceEquals(car.SelectedItem, before),
+            $"typing a car's name drops down what matches, in any case ({found.Count} for '{target.Label}'), and leaves the list and its selection alone");
+        if (team.Length > 0 && !target.Label.Contains(team, StringComparison.CurrentCultureIgnoreCase))
+        {
+            card.Find.Text = team;
+            Pump(() => false, 50);
+            check(card.Matches.Items.OfType<Option>().Contains(target), $"a car is found by its team too ({team})");
+        }
+        var word = target.Label.Split(' ', StringSplitOptions.RemoveEmptyEntries).OrderByDescending(w => w.Length).First();
+        card.Find.Text = word.Length > 4 ? word[..4].ToLowerInvariant() : word;
+        Pump(() => false, 100);
+        RenderFind(window, card, Path.Combine(shots, "drive-find.png"));
+        card.Find.Text = target.Label;
+        card.Pick(target);
+        Pump(() => false, 50);
+        check(ReferenceEquals(car.SelectedItem, target) && card.Find.Text.Length == 0 && !card.MatchesShown && track.Items.Count > 0,
+            $"picking a match selects that car on Quick drive and empties the find box ({target.Label})");
+        card.Find.Text = "zzqx-nothing-matches";
+        Pump(() => false, 50);
+        check(card.MatchesShown && !card.Matches.Items.OfType<Option>().Any() && ReferenceEquals(car.SelectedItem, target), "a search that matches nothing says so");
+        card.Find.Text = "";
+        check(!card.MatchesShown && words.Length > 0, "an empty find box shows nothing");
+        if (before is not null) car.SelectedItem = before;
+        Pump(() => false, 50);
+    }
+
     private static void WithInstall(string shots, string game, Action<bool, string> check)
     {
         var content = DriveContent.Load(game);
@@ -132,6 +173,7 @@ internal static class ModernTests
                 "with an install Quick drive fills in and Launch VR is enabled");
             check(window.FindForTest<ListView>("ModList")?.Items.Count == content.ModRows.Count(), "the Mods page lists the install's mods");
             check(window.DriveCardForTest(false).Name.Length > 0 && window.DriveCardForTest(true).Name.Length > 0, "the car and track cards name the selection");
+            FindOnQuickDrive(shots, window, content, car, track, check);
 
             // The browsers: every car and layout, by name and series, and Select for Quick drive.
             window.ShowPage("Cars");
@@ -260,6 +302,34 @@ internal static class ModernTests
             File.Delete(file);
             Championships.Save(Championships.Remove(Championships.Load(), name));
         }
+    }
+
+    // Draws the window with a Quick drive card's open find list (a popup, outside the window's visuals) under its row.
+    private static void RenderFind(Window window, DriveCard card, string path)
+    {
+        window.UpdateLayout();
+        var root = (FrameworkElement)window.Content;
+        var width = Math.Max(1, (int)Math.Ceiling(root.ActualWidth));
+        var height = Math.Max(1, (int)Math.Ceiling(root.ActualHeight));
+        var page = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        page.Render(root);
+        var list = card.Matches;
+        var listBitmap = new RenderTargetBitmap(Math.Max(1, (int)Math.Ceiling(list.ActualWidth)), Math.Max(1, (int)Math.Ceiling(list.ActualHeight)), 96, 96, PixelFormats.Pbgra32);
+        listBitmap.Render(list);
+        var at = card.FindRow.TransformToAncestor(root).Transform(new Point(12, card.FindRow.ActualHeight));
+        var picture = new DrawingVisual();
+        using (var context = picture.RenderOpen())
+        {
+            context.DrawRectangle((Brush?)window.Background ?? Brushes.Black, null, new Rect(0, 0, width, height));
+            context.DrawImage(page, new Rect(0, 0, width, height));
+            context.DrawImage(listBitmap, new Rect(at, new Size(listBitmap.PixelWidth, listBitmap.PixelHeight)));
+        }
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(picture);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file = File.Create(path);
+        encoder.Save(file);
     }
 
     // Draws the window into a PNG; returns how many colours it has (a blank page has one or two).

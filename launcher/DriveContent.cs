@@ -130,6 +130,24 @@ internal sealed class DriveContent
     public IReadOnlyList<CarEntry> CarEntries => carEntries ??= BuildCarEntries();
     public IReadOnlyList<TrackEntry> TrackEntries => trackEntries ??= BuildTrackEntries();
 
+    // The words a search finds a car or a track by (DriveSearch): its name and what else is known of it.
+    public static string CarSearch(CarEntry e) =>
+        string.Join(' ', new[] { e.Label, e.Car.Team, e.Car.Driver, e.Car.Number, e.Car.Classes, e.Car.Category, e.Car.FileName }.Concat(e.Series.Select(s => s.Label)));
+    public static string TrackSearch(TrackEntry e) =>
+        string.Join(' ', new[] { e.Label, e.Track.TrackName, e.Track.VenueName, e.Track.EventName, e.Track.Location, System.IO.Path.GetFileName(e.Track.ScnPath) }
+            .Concat(e.Series.Select(s => s.Label)));
+
+    private Dictionary<string, string>? carSearch, trackSearch;
+
+    // A Drive tab value's search words ("" for one the catalog does not know).
+    public string SearchText(string path, bool isTrack)
+    {
+        var table = isTrack
+            ? trackSearch ??= TrackEntries.GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => TrackSearch(g.First()), StringComparer.OrdinalIgnoreCase)
+            : carSearch ??= CarEntries.GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => CarSearch(g.First()), StringComparer.OrdinalIgnoreCase);
+        return table.TryGetValue(path, out var words) ? words : "";
+    }
+
     private List<CarEntry> BuildCarEntries()
     {
         var series = SeriesOf(m => m.Cars.Select(c => c.Path));
@@ -230,5 +248,23 @@ internal sealed class DriveContent
         var list = items.ToList();
         var duplicate = list.GroupBy(i => i.Label, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return [.. list.Select(i => new Item(i.Path, duplicate.Contains(i.Label) ? $"{i.Label}  [{i.File}]" : i.Label))];
+    }
+}
+
+// Quick drive's searches over the car and track lists (ProJict ce872eed): every word typed must appear
+// in the name, the value or the search words (DriveContent.SearchText), in any order and case.
+internal static class DriveSearch
+{
+    public static string[] Words(string? text) => (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+    public static bool Matches(Option item, string[] words, string search = "") =>
+        words.All(word => item.Label.Contains(word, StringComparison.CurrentCultureIgnoreCase) || item.Value.Contains(word, StringComparison.OrdinalIgnoreCase) ||
+                          search.Contains(word, StringComparison.CurrentCultureIgnoreCase));
+
+    // The items a search finds, in their list's order; none for an empty search.
+    public static List<Option> Find(IEnumerable<Option> items, string? text, Func<string, string>? search)
+    {
+        var words = Words(text);
+        return words.Length == 0 ? [] : [.. items.Where(item => Matches(item, words, search?.Invoke(item.Value) ?? ""))];
     }
 }

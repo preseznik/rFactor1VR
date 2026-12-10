@@ -501,6 +501,11 @@ internal static class SelfTests
             "the showroom crop scales with the frame and stays inside it");
         Check(DriveContentPicker.Matches(new Option(@"GameData\Vehicles\WRC\07267.veh", "Subaru Impreza"), "SUBARU 07267") &&
               !DriveContentPicker.Matches(new Option("07267.veh", "Subaru Impreza"), "SUBARU Civic"), "the picker filters by both display name and filename");
+        Check(DriveContentPicker.Matches(new Option("07267.veh", "Subaru Impreza"), "solberg wrc", "Subaru Impreza Petter Solberg 2007 WRC") &&
+              !DriveContentPicker.Matches(new Option("07267.veh", "Subaru Impreza"), "solberg gt", "Subaru Impreza Petter Solberg 2007 WRC") &&
+              DriveSearch.Find([new Option("a.veh", "Alpha"), new Option("b.veh", "Beta")], "  ", null).Count == 0 &&
+              DriveSearch.Find([new Option("a.veh", "Alpha"), new Option("b.veh", "Beta")], "ALPHA", null) is [{ Label: "Alpha" }],
+            "the find boxes and the picker also find a car by its other words (team, driver, class), every word typed, in any case");
     }
 
     // A real install: the catalog behind the Drive tab, every mod's launch plan, and the window with it.

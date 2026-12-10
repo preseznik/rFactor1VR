@@ -241,7 +241,7 @@ internal sealed partial class ModernWindow
         {
             Path = e.Path, Label = e.Label, IsTrack = false, Loose = e.Loose, Series = e.Series, CarInfo = e.Car,
             Detail = string.Join("  ·  ", new[] { e.Car.Classes.Split(',')[0].Trim(), e.Series.FirstOrDefault()?.Label ?? "in no series" }.Where(s => s.Length > 0)),
-            Search = string.Join(' ', new[] { e.Label, e.Car.Team, e.Car.Driver, e.Car.Number, e.Car.Classes, e.Car.Category, e.Car.FileName }.Concat(e.Series.Select(s => s.Label))),
+            Search = DriveContent.CarSearch(e),
             Source = content.Preview(e.Path, false),
         };
 
@@ -251,8 +251,7 @@ internal sealed partial class ModernWindow
             // Most series run on every track: the place says more.
             Detail = string.Join("  ·  ", new[] { ModCatalog.FirstNonEmpty(e.Track.Location, e.Track.VenueName), e.Track.AiwPath is null ? "no AI" : "",
                 e.Series.Count == 0 ? "in no series" : "" }.Where(s => s.Length > 0)),
-            Search = string.Join(' ', new[] { e.Label, e.Track.TrackName, e.Track.VenueName, e.Track.EventName, e.Track.Location, System.IO.Path.GetFileName(e.Track.ScnPath) }
-                .Concat(e.Series.Select(s => s.Label))),
+            Search = DriveContent.TrackSearch(e),
             Source = content.Preview(e.Path, true),
         };
     }
