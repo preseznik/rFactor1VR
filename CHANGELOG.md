@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.16 (Experimental)
 
 - Added: two more looks for the Modern interface, chosen under **Settings → Advanced → Appearance → Theme**.
   - **rFactor**: black, white and the rFactor logo's orange-red. Square corners everywhere, page titles and section headings in capitals with a small square before each heading, an orange edge along the top of the cards, square rating marks, and **Launch** outlined in white beside the orange **Launch VR**.
