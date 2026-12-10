@@ -87,6 +87,7 @@ internal sealed partial class MainForm
             ? RaceSettings.FromPlayer(Installations.PlayerFilePath(game, driver)) : new RaceSettings();
         ShowRace(raceProfile);
         LoadReplaySettings(); // the profile's replay options (Replays tab), read at the same times
+        LoadScreenshotSettings(); // and its screenshot format (Replays tab)
     }
 
     // Only the settings the profile has can be changed (written into it): the others stay disabled.

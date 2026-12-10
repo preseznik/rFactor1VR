@@ -383,11 +383,12 @@ internal sealed partial class ModernWindow
             Box(replayAutoPlay, p.AutoPlay));
     }
 
-    // What a launch writes into the profile: the race settings and replay options changed here.
+    // What a launch writes into the profile: the race settings, replay options and screenshot format changed here.
     private Dictionary<string, string> ProfileChanges()
     {
         var keys = RaceChanges();
         foreach (var (key, value) in CurrentReplaySettings().Changes(replayProfile)) keys[key] = value;
+        foreach (var (key, value) in ScreenshotChanges()) keys[key] = value;
         return keys;
     }
 

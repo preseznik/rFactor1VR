@@ -77,6 +77,7 @@ internal sealed partial class MainForm
         page.Controls.Add(replayAutoPlay);
         page.Controls.Add(Hint("rFactor's replay options of the profile chosen on the Drive tab. A higher quality records the other cars more often, which makes bigger " +
                                "files. What you change here is written into the profile when you launch, as rFactor's own Options would; the rest stays as rFactor has it."));
+        BuildScreenshotsSection(page);
 
         replaysFilter.TextChanged += (_, _) => { if (!WindowClosing) FillReplays(); };
         replaysList.SelectedIndexChanged += (_, _) => { if (!WindowClosing) ShowReplay(); };
@@ -100,7 +101,7 @@ internal sealed partial class MainForm
             catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException) { notice.Text = error.Message; }
         };
         // rFactor saves replays while it runs: read them again whenever the tab is opened.
-        Tabs.SelectedIndexChanged += (_, _) => { if (!WindowClosing && Tabs.SelectedTab?.Text == "Replays") LoadReplays(); };
+        Tabs.SelectedIndexChanged += (_, _) => { if (!WindowClosing && Tabs.SelectedTab?.Text == "Replays") { LoadReplays(); LoadScreenshots(); } };
         EnableReplayButtons();
     }
 
@@ -398,11 +399,12 @@ internal sealed partial class MainForm
             Box(replayAutoPlay, p.AutoPlay));
     }
 
-    // What a launch writes into the profile: the race settings and replay options changed here.
+    // What a launch writes into the profile: the race settings, replay options and screenshot format changed here.
     private Dictionary<string, string> ProfileChanges()
     {
         var keys = RaceChanges();
         foreach (var (key, value) in CurrentReplaySettings().Changes(replayProfile)) keys[key] = value;
+        foreach (var (key, value) in ScreenshotChanges()) keys[key] = value;
         return keys;
     }
 

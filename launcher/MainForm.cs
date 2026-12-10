@@ -439,6 +439,7 @@ internal sealed partial class MainForm : LauncherForm
             LoadTimes(null);
             LoadSetups();
             LoadReplays();
+            LoadScreenshots();
             LoadRaceSettings();
             if (driveInstallSection is not null) driveInstallSection.Collapsed = false;
             state.Text = "rFactor was not found. Use Add folder… to choose the folder that contains rFactor.exe.";
@@ -495,6 +496,7 @@ internal sealed partial class MainForm : LauncherForm
         FillMods(choices.For(game));
         LoadSetups(); // track folders come from the content
         LoadReplays(); // track and car names too
+        LoadScreenshots();
         ShowChampionship(); // and the championships' tracks
         AttachChampionshipResults(); // rounds raced while the launcher was closed
         UpdateDriveBest();
@@ -639,6 +641,7 @@ internal sealed partial class MainForm : LauncherForm
                 LoadTimes(game); // the session's results
                 LoadSetups(); // setups saved in the garage
                 LoadReplays(); // and the session's replay
+                LoadScreenshots(); // and its screenshots
                 LoadRaceSettings(); // as the session left them (the game's menus may have changed them)
             }
             if (previewBatch is not null) CompletePreview(last, exitCode);

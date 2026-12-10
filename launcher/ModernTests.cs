@@ -15,7 +15,7 @@ using RFactor1VR.Modern;
 internal static class ModernTests
 {
     private static readonly string[] Pages =
-        ["Drive", "Championships", "Times", "Statistics", "Cars", "Tracks", "Mods", "Setups", "Replays", "Video", "VR", "Controls", "Advanced", "Logs"];
+        ["Drive", "Championships", "Times", "Statistics", "Cars", "Tracks", "Mods", "Setups", "Replays", "Screenshots", "Video", "VR", "Controls", "Advanced", "Logs"];
 
     public static void Run(string output, string? game, Action<bool, string> check)
     {
@@ -180,6 +180,7 @@ internal static class ModernTests
         LauncherSettings.Save(new Choices(AddedInstalls: [game], SelectedInstall: game));
         File.Delete(LauncherSettings.WindowPath);
         var window = Open();
+        List<string> testShots = [];
         try
         {
             var launch = window.FindForTest<Button>("LaunchVR")!;
@@ -237,6 +238,8 @@ internal static class ModernTests
             check(replays == onDisk && window.ReplaysViewForTest("").Shown == onDisk, $"the Replays page lists the install's replays ({replays})");
             var setups = Wait(window.LoadSetupsForTest());
             check(setups >= 0, $"the Setups page reads the profile's setups ({setups})");
+            testShots = MakeTestScreenshots(Screenshots.Folder(game));
+            ScreenshotsPage(window, game, testShots, check);
             window.SaveDrivePresetForTest("Modern self-test preset");
             check(DrivePresets.Load().Any(p => p.Name == "Modern self-test preset"), "a drive preset is saved from the Modern window");
             window.DeleteDrivePresetForTest();
@@ -274,6 +277,7 @@ internal static class ModernTests
             {
                 window.ShowPage(key);
                 if (key is "Cars" or "Tracks") Wait(window.LoadBrowserPicturesForTest(key == "Tracks"));
+                if (key == "Screenshots") { Wait(window.LoadScreenshotsForTest()); Wait(window.LoadScreenshotThumbnailsForTest()); Wait(window.SelectScreenshotForTest(0)); }
                 Pump(() => false, 250);
                 var colours = Render(window, Path.Combine(shots, key.ToLowerInvariant() + ".png"));
                 check(colours > 12, $"page {key} draws ({colours} colours)");
@@ -283,7 +287,80 @@ internal static class ModernTests
             Pump(() => false, 250);
             Render(window, Path.Combine(shots, "drive-narrow.png"));
         }
-        finally { window.Close(); }
+        finally
+        {
+            window.Close();
+            foreach (var path in testShots) File.Delete(path);
+        }
+    }
+
+    // Screenshots (ProJict ccf5b048): pictures in the install's screenshot folder, as rFactor's Screenshot
+    // control saves them. Named so they cannot be anyone's, and removed when the window's tests end.
+    private static List<string> MakeTestScreenshots(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var now = DateTime.Now;
+        string Make(string name, int width, int height, Color from, Color to, BitmapEncoder encoder, TimeSpan age)
+        {
+            var visual = new DrawingVisual();
+            using (var draw = visual.RenderOpen())
+            {
+                draw.DrawRectangle(new LinearGradientBrush(from, to, 25), null, new Rect(0, 0, width, height));
+                draw.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromRgb(0xF2, 0x8A, 0x2E)), height / 36.0), new Point(width * 0.55, height * 0.56), width * 0.28, height * 0.24);
+                draw.DrawText(new FormattedText("rFactor 1 VR self-test", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"),
+                    height / 14.0, Brushes.White, 1.0), new Point(width * 0.05, height * 0.06));
+            }
+            var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            encoder.Frames.Add(BitmapFrame.Create(new FormatConvertedBitmap(bitmap, PixelFormats.Bgr24, null, 0)));
+            var path = Path.Combine(folder, name);
+            using (var stream = File.Create(path)) encoder.Save(stream);
+            File.SetLastWriteTime(path, now - age);
+            return path;
+        }
+        var dds = Path.Combine(folder, "rF1VR-selftest-3.dds");
+        File.WriteAllBytes(dds, [.. "DDS "u8, .. new byte[124]]);
+        File.SetLastWriteTime(dds, now.AddMinutes(-30));
+        return
+        [
+            Make("rF1VR-selftest-1.png", 1280, 720, Color.FromRgb(0x14, 0x2C, 0x4A), Color.FromRgb(0x5A, 0x8F, 0xC8), new PngBitmapEncoder(), TimeSpan.FromMinutes(1)),
+            Make("rF1VR-selftest-2.jpg", 1920, 1080, Color.FromRgb(0x3B, 0x4A, 0x1C), Color.FromRgb(0xC9, 0xB8, 0x6A), new JpegBitmapEncoder { QualityLevel = 90 }, TimeSpan.FromMinutes(10)),
+            dds,
+            Make("rF1VR-selftest-4.jpg", 1600, 900, Color.FromRgb(0x4A, 0x14, 0x1C), Color.FromRgb(0xE5, 0x9A, 0x4D), new JpegBitmapEncoder { QualityLevel = 90 }, TimeSpan.FromHours(2)),
+        ];
+    }
+
+    private static void ScreenshotsPage(ModernWindow window, string game, List<string> testShots, Action<bool, string> check)
+    {
+        var onDisk = Screenshots.Load(Screenshots.Folder(game));
+        window.ShowPage("Screenshots");
+        var listed = Wait(window.LoadScreenshotsForTest());
+        check(listed.Count == onDisk.Count && listed.Count >= testShots.Count && listed.Summary.StartsWith($"{onDisk.Count} screenshots") && listed.Empty.Length == 0 &&
+              listed.HowTo.Contains(" in rFactor", StringComparison.Ordinal),
+            $"the Screenshots page lists the install's screenshots and says what takes them ({listed.Summary} {listed.HowTo})");
+        var pictures = Wait(window.LoadScreenshotThumbnailsForTest());
+        check(pictures >= testShots.Count - 1, $"their tiles show the pictures, the DDS one without ({pictures})");
+        var newest = Wait(window.SelectScreenshotForTest(0));
+        check(newest.Name == Path.GetFileName(onDisk[0].Path) && (newest.Name != "rF1VR-selftest-1.png" || newest.Facts.Contains("1280 × 720")) && newest.Picture,
+            $"the newest comes first, shown large with its size ({newest.Name}: {newest.Facts.Replace('\n', ';')})");
+
+        var format = window.ScreenshotFormatForTest();
+        if (format.Enabled && format.Selected is { } kept)
+        {
+            window.ChooseScreenshotFormatForTest(3);
+            var png = window.ProfileChangesForTest();
+            window.ChooseScreenshotFormatForTest(int.Parse(kept, System.Globalization.CultureInfo.InvariantCulture));
+            var back = window.ProfileChangesForTest();
+            check(kept == "3" || png.GetValueOrDefault(Screenshots.FileTypeKey) == "3" && !back.ContainsKey(Screenshots.FileTypeKey),
+                $"Save them as PNG goes into the launch's profile changes, and back to the profile's format nothing does (profile {kept})");
+        }
+        else check(!format.Enabled, "without the profile's screenshot format, Save them as is off");
+
+        var ddsIndex = onDisk.FindIndex(s => s.Path.EndsWith("rF1VR-selftest-3.dds", StringComparison.OrdinalIgnoreCase));
+        var dds = Wait(window.SelectScreenshotForTest(ddsIndex));
+        var left = Wait(window.DeleteScreenshotForTest());
+        check(dds.Name == "rF1VR-selftest-3.dds" && !dds.Picture && left == onDisk.Count - 1 && !File.Exists(testShots[2]),
+            $"a DDS one is listed without a picture, and Delete removes it ({left} left)");
     }
 
     // A round raced while the launcher was closed (the window closed during the session): its result is

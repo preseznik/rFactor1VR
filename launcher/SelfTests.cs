@@ -74,6 +74,7 @@ internal static class SelfTests
         Check(GameSession.AllCpusArgument == "+fullproc", "rFactor starts with +fullproc (all CPUs, not only the first)");
         SteamVrStartChecks();
         RatingsChecks();
+        ScreenshotsChecks();
         Check(GameSession.IsCrashDumpName("rFactor-1234.dmp") && !GameSession.IsCrashDumpName("rFactor-.dmp") && !GameSession.IsCrashDumpName("rFactor-12a.dmp") &&
               !GameSession.IsCrashDumpName("rFactor.exe.1234.dmp") && !GameSession.IsCrashDumpName("other-1234.dmp"), "only the renderer's own dump names count as crash dumps");
 
@@ -700,6 +701,21 @@ internal static class SelfTests
         Wait(form.DeleteReplayForTest());
         Check(!File.Exists(replayPath) && Replays.Load(replayFolder).Replays.Count == replaysOnDisk.Replays.Count - 1, "Delete removes the replay again");
         form.ReplaysViewForTest("");
+
+        // Screenshots: the Replays tab counts the install's and says what takes them.
+        var shotFolder = Screenshots.Folder(game);
+        var shotPath = Path.Combine(shotFolder, "rF1VR-selftest-classic.jpg");
+        try
+        {
+            Directory.CreateDirectory(shotFolder);
+            using (var picture = new Bitmap(320, 180)) picture.Save(shotPath, System.Drawing.Imaging.ImageFormat.Jpeg);
+            var shotsOnDisk = Screenshots.Load(shotFolder);
+            var shotsShown = Wait(form.LoadScreenshotsForTest());
+            Check(shotsShown.Summary.StartsWith(Screenshots.Summary(shotsOnDisk.Count, shotsOnDisk.Sum(s => s.Size))) && shotsShown.Summary.Contains(shotFolder) &&
+                  shotsShown.Newest && shotsShown.HowTo == Screenshots.HowTo(Screenshots.Control(game, SelectedProfile(form))),
+                $"the Replays tab counts the install's screenshots and says what takes them ({shotsShown.Summary} {shotsShown.HowTo})");
+        }
+        finally { File.Delete(shotPath); }
         var replayOptions = profileFile is null ? new ReplaySettings() : ReplaySettings.FromPlayer(profileFile);
         var quality = Find<ComboBox>("ReplayQuality");
         Check(replayOptions.Quality is null ? !quality.Enabled : quality.SelectedItem is Option { Value: var shownQuality } && shownQuality == replayOptions.Quality.ToString(),
@@ -869,6 +885,63 @@ internal static class SelfTests
     }
 
     private static void Wait(Task task) => Wait(task.ContinueWith(done => { done.GetAwaiter().GetResult(); return true; }, TaskScheduler.Default));
+
+    // rFactor's screenshots (ProJict ccf5b048): the folder Config.ini names, the pictures in it newest first,
+    // the profile's format, and the control that takes them.
+    private static void ScreenshotsChecks()
+    {
+        var game = Path.Combine(LauncherSettings.DataDirectory, "screenshot-test");
+        if (Directory.Exists(game)) Directory.Delete(game, true);
+        Directory.CreateDirectory(game);
+        Check(Screenshots.Folder(game) == Path.Combine(game, @"UserData\ScreenShots\"), "screenshots go to UserData\\ScreenShots without a Config.ini");
+        File.WriteAllText(Path.Combine(game, "Config.ini"), "[ Directories ]\r\nScreenShotsDir=Pictures\\Shots\\\r\n");
+        var folder = Screenshots.Folder(game);
+        Check(folder == Path.Combine(game, @"Pictures\Shots\"), $"the screenshot folder is Config.ini's ScreenShotsDir ({folder})");
+
+        Directory.CreateDirectory(Path.Combine(folder, "Old"));
+        var now = DateTime.Now;
+        void Make(string name, int bytes, TimeSpan age)
+        {
+            var path = Path.Combine(folder, name);
+            File.WriteAllBytes(path, new byte[bytes]);
+            File.SetLastWriteTime(path, now - age);
+        }
+        Make("Shot2.JPG", 100, TimeSpan.FromMinutes(5));
+        Make("Shot3.png", 200, TimeSpan.FromMinutes(1));
+        Make("Shot4.dds", 300, TimeSpan.FromMinutes(3));
+        Make(@"Old\Shot1.bmp", 400, TimeSpan.FromDays(2));
+        Make("notes.txt", 10, TimeSpan.Zero);
+        Make("empty.jpg", 0, TimeSpan.Zero);
+        var shots = Screenshots.Load(folder);
+        Check(string.Join(",", shots.Select(s => s.Name)) == "Shot3.png,Shot4.dds,Shot2.JPG,Shot1.bmp" && shots.Sum(s => s.Size) == 1000,
+            $"the pictures in the folder and its folders, newest first, without other or empty files ({string.Join(",", shots.Select(s => s.Name))})");
+        Check(string.Join(",", shots.Select(s => s.Format)) == "PNG,DDS,JPG,BMP" && shots.Count(s => s.CanShow) == 3, "their formats; DDS is not shown");
+        Check(Screenshots.Summary(4, 1000) == "4 screenshots, 1 KB." && Screenshots.Summary(0, 0) == "No screenshots yet.", "the count and size");
+
+        var player = Installations.PlayerFilePath(game, "Tester");
+        Directory.CreateDirectory(Path.GetDirectoryName(player)!);
+        File.WriteAllText(player, "[ Graphic Options ]\r\nScreenshot File Type=\"3\" // 0=default (jpg), 1=bmp, 2=jpg, 3=png, 4=dds\r\n");
+        var type = Screenshots.FileType(player);
+        File.WriteAllText(player, "[ Graphic Options ]\r\nScreenshot File Type=\"9\"\r\n");
+        Check(type == 3 && Screenshots.FileType(player) is null && Screenshots.FormatLabel(3) == "PNG" && Screenshots.FormatLabel(2) == "JPG",
+            "the profile's Screenshot File Type is read (3 is PNG; values outside 0-4 are not)");
+        Check(Screenshots.Changes(3, 0) is { Count: 1 } png && png[Screenshots.FileTypeKey] == "3" && Screenshots.Changes(0, 2).Count == 0 &&
+              Screenshots.Changes(null, 0).Count == 0 && Screenshots.Changes(3, null).Count == 0,
+            "a launch writes the format only when it changed (rFactor's 0 and 2 are both JPG), and only into a profile that has it");
+
+        if (DrivingControls.Load() is { Enabled: true } controls && controls.Bindings.Any(b => b.Action == Screenshots.Action)) return; // the launcher's own binding wins
+        File.WriteAllText(player, "[ Graphic Options ]\r\nScreenshot File Type=\"0\"\r\n");
+        var noFile = Screenshots.Control(game, "Tester");
+        var controller = Path.Combine(Path.GetDirectoryName(player)!, "Controller.ini");
+        File.WriteAllText(controller, "[ Input ]\r\nControl - Screenshot=\"(0, 87)\"\r\n");
+        var rebound = Screenshots.Control(game, "Tester");
+        File.WriteAllText(controller, "[ Input ]\r\nControl - Screenshot=\"(0, 89)\"\r\n");
+        var unbound = Screenshots.Control(game, "Tester");
+        Check(noFile is { Text: "F12", Bound: true, FromLauncher: false } && rebound.Text == "F11" && Screenshots.HowTo(rebound).StartsWith("Press F11 in rFactor") &&
+              unbound is { Bound: false } && Screenshots.HowTo(unbound).Contains("not bound"),
+            $"the Screenshot control is the profile's (F12 when it has none; {noFile.Text}, {rebound.Text}, {unbound.Text})");
+        Directory.Delete(game, true);
+    }
 
     // Ratings of cars and tracks (ProJict fbf9c292): 1-5 or none, saved in ratings.json for every install.
     private static void RatingsChecks()
