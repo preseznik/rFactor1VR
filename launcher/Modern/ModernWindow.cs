@@ -72,7 +72,7 @@ internal sealed partial class ModernWindow : Window
     private readonly ComboBox presetMirrors = Ui.Combo("PresetMirrors");
     private readonly TextButton resetPreset = Ui.Button("Reset to defaults", "ResetPreset");
     private readonly NumberBox cockpitNear = Ui.Number("CockpitNear", 1, 10);
-    private readonly NumberBox vrResolution = Ui.Number("VrResolution", Choices.MinVrResolution, Choices.MaxVrResolution);
+    private readonly ValueSlider vrResolution = new ValueSlider(Choices.MinVrResolution, Choices.MaxVrResolution, step: 5, tickEvery: 10, suffix: "%").Named("VrResolution");
     private bool loadingPreset;
     private readonly HashSet<string> presetEdits = new(StringComparer.OrdinalIgnoreCase); // keys changed here since the last save
     private DateTime presetsWritten = PresetsWriteTime();
@@ -413,8 +413,7 @@ internal sealed partial class ModernWindow : Window
         Field(page, "VR runtime", runtime);
         page.Add(runtimeSummary);
         runtime.SelectionChanged += (_, _) => runtimeSummary.Text = OpenXrRuntimes.Describe(Ui.Selected(runtime) ?? OpenXrRuntimes.Default);
-        vrResolution.Increment = 5;
-        Field(page, "VR resolution (%)", vrResolution);
+        Field(page, "VR resolution", vrResolution);
         Ui.Tip(vrResolution, "The size of the eye images, as a share of what your VR runtime asks for (per side: 80% is about two thirds of the pixels). Lower it when rFactor cannot keep up with the headset. 100% uses the runtime's own size, which already follows its resolution setting (SteamVR's, for one).");
 
         Section(page, "In the cockpit");

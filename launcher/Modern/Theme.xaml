@@ -589,6 +589,76 @@
     </Setter>
   </Style>
 
+  <!-- Sliders: a thin track, in the accent colour up to a round thumb; ticks under it. -->
+  <Style x:Key="SliderPart" TargetType="RepeatButton">
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="IsTabStop" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="RepeatButton">
+          <Border Background="Transparent">
+            <Border Height="4" CornerRadius="2" VerticalAlignment="Center" Background="{TemplateBinding Background}"/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="SliderThumb" TargetType="Thumb">
+    <Setter Property="Width" Value="18"/>
+    <Setter Property="Height" Value="18"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Thumb">
+          <Ellipse x:Name="Knob" Fill="{DynamicResource Accent}" Stroke="{DynamicResource Surface}" StrokeThickness="2"/>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Ink}"/>
+            </Trigger>
+            <Trigger Property="IsDragging" Value="True">
+              <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource Ink}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style TargetType="Slider">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Faint}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Slider">
+          <Grid Background="Transparent">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="26"/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Track x:Name="PART_Track">
+              <Track.DecreaseRepeatButton>
+                <RepeatButton Style="{StaticResource SliderPart}" Background="{DynamicResource Accent}" Command="{x:Static Slider.DecreaseLarge}"/>
+              </Track.DecreaseRepeatButton>
+              <Track.Thumb>
+                <Thumb Style="{StaticResource SliderThumb}"/>
+              </Track.Thumb>
+              <Track.IncreaseRepeatButton>
+                <RepeatButton Style="{StaticResource SliderPart}" Background="{DynamicResource Line}" Command="{x:Static Slider.IncreaseLarge}"/>
+              </Track.IncreaseRepeatButton>
+            </Track>
+            <TickBar x:Name="Ticks" Grid.Row="1" Placement="Bottom" Height="5" Margin="0,1,0,0" Fill="{TemplateBinding Foreground}" Visibility="Collapsed"/>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="TickPlacement" Value="BottomRight">
+              <Setter TargetName="Ticks" Property="Visibility" Value="Visible"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <!-- Scroll bars: thin, on the dark surface. -->
   <Style x:Key="ScrollThumb" TargetType="Thumb">
     <Setter Property="Template">

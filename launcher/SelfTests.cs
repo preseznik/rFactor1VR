@@ -423,6 +423,18 @@ internal static class SelfTests
             }
             form.ShowUpdate(null);
             Check(hiddenFirst && shown && !update.Visible, "a newer release shows an Update available button in the header, left of ?; none hides it");
+            var resolution = (ValueSlider)form.Controls.Find("VrResolution", true).Single();
+            var resolutionLabel = form.Controls.Find("VrResolutionValue", true).Single();
+            var shownAt = resolution.Value;
+            resolution.Value = 83;
+            var snapped = resolution.Value;
+            var snappedText = resolutionLabel.Text;
+            resolution.Value = 10;
+            var bottom = resolution.Value;
+            resolution.Value = shownAt;
+            Check(shownAt == 100 && snapped == 85 && snappedText == "85%" && bottom == Choices.MinVrResolution && resolution.Track.TickStyle == TickStyle.BottomRight &&
+                  form.Controls.Find("VrResolutionRow", true).Single() is SettingRow,
+                $"VR resolution is a slider in 5% steps from 50% to 150%, its value beside it (100; 83 → {snapped} '{snappedText}'; 10 → {bottom})");
             var rumble = (NumericUpDown)form.Controls.Find("PadRumble", true).Single();
             Check(rumble.Value == Choices.DefaultPadRumble && rumble.Increment == 10, "Controls shows the Xbox controller rumble at 300%");
             var engine = (NumericUpDown)form.Controls.Find("PadEngine", true).Single();

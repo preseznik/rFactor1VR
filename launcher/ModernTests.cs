@@ -57,7 +57,7 @@ internal static class ModernTests
     // No install: every page is there, under its group, with collapsible sections that are remembered.
     private static void Empty(string shots, Action<bool, string> check)
     {
-        LauncherSettings.Save(new Choices(Runtime: OpenXrRuntimes.SteamVr, Mirrors: 2, PadRumble: 150, Start: StartModes.Race));
+        LauncherSettings.Save(new Choices(Runtime: OpenXrRuntimes.SteamVr, Mirrors: 2, PadRumble: 150, Start: StartModes.Race, VrResolutionPercent: 80));
         File.Delete(LauncherSettings.WindowPath);
         var window = Open();
         try
@@ -73,8 +73,23 @@ internal static class ModernTests
                 check(window.CurrentPage == key && window.Content is Grid, $"page {key} opens");
             }
             var current = window.CurrentChoicesForTest();
-            check(current is { Runtime: OpenXrRuntimes.SteamVr, Mirrors: 2, PadRumble: 150, Start: StartModes.Race, ClassicInterface: false },
+            check(current is { Runtime: OpenXrRuntimes.SteamVr, Mirrors: 2, PadRumble: 150, Start: StartModes.Race, ClassicInterface: false, VrResolutionPercent: 80 },
                 "the window shows the saved settings and keeps them");
+            var resolution = window.FindForTest<Modern.ValueSlider>("VrResolution");
+            var resolutionShown = resolution is { Value: 80 };
+            if (resolution is not null)
+            {
+                resolution.Value = 83;
+                var snapped = resolution.Value;
+                resolution.Editor.Value = 121; // a drag between steps
+                var dragged = resolution.Value;
+                resolution.Value = 400;
+                var top = resolution.Value;
+                resolution.Value = 80;
+                check(resolutionShown && snapped == 85 && dragged == 120 && top == Choices.MaxVrResolution && resolution.Editor.TickPlacement == System.Windows.Controls.Primitives.TickPlacement.BottomRight,
+                    $"VR resolution is a slider in 5% steps from 50% to 150%, with ticks (80, 83 → {snapped}, drag 121 → {dragged}, 400 → {top})");
+            }
+            else check(false, "VR resolution is a slider");
             foreach (var name in new[] { "Install", "Profile", "Mod", "Car", "Track", "LaunchVR", "Launch", "Runtime", "ReplayRecord", "SetupsList", "ModList", "RecenterShortcut",
                          "PanelKey0", "VideoResolution", "Championship", "CarsTiles", "TracksTiles", "LogText" })
                 check(window.FindForTest<FrameworkElement>(name) is not null, $"the control {name} is there under its Classic name");

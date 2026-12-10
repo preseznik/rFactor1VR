@@ -172,7 +172,7 @@ internal sealed partial class MainForm : LauncherForm
 
     // ---- pages ----
     private readonly NumericUpDown cockpitNear = Number("CockpitNear", 1, 10);
-    private readonly NumericUpDown vrResolution = Number("VrResolution", Choices.MinVrResolution, Choices.MaxVrResolution);
+    private readonly ValueSlider vrResolution = new("VrResolution", "VR resolution", Choices.MinVrResolution, Choices.MaxVrResolution, step: 5, tickEvery: 10, suffix: "%");
 
     private void BuildVrPage()
     {
@@ -182,9 +182,8 @@ internal sealed partial class MainForm : LauncherForm
         Field(page, "VR runtime", runtime);
         page.Controls.Add(runtimeSummary);
         runtime.SelectedIndexChanged += (_, _) => runtimeSummary.Text = OpenXrRuntimes.Describe(Selected(runtime) ?? OpenXrRuntimes.Default);
-        vrResolution.Increment = 5;
-        Field(page, "VR resolution (%)", vrResolution);
-        tips.SetToolTip(vrResolution, "The size of the eye images, as a share of what your VR runtime asks for (per side: 80% is about two thirds of the pixels). Lower it when rFactor cannot keep up with the headset. 100% uses the runtime's own size, which already follows its resolution setting (SteamVR's, for one).");
+        Field(page, "VR resolution", vrResolution);
+        tips.SetToolTip(vrResolution.Track, "The size of the eye images, as a share of what your VR runtime asks for (per side: 80% is about two thirds of the pixels). Lower it when rFactor cannot keep up with the headset. 100% uses the runtime's own size, which already follows its resolution setting (SteamVR's, for one).");
 
         Section(page, "In the cockpit");
         Field(page, "Cockpit near clip (cm)", cockpitNear);

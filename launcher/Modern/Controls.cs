@@ -331,6 +331,67 @@ internal sealed class Columns : Panel
     }
 }
 
+// A whole number on a slider, with its value beside it (the Classic interface's ValueSlider). It moves
+// in steps; ticks mark every tickEvery (0: none); a value set between steps goes to the nearest one.
+internal sealed class ValueSlider : UserControl
+{
+    private readonly Slider slider;
+    private readonly TextBlock valueText = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), MinWidth = 44 };
+    private readonly int step;
+    private readonly string suffix;
+    public event EventHandler? ValueChanged;
+
+    public ValueSlider(int minimum, int maximum, int step = 1, int tickEvery = 0, string suffix = "")
+    {
+        if (step < 1 || maximum <= minimum || tickEvery < 0) throw new ArgumentException("Invalid slider range.");
+        this.step = step; this.suffix = suffix;
+        slider = new Slider
+        {
+            Minimum = minimum, Maximum = maximum, Value = minimum, SmallChange = step, LargeChange = Math.Max(step, tickEvery),
+            TickFrequency = Math.Max(step, tickEvery), TickPlacement = tickEvery > 0 ? TickPlacement.BottomRight : TickPlacement.None,
+            IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center,
+        };
+        // The slider's own name is the row's (FieldRow names this control after its caption).
+        slider.SetBinding(AutomationProperties.NameProperty, new Binding { Source = this, Path = new PropertyPath(AutomationProperties.NameProperty) });
+        valueText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        MinWidth = 340;
+        HorizontalAlignment = HorizontalAlignment.Left;
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.Children.Add(slider);
+        Grid.SetColumn(valueText, 1);
+        grid.Children.Add(valueText);
+        Content = grid;
+        slider.ValueChanged += (_, e) =>
+        {
+            var snapped = Snap(e.NewValue);
+            if (snapped != e.NewValue) { slider.Value = snapped; return; } // a drag or click between steps
+            Refresh();
+            ValueChanged?.Invoke(this, EventArgs.Empty);
+        };
+        Refresh();
+        IsEnabledChanged += (_, _) => Opacity = IsEnabled ? 1 : 0.45;
+    }
+
+    private double Snap(double value) =>
+        Math.Clamp(slider.Minimum + Math.Round((value - slider.Minimum) / step, MidpointRounding.AwayFromZero) * step, slider.Minimum, slider.Maximum);
+
+    public Slider Editor => slider;
+
+    public int Value
+    {
+        get => (int)Math.Round(slider.Value);
+        set => slider.Value = Snap(value);
+    }
+
+    private void Refresh()
+    {
+        valueText.Text = Value + suffix;
+        AutomationProperties.SetHelpText(slider, $"{Value}{suffix} ({slider.Minimum}–{slider.Maximum}{suffix})");
+    }
+}
+
 // A whole number with up and down buttons (the Classic interface's NumericUpDown).
 internal sealed class NumberBox : UserControl
 {

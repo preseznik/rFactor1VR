@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Changed: **VR resolution** on the VR page is a slider, in 5% steps with a tick every 10%, and shows its value beside it.
+
 ## 0.1.14 (Experimental)
 
 - Fixed: rFactor ran on a single CPU core. Unless started with `+fullproc`, it keeps its whole process on the first core, so the graphics driver, D3D9On12, the VR runtime and the sound all shared that core with the game. In VR this could hold the frame rate under the headset's and show as one core at 100%. The launcher now starts rFactor with `+fullproc`, and the renderer gives a game started without it every core.
