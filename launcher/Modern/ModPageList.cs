@@ -194,7 +194,7 @@ internal sealed class ModPageList : Border
             Item = item;
             Padding = new Thickness(8, 6, 6, 6);
             Margin = new Thickness(0, 0, 0, 2);
-            CornerRadius = new CornerRadius(4);
+            SetResourceReference(CornerRadiusProperty, "Radius");
             Background = Brushes.Transparent;
             Cursor = Cursors.Hand;
             var action = Ui.Button(item.Download ? "Install" : "Open", item.Download ? "GetModsListInstall" : "GetModsListOpen");

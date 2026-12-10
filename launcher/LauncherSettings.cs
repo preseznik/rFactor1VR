@@ -26,7 +26,8 @@ internal sealed record InstallChoice(string Folder, string? Profile = null, stri
 // renderer keeps the last files rFactor opened and logs them when it crashes (and when it closes).
 // ModernInterface: the Classic window's dark blue style. ClassicInterface: open the Classic (Windows Forms)
 // window instead of the Modern (WPF) one; each interface's Advanced page switches, and --classic / --modern
-// choose for one launch.
+// choose for one launch. Theme: the Modern interface's theme (Modern/Themes.cs), DarkBlue, rFactor or
+// Bohloney; one this version does not know shows Dark blue and leaves the other settings as they are.
 internal sealed record Choices(
     bool ModernInterface = true,
     string Runtime = OpenXrRuntimes.Default,
@@ -56,7 +57,8 @@ internal sealed record Choices(
     bool CrashDump = true,
     bool FileOpenLog = true,
     bool ClassicInterface = false,
-    int VrResolutionPercent = 100)
+    int VrResolutionPercent = 100,
+    string Theme = Modern.Themes.DarkBlue)
 {
     public const int MinVrResolution = 50, MaxVrResolution = 150;
     public const int DefaultRecenterKey = 0x2E;

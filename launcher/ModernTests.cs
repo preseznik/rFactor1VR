@@ -44,6 +44,14 @@ internal static class ModernTests
         check(LauncherSettings.Load() is { ClassicInterface: true, ModernInterface: false }, "the interface choice and the Classic style are saved");
         File.Delete(LauncherSettings.SettingsPath);
         check(!LauncherSettings.Load().ClassicInterface, "settings from before the Modern interface open it");
+
+        // Themes: Dark blue unless another was chosen; one the launcher does not know shows Dark blue and keeps the other settings.
+        check(new Choices().Theme == Themes.DarkBlue && Themes.Current == Themes.DarkBlue, "the Modern interface opens in the Dark blue theme");
+        check(Themes.Normalize("bohloney") == Themes.Bohloney && Themes.Normalize("RFACTOR") == Themes.RFactor && Themes.Normalize("Neon") == Themes.DarkBlue && Themes.Normalize(null) == Themes.DarkBlue,
+            "theme names are matched without case, and an unknown one is Dark blue");
+        File.WriteAllText(LauncherSettings.SettingsPath, "{ \"Mirrors\": 3, \"Theme\": \"Neon\" }");
+        check(LauncherSettings.Load() is { Mirrors: 3, Theme: "Neon" }, "a theme from a later version does not reset the other settings");
+        File.Delete(LauncherSettings.SettingsPath);
     }
 
     private static ModernWindow Open()
@@ -286,12 +294,61 @@ internal static class ModernTests
             window.ShowPage("Drive");
             Pump(() => false, 250);
             Render(window, Path.Combine(shots, "drive-narrow.png"));
+            window.Width = 1400;
+            ThemesInWindow(window, shots, check);
         }
         finally
         {
             window.Close();
             foreach (var path in testShots) File.Delete(path);
         }
+    }
+
+    // The themes (Advanced -> Appearance): choosing one changes this window, the dialogs and windows opened
+    // after it, the shapes as well as the colours, and is saved; Dark blue brings everything back. Some of
+    // the pages are pictured in each, as <page>-<theme>.png.
+    private static void ThemesInWindow(ModernWindow window, string shots, Action<bool, string> check)
+    {
+        Color AccentOf(FrameworkElement element) => element.TryFindResource("Accent") is SolidColorBrush brush ? brush.Color : default;
+        window.ShowPage("Advanced");
+        Pump(() => false, 150);
+        var heading = window.SectionHeadings.First(h => h.Title == "Appearance");
+        string HeadingText() => ((TextBlock)heading.Content).Text;
+        var blue = AccentOf(window);
+        check(blue == Color.FromRgb(0x52, 0xB5, 0xFA) && HeadingText() == "Appearance", $"Dark blue: the accent is blue and headings are as written ({blue}, {HeadingText()})");
+        var choices = Themes.All.Select(theme => window.FindForTest<RadioButton>("Theme-" + theme.Key)).ToList();
+        check(choices.Count == 3 && choices.All(choice => choice is not null) && choices[0]!.IsChecked == true, "Advanced -> Appearance offers the three themes, Dark blue chosen");
+        if (choices.Any(choice => choice is null)) return;
+        var accents = new Dictionary<string, Color>();
+        foreach (var (key, name) in Themes.All.Skip(1))
+        {
+            window.ShowPage("Advanced"); // where the choice is
+            window.FindForTest<RadioButton>("Theme-" + key)!.IsChecked = true;
+            Pump(() => false, 150);
+            var accent = AccentOf(window);
+            accents[key] = accent;
+            var later = new Theme(); // as a dialog or the Get mods window opened now would have it
+            var square = window.TryFindResource("Radius") is CornerRadius { TopLeft: 0, BottomRight: 0 };
+            check(Themes.Current == key && accent != blue && (later["Accent"] as SolidColorBrush)?.Color == accent && square,
+                $"{name}: the window takes its colours and square corners at once, and a window opened now does too ({accent})");
+            check(LauncherSettings.Load().Theme == key && window.CurrentChoicesForTest().Theme == key, $"{name}: the choice is saved");
+            check(HeadingText() == "APPEARANCE", $"{name}: section headings are in capitals ({HeadingText()})");
+            var stripes = window.FindForTest<FrameworkElement>("SpeedStripes");
+            check(stripes?.Visibility == (key == Themes.Bohloney ? Visibility.Visible : Visibility.Collapsed), $"{name}: the title bar's stripes are {(key == Themes.Bohloney ? "shown" : "hidden")}");
+            foreach (var page in new[] { "Drive", "Cars", "Mods", "VR", "Advanced", "Screenshots" })
+            {
+                window.ShowPage(page);
+                Pump(() => false, 200);
+                var colours = Render(window, Path.Combine(shots, $"{page.ToLowerInvariant()}-{key.ToLowerInvariant()}.png"));
+                check(colours > 12, $"{name}: page {page} draws ({colours} colours)");
+            }
+        }
+        check(accents.Values.Distinct().Count() == 2, "the rFactor and Bohloney accents differ");
+        window.ShowPage("Advanced");
+        window.FindForTest<RadioButton>("Theme-" + Themes.DarkBlue)!.IsChecked = true;
+        Pump(() => false, 150);
+        check(Themes.Current == Themes.DarkBlue && AccentOf(window) == blue && window.TryFindResource("Radius") is CornerRadius { TopLeft: 4 } && HeadingText() == "Appearance" &&
+              LauncherSettings.Load().Theme == Themes.DarkBlue, "Dark blue again: its colours, corners and headings are back, and saved");
     }
 
     // Screenshots (ProJict ccf5b048): pictures in the install's screenshot folder, as rFactor's Screenshot

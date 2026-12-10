@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added: two more looks for the Modern interface, chosen under **Settings → Advanced → Appearance → Theme**.
+  - **rFactor**: black, white and the rFactor logo's orange-red. Square corners everywhere, page titles and section headings in capitals with a small square before each heading, an orange edge along the top of the cards, square rating marks, and **Launch** outlined in white beside the orange **Launch VR**.
+  - **Bohloney**: black, red and flame orange. The chosen group in the top row is a slanted red block, buttons lean forward, cards have two corners cut off on the diagonal, titles and headings are italic capitals (headings after a red `//`), rating marks are slanted, three slanted stripes run across the title bar, and **Launch VR** has a thick orange edge.
+  - **Dark blue**, the look until now, stays the default. A theme shows at once in every Modern window (Get mods, dialogs) and is remembered. The Classic interface keeps its own look.
 - Fixed: many tracks and some cars on the mod sites could not be installed: "No GameData, rFm, Vehicles or Locations folder was found in Melbourne25.rar, so there is nothing to install." Their archives hold the track's own folder (`Melbourne25\...`), or its files loose, or a car mod's folder, without the `GameData\Locations` or `GameData\Vehicles` around them. The launcher now places them where their own files look for them: a track's scene file (`.scn`) names its folder under `GameData\Locations`, and a car's `.gen` names its folder under `GameData\Vehicles`. A mod's `.rfm` beside them goes into `rFm`. The preview shows which folder goes where, as before. An archive of skins for a car mod, with no `.gen` to say where it goes, is still not guessed at: the launcher says to unpack it into that mod's folder.
 
 ## 0.1.15 (Experimental)

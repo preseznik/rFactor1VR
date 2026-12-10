@@ -85,6 +85,7 @@ internal static class Program
     // is also the application's, for the menus and tooltips that open outside the window.
     private static int RunModern()
     {
+        Modern.Themes.Set(LauncherSettings.Load().Theme);
         var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnMainWindowClose };
         app.Resources.MergedDictionaries.Add(new Modern.Theme());
         var window = new Modern.ModernWindow();

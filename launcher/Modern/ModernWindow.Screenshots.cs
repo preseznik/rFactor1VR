@@ -44,9 +44,7 @@ internal sealed partial class ModernWindow
     {
         // Left: the title, what takes them, the format, and the tiles.
         var top = new StackPanel { Margin = new Thickness(30, 18, 18, 8) };
-        var heading = new TextBlock { Text = "Screenshots" };
-        heading.SetResourceReference(FrameworkElement.StyleProperty, "PageTitle");
-        top.Children.Add(heading);
+        top.Children.Add(Shapes.Title(new TextBlock { Text = "Screenshots" }));
         shotsSummary.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         var bar = Ui.Row(shotsSummary.Named("ScreenshotsSummary"), openShotsFolder);
         bar.Margin = new Thickness(0, 6, 0, 0);

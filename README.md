@@ -68,6 +68,11 @@ its details on **Content → Cars** and **Tracks**: 1 shows red, 2 orange, 3 yel
 5 green. Clicking the rating already set clears it. The Cars and Tracks pictures show the ratings,
 which count for every rFactor install (they are kept in `%LOCALAPPDATA%\rFactor1VR\ratings.json`).
 
+**Settings → Advanced → Appearance → Theme** changes the Modern interface's look: **Dark blue** (the
+default), **rFactor** (black, white and the logo's orange-red, with square corners and capitals) or
+**Bohloney** (black, red and orange, with slanted buttons, cut card corners and italic capitals). It
+changes at once and is remembered.
+
 Press **F12** in rFactor, flat or in VR, to take a screenshot (F12 is rFactor's Screenshot control;
 rebind it on the **Controls** page if you like). **Media → Screenshots** shows them, newest first,
 with Open, Show in folder, Copy and Delete; **Save them as** picks JPG, PNG (no loss), BMP or DDS.

@@ -294,15 +294,17 @@ internal sealed partial class ModernWindow
             placeholder.SetResourceReference(TextBlock.ForegroundProperty, "Faint");
             frame.Children.Add(placeholder);
             frame.Children.Add(picture);
-            badge = new Border { CornerRadius = new CornerRadius(3), Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Left,
+            badge = new Border { Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, Child = new TextBlock { Text = "QUICK DRIVE", FontSize = 10.5, FontWeight = FontWeights.SemiBold } };
             badge.SetResourceReference(Border.BackgroundProperty, "AccentFill");
+            badge.SetResourceReference(Border.CornerRadiusProperty, "RadiusInner");
             ((TextBlock)badge.Child).SetResourceReference(TextBlock.ForegroundProperty, "OnAccent");
             frame.Children.Add(badge);
             // A rated one shows its circles in the picture's corner, on a shade the outlines show on.
-            var ratingShade = new Border { CornerRadius = new CornerRadius(3), Padding = new Thickness(5, 3, 5, 3), Margin = new Thickness(6),
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Child = rating,
-                Background = new SolidColorBrush(Color.FromArgb(0xC0, 0x0B, 0x11, 0x18)) };
+            var ratingShade = new Border { Padding = new Thickness(5, 3, 5, 3), Margin = new Thickness(6),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Child = rating };
+            ratingShade.SetResourceReference(Border.CornerRadiusProperty, "RadiusInner");
+            ratingShade.SetResourceReference(Border.BackgroundProperty, "PictureShade");
             ratingShade.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Visibility)) { Source = rating });
             frame.Children.Add(ratingShade);
             Children.Add(frame);
@@ -397,9 +399,7 @@ internal sealed partial class ModernWindow
 
             // Left: the title, the filters and the tiles.
             var top = new StackPanel { Margin = new Thickness(30, 18, 18, 8) };
-            var heading = new TextBlock { Text = key };
-            heading.SetResourceReference(FrameworkElement.StyleProperty, "PageTitle");
-            top.Children.Add(heading);
+            top.Children.Add(Shapes.Title(new TextBlock { Text = key }));
             var bar = Ui.Row(filter, series, count);
             bar.Margin = new Thickness(0, 6, 0, 0);
             top.Children.Add(bar);

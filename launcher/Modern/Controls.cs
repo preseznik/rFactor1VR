@@ -18,7 +18,100 @@ using System.Windows.Shell;
 
 internal partial class Theme : ResourceDictionary
 {
-    public Theme() => InitializeComponent();
+    public Theme()
+    {
+        InitializeComponent();
+        Themes.Register(this);
+    }
+
+    // Dark blue's values of the resources a theme changes (Themes.cs), to go back to.
+    internal Dictionary<string, object> Defaults { get; } = [];
+}
+
+// Shapes a theme sets on elements through their resources (Theme.xaml, Themes.cs).
+internal static class Shapes
+{
+    // Cut: how much of a card's top-left and bottom-right corners is cut off on the diagonal (0: none).
+    public static readonly DependencyProperty CutProperty =
+        DependencyProperty.RegisterAttached("Cut", typeof(double), typeof(Shapes), new PropertyMetadata(0.0, CutChanged));
+
+    public static double GetCut(DependencyObject element) => (double)element.GetValue(CutProperty);
+    public static void SetCut(DependencyObject element, double value) => element.SetValue(CutProperty, value);
+
+    private static void CutChanged(DependencyObject element, DependencyPropertyChangedEventArgs e)
+    {
+        if (element is not FrameworkElement shaped) return;
+        shaped.SizeChanged -= Resized;
+        if ((double)e.NewValue > 0) shaped.SizeChanged += Resized;
+        Clip(shaped);
+    }
+
+    private static void Resized(object sender, SizeChangedEventArgs e) => Clip((FrameworkElement)sender);
+
+    private static void Clip(FrameworkElement element)
+    {
+        var cut = Math.Min(GetCut(element), Math.Min(element.ActualWidth, element.ActualHeight) / 3);
+        if (cut <= 0) { element.ClearValue(UIElement.ClipProperty); return; }
+        double w = element.ActualWidth, h = element.ActualHeight;
+        var outline = new StreamGeometry();
+        using (var draw = outline.Open())
+        {
+            draw.BeginFigure(new Point(cut, 0), true, true);
+            draw.PolyLineTo([new Point(w, 0), new Point(w, h - cut), new Point(w - cut, h), new Point(0, h), new Point(0, cut)], false, false);
+        }
+        outline.Freeze();
+        element.Clip = outline;
+    }
+
+    // Capitals: a text block shows its text in capitals while this is true (page titles and section
+    // headings in the rFactor and Bohloney themes), and as written again when it is false.
+    public static readonly DependencyProperty CapitalsProperty =
+        DependencyProperty.RegisterAttached("Capitals", typeof(bool), typeof(Shapes), new PropertyMetadata(false, CapitalsChanged));
+    private static readonly DependencyProperty WrittenProperty = DependencyProperty.RegisterAttached("Written", typeof(string), typeof(Shapes));
+
+    public static bool GetCapitals(DependencyObject element) => (bool)element.GetValue(CapitalsProperty);
+    public static void SetCapitals(DependencyObject element, bool value) => element.SetValue(CapitalsProperty, value);
+
+    private static void CapitalsChanged(DependencyObject element, DependencyPropertyChangedEventArgs e)
+    {
+        if (element is not TextBlock text) return;
+        if ((bool)e.NewValue)
+        {
+            text.SetValue(WrittenProperty, text.Text);
+            text.Text = text.Text.ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+        }
+        else if (text.GetValue(WrittenProperty) is string written)
+        {
+            // Unless the text was changed meanwhile, which then stays.
+            if (text.Text == written.ToUpper(System.Globalization.CultureInfo.CurrentCulture)) text.Text = written;
+            text.ClearValue(WrittenProperty);
+        }
+    }
+
+    // A page's title: in the Bohloney theme a slanted red mark stands before it.
+    public static FrameworkElement Title(TextBlock heading)
+    {
+        heading.SetResourceReference(FrameworkElement.StyleProperty, "PageTitle");
+        var mark = new Border { Width = 13, Height = 20, Margin = new Thickness(2, 3, 14, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
+            RenderTransformOrigin = new Point(0.5, 0.5) };
+        mark.SetResourceReference(Border.BackgroundProperty, "AccentFill");
+        mark.SetResourceReference(UIElement.RenderTransformProperty, "NavSlant");
+        mark.SetResourceReference(UIElement.VisibilityProperty, "TitleMarkShown");
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(mark);
+        row.Children.Add(heading);
+        return row;
+    }
+
+    // A card's frame: its corners, border and cut from the theme.
+    public static T Card<T>(T card) where T : Border
+    {
+        card.SetResourceReference(Border.CornerRadiusProperty, "RadiusCard");
+        card.SetResourceReference(Border.BorderBrushProperty, "CardLine");
+        card.SetResourceReference(Border.BorderThicknessProperty, "CardBorder");
+        card.SetResourceReference(CutProperty, "CardCut");
+        return card;
+    }
 }
 
 internal static class Ui
@@ -107,9 +200,8 @@ internal static class Ui
 
     public static Border Card(UIElement child, Thickness? padding = null)
     {
-        var card = new Border { Child = child, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = padding ?? new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 0, 0, 12) };
+        var card = Shapes.Card(new Border { Child = child, Padding = padding ?? new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 0, 0, 12) });
         card.SetResourceReference(Border.BackgroundProperty, "Panel");
-        card.SetResourceReference(Border.BorderBrushProperty, "LineSoft");
         return card;
     }
 
@@ -154,7 +246,9 @@ internal sealed class SectionHeading : ToggleButton
     public SectionHeading(string title)
     {
         Title = title;
-        Content = new TextBlock { Text = title };
+        var text = new TextBlock { Text = title };
+        text.SetResourceReference(Shapes.CapitalsProperty, "HeadingCapitals");
+        Content = text;
         SetResourceReference(StyleProperty, "SectionHeading");
         this.Named("Section" + new string([.. title.Where(char.IsLetterOrDigit)]));
         AutomationProperties.SetName(this, title);
@@ -352,9 +446,19 @@ internal sealed class RatingDots : FrameworkElement
         Focusable = editable;
         Cursor = editable ? Cursors.Hand : null;
         if (editable) SetResourceReference(FocusVisualStyleProperty, "FocusRing");
+        SetResourceReference(MarkShapeProperty, "RatingShape");
+        SetResourceReference(OutlineProperty, "Muted");
         AutomationProperties.SetName(this, "Rating");
         Refresh();
     }
+
+    // The marks: round, square or slant (a parallelogram leaning forward), as the theme has them.
+    public static readonly DependencyProperty MarkShapeProperty = DependencyProperty.Register(nameof(MarkShape), typeof(string), typeof(RatingDots),
+        new FrameworkPropertyMetadata("round", FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty OutlineProperty = DependencyProperty.Register(nameof(Outline), typeof(Brush), typeof(RatingDots),
+        new FrameworkPropertyMetadata(Brushes.Gray, FrameworkPropertyMetadataOptions.AffectsRender));
+    public string MarkShape { get => (string)GetValue(MarkShapeProperty); set => SetValue(MarkShapeProperty, value); }
+    public Brush Outline { get => (Brush)GetValue(OutlineProperty); set => SetValue(OutlineProperty, value); }
 
     public int Value
     {
@@ -431,13 +535,37 @@ internal sealed class RatingDots : FrameworkElement
         var shown = hover > 0 ? hover : value;
         var (r, g, b) = Ratings.Colour(Math.Max(shown, 1));
         var fill = new SolidColorBrush(Color.FromArgb(hover > 0 ? (byte)0xB0 : (byte)0xFF, r, g, b));
-        var outline = new Pen(TryFindResource("Muted") as Brush ?? Brushes.Gray, Math.Max(1.2, diameter / 10));
+        var outline = new Pen(Outline ?? Brushes.Gray, Math.Max(1.2, diameter / 10));
         var radius = diameter / 2;
+        var shape = MarkShape;
         for (var i = 0; i < Ratings.Max; ++i)
         {
             var centre = new Point(1 + radius + i * (diameter + gap), 1 + radius);
-            if (i < shown) context.DrawEllipse(fill, null, centre, radius, radius);
-            else context.DrawEllipse(null, outline, centre, radius - outline.Thickness / 2, radius - outline.Thickness / 2);
+            var filled = i < shown;
+            // An outline is drawn inside the mark's size, as a filled one would be.
+            var inset = filled ? 0 : outline.Thickness / 2;
+            switch (shape)
+            {
+                case "square":
+                    var side = diameter * 0.86 - 2 * inset;
+                    context.DrawRectangle(filled ? fill : null, filled ? null : outline, new Rect(centre.X - side / 2, centre.Y - side / 2, side, side));
+                    break;
+                case "slant":
+                    double half = radius - inset, lean = diameter * 0.2, width = diameter * 0.62 - 2 * inset;
+                    var mark = new StreamGeometry();
+                    using (var draw = mark.Open())
+                    {
+                        draw.BeginFigure(new Point(centre.X - width / 2 + lean, centre.Y - half), true, true);
+                        draw.PolyLineTo([new Point(centre.X + width / 2 + lean, centre.Y - half), new Point(centre.X + width / 2 - lean, centre.Y + half),
+                            new Point(centre.X - width / 2 - lean, centre.Y + half)], true, true);
+                    }
+                    mark.Freeze();
+                    context.DrawGeometry(filled ? fill : null, filled ? null : outline, mark);
+                    break;
+                default:
+                    context.DrawEllipse(filled ? fill : null, filled ? null : outline, centre, radius - inset, radius - inset);
+                    break;
+            }
         }
     }
 }
@@ -518,7 +646,8 @@ internal sealed class NumberBox : UserControl
         text.Text = value.ToString();
         Width = 120;
         HorizontalAlignment = HorizontalAlignment.Left;
-        var frame = new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
+        var frame = new Border { BorderThickness = new Thickness(1) };
+        frame.SetResourceReference(Border.CornerRadiusProperty, "Radius");
         frame.SetResourceReference(Border.BackgroundProperty, "Field");
         frame.SetResourceReference(Border.BorderBrushProperty, "Line");
         var grid = new Grid();

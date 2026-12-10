@@ -349,10 +349,8 @@ internal sealed class DriveCard : Border
         // A car picture is cut at the bottom when the card is wider than the picture: under the car is
         // only the showroom floor, which the name covers anyway.
         if (keepTop) picture.VerticalAlignment = VerticalAlignment.Top;
-        CornerRadius = new CornerRadius(6);
-        BorderThickness = new Thickness(1);
+        Shapes.Card(this);
         SetResourceReference(BackgroundProperty, "Panel");
-        SetResourceReference(BorderBrushProperty, "LineSoft");
         Margin = new Thickness(0, 0, 0, 8);
         picture.Named(Ui.Id(selector) + "Preview");
         System.Windows.Automation.AutomationProperties.SetName(picture, title + " preview");
@@ -377,8 +375,10 @@ internal sealed class DriveCard : Border
         shade.Child = caption;
         Rating.Named(Ui.Id(selector) + "Rating");
         // On a backing of its own, so its circles read on any picture.
-        var ratingBack = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 5, 7, 5), Margin = new Thickness(0, 0, 10, 12), Child = Rating,
-            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Background = new SolidColorBrush(Color.FromArgb(0xC8, 0x0B, 0x11, 0x18)) };
+        var ratingBack = new Border { Padding = new Thickness(7, 5, 7, 5), Margin = new Thickness(0, 0, 10, 12), Child = Rating,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom };
+        ratingBack.SetResourceReference(Border.CornerRadiusProperty, "Radius");
+        ratingBack.SetResourceReference(Border.BackgroundProperty, "PictureShade");
         ratingBack.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Visibility)) { Source = Rating });
         System.Windows.Automation.AutomationProperties.SetName(Rating, "Your rating of this " + title.ToLowerInvariant());
 
@@ -391,7 +391,8 @@ internal sealed class DriveCard : Border
         tools.Children.Add(Browse);
         tools.Children.Add(PreviewMenu);
 
-        var canvas = new Border { CornerRadius = new CornerRadius(5, 5, 0, 0) };
+        var canvas = new Border();
+        canvas.SetResourceReference(Border.CornerRadiusProperty, "RadiusCardTop");
         canvas.SetResourceReference(Border.BackgroundProperty, "Base");
         frame.Children.Add(canvas);
         frame.Children.Add(picture);

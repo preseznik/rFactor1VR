@@ -286,8 +286,9 @@ internal static class GetModsTests
     // A mod's tooltip as it shows (the theme's tooltip frame around its details), drawn on its own.
     private static void Hint(ModPageItem item, string path)
     {
-        var frame = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(9, 6, 9, 6), MaxWidth = 460, Child = ModPageList.Details(item) };
+        var frame = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(9, 6, 9, 6), MaxWidth = 460, Child = ModPageList.Details(item) };
         frame.SetResourceReference(Border.BackgroundProperty, "PanelHigh");
+        frame.SetResourceReference(Border.CornerRadiusProperty, "Radius");
         frame.SetResourceReference(Border.BorderBrushProperty, "Line");
         var host = new Window { Content = new Border { Padding = new Thickness(12), Child = frame }, SizeToContent = SizeToContent.WidthAndHeight, Left = -32000, Top = -32000,
             WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false, ShowInTaskbar = false, FontFamily = new FontFamily("Segoe UI"), FontSize = 14 };

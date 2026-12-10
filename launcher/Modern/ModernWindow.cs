@@ -236,6 +236,8 @@ internal sealed partial class ModernWindow : Window
         brand.Children.Add(new Image { Source = Pictures.Logo(26), Width = 26, Height = 26, Margin = new Thickness(0, 0, 10, 0) }.Named("LauncherLogo"));
         var title = new TextBlock { Text = Branding.Title, FontSize = 17, VerticalAlignment = VerticalAlignment.Center };
         title.SetResourceReference(TextBlock.FontFamilyProperty, "DisplayFont");
+        title.RenderTransformOrigin = new Point(0.5, 0.5);
+        title.SetResourceReference(RenderTransformProperty, "Slant");
         brand.Children.Add(title);
         var channel = new TextBlock { Text = BuildInfo.Channel + " " + BuildInfo.Version, FontSize = 12, Margin = new Thickness(9, 3, 0, 0), VerticalAlignment = VerticalAlignment.Center }.Named("Channel");
         channel.SetResourceReference(TextBlock.ForegroundProperty, "Faint");
@@ -267,6 +269,9 @@ internal sealed partial class ModernWindow : Window
         foreach (FrameworkElement element in captions.Children) WindowChrome.SetIsHitTestVisibleInChrome(element, true);
         DockPanel.SetDock(captions, Dock.Right);
         bar.Children.Add(captions);
+        var stripes = SpeedStripes();
+        DockPanel.SetDock(stripes, Dock.Right);
+        bar.Children.Add(stripes);
 
         var nav = new StackPanel { Orientation = Orientation.Horizontal, Height = 46 };
         foreach (var group in Groups)
@@ -280,6 +285,20 @@ internal sealed partial class ModernWindow : Window
         }
         bar.Children.Add(nav);
         return bar;
+    }
+
+    // The Bohloney theme's three slanted stripes, red, orange and dark red, beside the window's buttons.
+    private static FrameworkElement SpeedStripes()
+    {
+        var stripes = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 22, 0), ClipToBounds = true, IsHitTestVisible = false }.Named("SpeedStripes");
+        stripes.SetResourceReference(VisibilityProperty, "SpeedStripes");
+        foreach (var (width, colour) in new[] { (26.0, "AccentFill"), (12.0, "Accent"), (7.0, "AccentDim") })
+        {
+            var stripe = new Border { Width = width, Margin = new Thickness(0, 0, 7, 0), RenderTransform = new SkewTransform(-24, 0), RenderTransformOrigin = new Point(0.5, 0.5) };
+            stripe.SetResourceReference(Border.BackgroundProperty, colour);
+            stripes.Children.Add(stripe);
+        }
+        return stripes;
     }
 
     private TextButton Caption(string glyph, string name, string accessible, Action click)
@@ -340,9 +359,7 @@ internal sealed partial class ModernWindow : Window
     private PageStack Page(string key, string group, string title, double maxWidth = 1080)
     {
         var stack = new PageStack { MaxWidth = maxWidth, HorizontalAlignment = HorizontalAlignment.Left }.Named(key + "Content");
-        var heading = new TextBlock { Text = title };
-        heading.SetResourceReference(StyleProperty, "PageTitle");
-        stack.Add(heading);
+        stack.Add(Shapes.Title(new TextBlock { Text = title }));
         var scroll = new ScrollViewer
         {
             Content = stack, Padding = new Thickness(30, 18, 30, 24), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -473,6 +490,17 @@ internal sealed partial class ModernWindow : Window
         page.Add(Ui.Row(restoreHere, openGame, openData));
 
         Section(page, "Appearance");
+        var themes = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var (key, name) in Themes.All)
+        {
+            var choice = new RadioButton { Content = Ui.Text(name), GroupName = "Theme", IsChecked = key == Themes.Current }.Named("Theme-" + key);
+            choice.SetResourceReference(StyleProperty, "Segment");
+            choice.Checked += (_, _) => ChooseTheme(key);
+            themes.Children.Add(choice);
+        }
+        Field(page, "Theme", themes);
+        page.Add(Ui.Hint("Dark blue is the launcher's own look. rFactor takes the game's black, white and orange-red, with square corners. " +
+                         "Bohloney is black, red and orange, with slanted buttons and cut corners. The change shows at once, in every window, and is saved."));
         var classic = Ui.Button("Switch to the Classic interface", "SwitchInterface");
         classic.Click += (_, _) => SwitchInterface();
         Field(page, "Interface", classic);
@@ -482,6 +510,16 @@ internal sealed partial class ModernWindow : Window
         Section(page, "About");
         page.Add(Ui.TextLabel($"{Branding.Title} {BuildInfo.Version} ({BuildInfo.Channel}), {BuildInfo.Built}, {BuildInfo.Revision}."));
         page.Add(Ui.TextLabel($"Supported rFactor builds: {string.Join(", ", Installations.SupportedBuilds.Select(b => b.Name))}."));
+    }
+
+    // Advanced -> Theme: every window takes it at once, and it is saved straight away (only the theme).
+    private void ChooseTheme(string key)
+    {
+        if (key == Themes.Current) return;
+        Themes.Set(key);
+        choices = choices with { Theme = Themes.Current };
+        try { LauncherSettings.Save(LauncherSettings.Load() with { Theme = Themes.Current }); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { notice.Text = "The theme could not be saved: " + error.Message; }
     }
 
     // Advanced -> Interface: save, start the Classic window and close this one.
@@ -582,6 +620,7 @@ internal sealed partial class ModernWindow : Window
             FileOpenLog = fileOpenLog.Checked,
             Start = Ui.Selected(start) ?? StartModes.Practice,
             SelectedInstall = SelectedInstall(),
+            Theme = Themes.Current,
         };
         if (SelectedInstall() is { } game)
             current = current.With(new InstallChoice(game, Ui.Selected(profile), Ui.Selected(mod), Ui.Selected(car), Ui.Selected(track), CurrentVideo()));
