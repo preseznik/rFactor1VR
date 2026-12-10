@@ -1,6 +1,8 @@
 #include "common.h"
 #include "vr_screen.h"
 #include "stereo.h"
+#include "filters.h"
+#include "neural.h"
 #include "video_mode.h"
 #include "pad_rumble.h"
 #include <MinHook.h>
@@ -294,6 +296,8 @@ HRESULT STDMETHODCALLTYPE HookReset(IDirect3DDevice9* device, D3DPRESENT_PARAMET
         }
     }
     vr::OnReset();
+    filters::OnReset();
+    neural::OnReset();
     stereo::OnReset();
     HRESULT hr = realReset(device, p);
     if(FAILED(hr) && alpha) {
@@ -388,7 +392,7 @@ HRESULT STDMETHODCALLTYPE HookEndScene(IDirect3DDevice9* device) {
 HRESULT STDMETHODCALLTYPE HookClear(IDirect3DDevice9* device, DWORD count, const D3DRECT* rects, DWORD flags, D3DCOLOR color, float z, DWORD stencil) {
     ++frame.clears;
     D3DRECT scratch[8];
-    rects = stereo::FilterClearRects(count, rects, scratch);
+    rects = stereo::FilterClearRects(count, rects, scratch, flags, z);
     if(!rects) count = 0;
     if(tracing)
         TraceLine(STACK, "Clear rects %lu (%ld,%ld)-(%ld,%ld) flags %lx color %08lx z %g stencil %lu", count, count ? rects[0].x1 : 0,

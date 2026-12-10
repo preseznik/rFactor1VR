@@ -74,6 +74,11 @@ Invoke-Checked 'Native Release build' { pwsh -NoProfile -File (Join-Path $root '
 Copy-Item -LiteralPath (Join-Path $native 'bin\d3d9.dll') -Destination "$stage\renderer"
 # The launcher's 64-bit controller reader, built by the same build.ps1 run beside the renderer.
 Copy-Item -LiteralPath "$native-input\bin\driving_input.dll" -Destination $stage
+# No NVIDIA redistributables. Only our own helper and the MIT caller shim.
+Copy-Item -LiteralPath "$native-input\bin\rFactor1VR-neural.exe", "$native-input\bin\nvngx.dll_rfactor1vr.dll" -Destination "$stage\renderer"
+New-Item -ItemType Directory -Path "$stage\licenses\Neural" -Force | Out-Null
+Copy-Item -LiteralPath "$root\neural\third_party\nr-caller\LICENSE" -Destination "$stage\licenses\Neural\LICENSE.txt"
+Copy-Item -LiteralPath "$root\neural\THIRD_PARTY_NOTICES.md" -Destination "$stage\licenses\Neural"
 foreach ($required in @((Join-Path $openXr 'LICENSE'), (Join-Path $minHook 'LICENSE.txt'))) {
     if (-not (Test-Path -LiteralPath $required)) { throw "License file not found: $required" }
 }

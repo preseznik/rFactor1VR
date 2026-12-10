@@ -129,6 +129,12 @@ Config LoadConfig() {
     };
     list(L"RF1VR_SHOT_FRAMES", c.shotFrames, c.shotCount);
     list(L"RF1VR_SHOT_SECONDS", c.shotSeconds, c.shotSecondCount);
+    if(c.vr && EnvFlag(L"RF1VR_DEPTH_PROBE")) {
+        if(GetEnvironmentVariableW(L"RF1VR_DEPTH_FRAMES", nullptr, 0) > 1)
+            list(L"RF1VR_DEPTH_FRAMES", c.depthFrames, c.depthFrameCount);
+        else
+            c.depthFrames[c.depthFrameCount++] = 30; // allow the cockpit to settle
+    }
     c.showroomPreview = EnvNumber(L"RF1VR_SHOWROOM_PREVIEW", 0) != 0;
     wchar_t video[80]{};
     EnvText(L"RF1VR_VIDEO_MODE", video);

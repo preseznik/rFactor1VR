@@ -30,6 +30,7 @@ internal sealed partial class ModernWindow
     private readonly TextButton openShot = Ui.Button("Open", "OpenScreenshot");
     private readonly TextButton showShot = Ui.Button("Show in folder", "ShowScreenshot");
     private readonly TextButton copyShot = Ui.Button("Copy", "CopyScreenshot");
+    private readonly TextButton neuralShot = Ui.Button("DLSS 5 copy…", "NeuralScreenshot");
     private readonly TextButton deleteShot = Ui.Button("Delete", "DeleteScreenshot");
     private readonly TextButton openShotsFolder = Ui.Button("Open folder", "OpenScreenshotFolder");
     private readonly TextButton shotAsCar = Ui.Button("Use as car preview", "ScreenshotAsCarPreview");
@@ -99,6 +100,8 @@ internal sealed partial class ModernWindow
         actions.Margin = new Thickness(0, 10, 0, 2);
         detailStack.Children.Add(actions);
         detailStack.Children.Add(Ui.Row(copyShot, deleteShot));
+        detailStack.Children.Add(Ui.Row(neuralShot));
+        Ui.Tip(neuralShot, "Process this screenshot with your DLSS 5 runtime and save a separate PNG.");
         shotPreviews = Ui.Row(shotAsCar, shotAsTrack);
         shotPreviews.Margin = new Thickness(0, 8, 0, 0);
         foreach (var button in new[] { shotAsCar, shotAsTrack }) ToolTipService.SetShowOnDisabled(button, true);
@@ -142,6 +145,12 @@ internal sealed partial class ModernWindow
             ShowInExplorer(folder);
         };
         copyShot.Click += (_, _) => CopyScreenshot();
+        neuralShot.Click += async (_, _) =>
+        {
+            if (SelectedScreenshot() is not { CanShow: true } shot || EditNeural(shot.Path) is not { } copy) return;
+            notice.Text = "Saved " + copy;
+            await LoadScreenshotsAsync(copy);
+        };
         shotAsCar.Click += (_, _) => UseScreenshotAsPreview(isTrack: false);
         shotAsTrack.Click += (_, _) => UseScreenshotAsPreview(isTrack: true);
         deleteShot.Click += (_, _) => _ = DeleteScreenshot();
@@ -285,7 +294,7 @@ internal sealed partial class ModernWindow
         Ui.Shown(shotDetails, shot is not null);
         Ui.Shown(shotNone, shot is null && screenshots.Count > 0);
         openShot.IsEnabled = showShot.IsEnabled = deleteShot.IsEnabled = shot is not null;
-        copyShot.IsEnabled = shot?.CanShow == true;
+        copyShot.IsEnabled = neuralShot.IsEnabled = shot?.CanShow == true;
         shotSize = null;
         if (shot is null) return;
         ShowShotPreviews(shot);

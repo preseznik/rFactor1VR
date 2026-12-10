@@ -1,5 +1,7 @@
 #include "vr_screen.h"
+#include "depth_probe.h"
 #include "desktop_mirror.h"
+#include "filters.h"
 #include "seat_panel.h"
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
@@ -968,6 +970,10 @@ void EndFrame(IDirect3DDevice9* device) {
         const LONGLONG start = Ticks();
         const bool hud = StageBackBuffer(device, s.hud);
         Lap(HudStage, start);
+        depth_probe::Capture(s.on12.Get(), s.d3d12.Get(), s.queue.Get(), s.eyes[0].depth.Get(), s.eyes[1].depth.Get());
+        // Both eyes are complete. Filter before unwrapping so the mirror samples the same result.
+        if(filters::Enabled())
+            filters::Stereo(device, s.eyes[0].texture, s.eyes[0].surface, s.eyes[1].texture, s.eyes[1].surface);
         Plane* planes[] = {&s.eyes[0], &s.eyes[1], &s.hud};
         const bool copied = CopyPlanes(planes, hud ? 3 : 2);
         if(GetConfig().mirror && !s.failed) {
@@ -1104,6 +1110,7 @@ void OnPresent(IDirect3DDevice9* device) noexcept {
 bool GetStereoEyes(IDirect3DDevice9* device, Eye (&eyes)[2]) noexcept {
     if(!s.prepared || s.failed || s.exiting || !s.running || !s.frameBegun || !s.shouldRender || !s.viewsValid) return false;
     if(!EnsureEyes(device)) return false;
+    depth_probe::BeginFrame(s.frames, s.stereoFrames);
     if(!s.lastStereo || s.lastStereo + 1 != s.frames || s.recenterRequested) Recenter();
     s.recenterRequested = false;
     s.lastStereo = s.frames;

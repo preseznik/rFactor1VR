@@ -1,4 +1,7 @@
 #include "stereo.h"
+#include "depth_probe.h"
+#include "filters.h"
+#include "neural.h"
 #include "vr_screen.h"
 #include <MinHook.h>
 #include <cmath>
@@ -254,6 +257,11 @@ void __fastcall HookSceneRender(void* scene, void* edx, int arg) {
         RenderTestEyes(device, scene, edx, arg);
     } else {
         realSceneRender(scene, edx, arg);
+        // The game's next scene draws the HUD. Leave it and the monitor/menu untouched.
+        if(!GetConfig().vr && InCockpit()) {
+            if(neural::Enabled()) neural::Desktop(device);
+            if(filters::Enabled()) filters::Desktop(device);
+        }
     }
     QueryPerformanceCounter(&end);
     AddSceneTicks(end.QuadPart - start.QuadPart);
@@ -333,7 +341,7 @@ bool AdjustsView(const BYTE* view, unsigned bits) {
 void Install() noexcept {
     const build::Site* site = ForBuild(kSceneRender);
     globals = ForBuild(build::kGlobals);
-    if(!site || (!GetConfig().stereoTest && !GetConfig().vr)) return;
+    if(!site || (!GetConfig().stereoTest && !GetConfig().vr && !filters::Enabled() && !neural::Enabled())) return;
     const auto target = reinterpret_cast<void*>(site->at);
     MH_STATUS status = globals->scene && build::Matches(*site)
                            ? MH_CreateHook(target, reinterpret_cast<void*>(&HookSceneRender),
@@ -422,6 +430,7 @@ void AfterBuildProjection(BYTE* view, float* m) noexcept {
         m[14] = -n * zf / (zf - n);
         if(++nearProjections == 1) Log("stereo: near clip of the cockpit view %.3f -> %.3f m (far %.0f m)", zn, n, zf);
     }
+    depth_probe::Projection(eye, m, (*reinterpret_cast<const unsigned*>(view) & 0x800) != 0, zn, zf);
 }
 
 IDirect3DSurface9* FilterRenderTarget(DWORD index, IDirect3DSurface9* surface) noexcept {
@@ -457,11 +466,13 @@ const D3DVIEWPORT9* FilterViewport(const D3DVIEWPORT9* viewport, D3DVIEWPORT9& s
     scratch.Y = DWORD(std::lround(double(viewport->Y) * e.height / backHeight));
     scratch.Width = (std::min)(DWORD(std::lround(double(viewport->Width) * e.width / backWidth)), e.width - scratch.X);
     scratch.Height = (std::min)(DWORD(std::lround(double(viewport->Height) * e.height / backHeight)), e.height - scratch.Y);
+    depth_probe::Viewport(eye, scratch);
     return &scratch;
 }
 
 // The world pass clears its viewport rectangle (back buffer coordinates); scaled like viewports.
-const D3DRECT* FilterClearRects(DWORD count, const D3DRECT* rects, D3DRECT (&scratch)[8]) noexcept {
+const D3DRECT* FilterClearRects(DWORD count, const D3DRECT* rects, D3DRECT (&scratch)[8], DWORD flags, float z) noexcept {
+    if(eye >= 0 && vrPass && targetIsEye && (flags & D3DCLEAR_ZBUFFER)) depth_probe::Clear(eye, count, z);
     if(eye < 0 || !vrPass || !targetIsEye || !rects || !count || !backWidth || !backHeight) return rects;
     if(count > std::size(scratch)) return nullptr; // clear the whole eye rather than a corner
     const vr::Eye& e = vrEyes[eye];

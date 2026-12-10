@@ -52,6 +52,64 @@ uses these settings in place of rFactor's Video Setup dialog. VR and showroom ca
 windowed mode. If the selected fullscreen mode is unavailable, the launcher opens the game in
 a window and reports the fallback.
 
+### Post-processing filters
+
+In **Video → Filters**, choose a **Desktop filter** and a **VR filter** for each game folder.
+**Original** skips post-processing. Try **Natural** for a little sharpening, **Vivid** for
+stronger colours, **Muted** for softer contrast, **Cinematic** for adaptive exposure or
+**Classic** for a warm tint. **Clear VR** favours cockpit detail, **Golden Hour** warms the
+sunlight and **Endurance** balances bright skies with darker interiors. Changes apply on the next launch. The HUD,
+menus and showroom previews stay unchanged.
+
+Open **Manage filters…** to compare the effect on your latest screenshot. Drag the divider
+with the slider or choose another JPG, BMP or PNG. With no screenshot, you get a colour chart.
+The preview estimates the settled exposure. In VR both eyes share the same exposure, and
+the desktop mirror shows the filtered left eye.
+
+Edit **Day** and **Night** separately. **Automatic** blends them using the track's sun position.
+**Always Day** or **Always Night** locks one look for the entire session. You can adjust colour,
+sharpening, bloom and exposure. **Save as…** makes an editable copy of any built-in.
+Choose **Use on desktop** or **Use in VR**, then **Done** and **Save settings**.
+
+- **Colour** adjusts vibrance, tint and colour temperature in kelvin.
+- **Tone** adjusts black and white points, softens bright highlights with a filmic shoulder
+  and lets you warm or cool shadows and highlights separately. Vignette applies only on desktop.
+- **Grade** imports a 3D `.cube` file with 2 to 65 samples per axis. The preset embeds a
+  resampled 16³ table. Day and Night have separate strengths. Twilight day bias changes
+  how long the Day look lasts around sunrise and sunset in Automatic mode.
+- **Bloom** separates the tight glow, wide halo and horizontal glare streaks.
+  A larger soft knee makes the threshold more gradual.
+- **Exposure** can favour the centre, protect highlights and react at different speeds
+  to light and dark. Set Darken to zero to use the same speed for both directions.
+
+Custom presets are shared across game folders in `%LOCALAPPDATA%\rFactor1VR\filters`.
+**Export…** and **Import…** share `.rf1vrfilter.json` files. Import creates a new copy.
+Version 1 presets still open. New saves use version 2.
+
+**Import AC…** reads an Assetto Corsa post-processing INI. Review the conversion before
+saving. The launcher maps supported colour values and estimates exposure, gamma, white
+balance, tone mapping and glare for rFactor. It skips scripts, external assets, weather
+logic and CSP or Pure extensions. Both times of day start with the same imported look.
+
+### DLSS 5 Neural Rendering on desktop
+
+This experimental feature is off by default. In **Video → Configure DLSS 5…**, choose
+your own 64-bit `nvngx_dlssnr.dll`. The launcher checks the file's signature and remembers
+its SHA-256 for this game folder. A changed file requires a fresh selection. An unverified
+file requires explicit approval and runs with your Windows account's permissions.
+Only choose a runtime you trust. The NVIDIA runtime is not included.
+
+Try **Screenshots → DLSS 5 copy…** first. It saves a separate PNG and processes everything
+in the screenshot, including any HUD. To process the 3D scene while driving, enable
+**live rendering** and save settings. The desktop renderer uses D3D9On12 and waits for
+the same frame to return from a 64-bit helper before applying your filter and drawing the HUD.
+VR and showroom sessions bypass neural rendering.
+
+Start with one pass. Lower **Resolution** to reduce GPU work. Live rendering can reduce
+frame rate and increase input latency. GPU, driver and runtime compatibility varies.
+If processing fails during a drive, the game continues with the ordinary scene and your
+chosen filter. Check `neural-helper.log` and `proxy.log` in that session's logs.
+
 ## Modern and Classic interface
 
 The launcher opens in the **Modern** interface: pages grouped under **Drive**, **Results**,
@@ -246,7 +304,9 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 ## Building
 
 `tools/build.ps1` builds the 32-bit renderer (`d3d9.dll`, MSVC x86 with CMake and Ninja), the
-launcher's 64-bit controller reader (`driving_input.dll`, DirectInput) and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
+launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
+and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
+The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
 `tools/package.ps1 -Version 0.1.0` builds both from committed source and writes the installer
 (Inno Setup 7), the portable ZIP and `SHA256SUMS.txt` to `artifacts/packages`.
 
@@ -255,3 +315,4 @@ launcher's 64-bit controller reader (`driving_input.dll`, DirectInput) and the l
 - OpenXR loader (Apache 2.0; the other licenses of its parts are listed there): `licenses\OpenXR`.
 - MinHook (BSD 2-clause): `licenses\MinHook`.
 - SharpCompress (MIT): `licenses\SharpCompress`.
+- ComfyUI-DLSS5-NR caller shim (MIT) in `licenses\Neural`.

@@ -51,7 +51,8 @@ internal sealed record SessionRequest(
     bool TraceGame = false,
     bool FullDump = false,
     bool FileOpens = false,
-    Dictionary<string, string>? RaceKeys = null)
+    Dictionary<string, string>? RaceKeys = null,
+    FilterPreset? Filter = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Showroom => ProxyEnvironment?.GetValueOrDefault("RF1VR_SHOWROOM_PREVIEW") == "1";
@@ -168,6 +169,7 @@ internal static class GameSession
         using var videoSetup = Installations.VideoSetup(request.Game);
         if (videoSetup is not null) return "Close rFactor Video Setup (rF Config.exe) before starting a session.";
         if (request.Video is { Valid: false }) return "Choose valid display settings in the Video tab.";
+        if (NeuralRendering.Problem(request) is { } neural) return neural;
         if (request.Video is not null && !request.Vr)
         {
             if (proxy is null) return "Launcher video settings need the renderer (renderer\\d3d9.dll). Reinstall rFactor 1 VR.";
@@ -315,8 +317,9 @@ internal static class GameSession
                 Note($"rFactor crashed: crash dump {Path.GetFileName(dump)} ({new FileInfo(dump).Length / 1048576.0:0} MB).");
                 crashed = " rFactor crashed; its crash dump is in the session's log folder (Open logs folder).";
             }
+            var neural = request.ProxyEnvironment?.ContainsKey("RF1VR_NEURAL") == true ? NeuralRendering.SessionWarning(logFolder) : "";
             Report(game, SessionStatus.Finished, (kept.Count == 0 ? "Session ended; the original files are back." :
-                "Session ended. " + string.Join(" ", kept)) + lapTimes + saved + videoFallback + crashed, 0, logFolder);
+                "Session ended. " + string.Join(" ", kept)) + lapTimes + saved + videoFallback + crashed + neural, 0, logFolder);
             return 0;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException or ArgumentException)
@@ -638,6 +641,8 @@ internal static class GameSession
         {
             start.Environment["RF1VR_ACTIVE"] = "1";
             start.Environment["RF1VR_LOG_DIR"] = logFolder;
+            if (request.Filter is { NeedsAtlas: true } filter)
+                SafeFiles.WriteAtomically(Path.Combine(logFolder, "filter.bgra"), FilterGrade.Atlas(filter));
             start.Environment["RF1VR_SKIP_INTRO"] = request.SkipIntro ? "1" : "0";
             start.Environment["RF1VR_START"] = StartModes.RendererValue(request.Start);
             if (video is not null) start.Environment["RF1VR_VIDEO_MODE"] = video.NativeMode;

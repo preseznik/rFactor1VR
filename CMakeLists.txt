@@ -29,10 +29,20 @@ add_library(d3d9 SHARED src/proxy.cpp src/chase_camera.cpp src/host.cpp src/sess
     src/stereo.cpp src/window_focus.cpp src/resource_watch.cpp src/seat_panel.cpp src/seat_panel_paint.cpp src/input_filter.cpp src/pad_rumble.cpp src/video_mode.cpp src/perf_watch.cpp
   src/vtable_slots.c "${CMAKE_BINARY_DIR}/exports.def")
 target_include_directories(d3d9 PRIVATE src "${CMAKE_BINARY_DIR}")
+# Compile once with the Windows SDK. Desktop sessions need no runtime shader compiler.
+find_program(RF1VR_FXC fxc REQUIRED)
+target_sources(d3d9 PRIVATE src/filters.cpp src/neural.cpp src/desktop_bridge.cpp src/depth_probe.cpp)
+foreach(entry IN ITEMS Meter Adapt Highlights Blur Grade)
+  set(header "${CMAKE_CURRENT_BINARY_DIR}/filter_${entry}.h")
+  add_custom_command(OUTPUT "${header}"
+    COMMAND "${RF1VR_FXC}" /nologo /O3 /T ps_3_0 /E ${entry} /Vn filter${entry} /Fh "${header}" "${CMAKE_CURRENT_SOURCE_DIR}/src/filters.hlsl"
+    DEPENDS src/filters.hlsl VERBATIM)
+  target_sources(d3d9 PRIVATE "${header}")
+endforeach()
 target_compile_definitions(d3d9 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(d3d9 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /EHsc>)
 target_link_libraries(d3d9 PRIVATE minhook bcrypt shell32 ole32 openxr_loader d3d12.lib d3d11.lib dxgi.lib dxguid.lib d3dcompiler.lib gdiplus.lib delayimp.lib)
-# Only VR uses these (the seat panel's picture: GDI+); a pass-through or flat run never loads them.
+# VR and opt-in desktop neural rendering use these. Ordinary desktop runs do not.
 target_link_options(d3d9 PRIVATE /DELAYLOAD:d3d12.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:d3dcompiler_47.dll /DELAYLOAD:gdiplus.dll)
 
 # Local development tests (tests/ is not published).

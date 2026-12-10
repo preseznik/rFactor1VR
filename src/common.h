@@ -25,6 +25,7 @@ struct Config {
     unsigned shotCount{};
     unsigned shotSeconds[8]{};// RF1VR_SHOT_SECONDS=a,b,...: also save at the first present after these seconds
     unsigned shotSecondCount{};
+    unsigned depthFrames[8]{}, depthFrameCount{}; // RF1VR_DEPTH_PROBE=1: stereo frame numbers (RF1VR_DEPTH_FRAMES, default 30)
     unsigned stereoTest{};  // RF1VR_STEREO_TEST=1|2: Gates 4-5 harness (render the scene twice: same / separated eyes)
     unsigned autoDrive{};   // RF1VR_AUTO_DRIVE=N: N s after the first present, once at the track, press Race (dev tests)
     bool pointerCovered{};  // RF1VR_POINTER_COVERED=1: draw the mouse pointer over the game window even where another window covers it (dev tests)

@@ -1,6 +1,7 @@
 #include "common.h"
 #include "chase_camera.h"
 #include "vr_screen.h"
+#include "neural.h"
 #include "stereo.h"
 #include "seat_panel.h"
 #include "pad_rumble.h"
@@ -45,6 +46,7 @@ static void WINAPI HookExitProcess(UINT code) {
     rf1vr::LogFileOpens("as rFactor closes");
     rf1vr::rumble::Stop();
     if(rf1vr::GetConfig().vr) rf1vr::vr::Shutdown();
+    else if(rf1vr::neural::Enabled()) rf1vr::neural::OnReset();
     realExitProcess(code);
 }
 
@@ -76,7 +78,7 @@ static void OnGameCodeReady() {
     Log("command line: %ls", command);
     const MH_STATUS status = MH_Initialize();
     if(status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) Log("MinHook init failed: %d", status);
-    if(config.vr || (config.padRumble && host.isGame) || (config.fileOpens && host.isGame)) {
+    if(config.vr || neural::Enabled() || (config.padRumble && host.isGame) || (config.fileOpens && host.isGame)) {
         void* target = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "ExitProcess"));
         MH_STATUS hook = MH_CreateHook(target, reinterpret_cast<void*>(&HookExitProcess), reinterpret_cast<void**>(&realExitProcess));
         if(hook == MH_OK) hook = MH_EnableHook(target);
@@ -122,8 +124,8 @@ extern "C" IDirect3D9* WINAPI ProxyDirect3DCreate9(UINT sdkVersion) {
             args.ppD3D12Queues[0] = queue12;
             args.NumQueues = 1;
         }
-        const auto create = reinterpret_cast<PFN_Direct3DCreate9On12>(RealProc("Direct3DCreate9On12"));
-        d3d = create(sdkVersion, &args, 1);
+        const auto create = reinterpret_cast<PFN_Direct3DCreate9On12>(GetProcAddress(RealModule(), "Direct3DCreate9On12"));
+        if(create) d3d = create(sdkVersion, &args, 1);
         Log("Direct3DCreate9On12(sdk %u, %s device) -> %p", sdkVersion, device12 ? "VR" : "own", static_cast<void*>(d3d));
         if(device12) device12->Release(); // D3D9On12 and the VR module keep their own references
         if(queue12) queue12->Release();

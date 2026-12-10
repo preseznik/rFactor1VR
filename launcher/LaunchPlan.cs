@@ -36,13 +36,16 @@ internal static class LaunchPlan
             if (!name.StartsWith("RF1VR_", StringComparison.Ordinal) || name == "RF1VR_LOG_DIR") throw new ArgumentException($"Only RF1VR_ settings can be passed to the renderer, not {name}.");
             environment[name] = value;
         }
+        var video = choices.For(game).Video ?? VideoSettings.Read(game);
+        NeuralRendering.Apply(video.Neural, vr, environment);
+        var filter = Filters.Apply(video, vr, environment);
         return new SessionRequest(game, profile, vr, plan.Selection, plan.CareerFile, plan.CareerVehicle, plan.QuickRfmName, plan.QuickRfm,
             preset.Mirrors ?? choices.Mirrors, choices.VrComfort, choices.MirrorsOnce, choices.ShadowsOnce, choices.DesktopMirror,
             choices.RecenterKey, choices.Runtime, choices.DiagnosticLogging, environment, choices.SkipIntro,
             choices.Start, choices.RecenterModifiers, choices.RecenterButton, driving.AppliesTo(vr) ? driving.Copy() : null, seatPanel, seatPanelWheel,
-            choices.PadRumble, choices.For(game).Video ?? VideoSettings.Read(game), choices.PadEngine, choices.PadBraking,
+            choices.PadRumble, video, choices.PadEngine, choices.PadBraking,
             choices.DiagnosticLogging && choices.TraceRFactor, choices.DiagnosticLogging && choices.CrashDump, choices.DiagnosticLogging && choices.FileOpenLog,
-            raceKeys is { Count: > 0 } ? new Dictionary<string, string>(raceKeys) : null);
+            raceKeys is { Count: > 0 } ? new Dictionary<string, string>(raceKeys) : null, Filter: filter);
     }
 
     // A car or track named on the command line: its player-file path, or just its file name.

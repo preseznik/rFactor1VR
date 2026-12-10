@@ -11,11 +11,15 @@ internal sealed partial class ModernWindow
     private readonly ComboBox videoShader = Ui.Combo("VideoShader");
     private readonly ComboBox videoAa = Ui.Combo("VideoAntialiasing");
     private readonly ComboBox videoLanguage = Ui.Combo("VideoLanguage");
+    private readonly ComboBox desktopFilter = Ui.Combo("DesktopFilter");
+    private readonly ComboBox vrFilter = Ui.Combo("VrFilter");
     private readonly Tick videoWindowed = Ui.Check("VideoWindowed", "Windowed");
     private readonly Tick videoSync = Ui.Check("VideoVSync", "Vertical sync");
     private readonly Tick videoWidescreen = Ui.Check("VideoWidescreen", "Widescreen UI");
     private readonly Tick videoMultiView = Ui.Check("VideoMultiView", "Multiview");
     private readonly TextBlock videoHint = Ui.Hint("");
+    private readonly TextBlock neuralHint = Ui.Hint("");
+    private NeuralSettings? neural;
     private VideoAdapter[]? videoDisplays;
     private bool fillingVideo;
     private DisplayMode? lastWindowMode, lastFullscreenMode;
@@ -38,6 +42,26 @@ internal sealed partial class ModernWindow
         Field(page, "Game language", videoLanguage);
         page.Add(Ui.Hint("Video settings are saved per game folder. VR and showroom capture open in a window."));
 
+        Section(page, "Filters");
+        Field(page, "Desktop filter", desktopFilter);
+        Field(page, "VR filter", vrFilter);
+        var manage = Ui.Button("Manage filters…", "ManageFilters");
+        manage.Click += (_, _) =>
+        {
+            var video = CurrentVideo();
+            using var editor = new MainForm.FilterEditor(SelectedInstall(), video, choices);
+            editor.ShowDialog(Owner32);
+            LoadFilters(editor.Desktop, editor.Vr);
+        };
+        page.Add(Ui.Row(manage));
+        page.Add(Ui.Hint("Applies to the 3D scene on the next launch. Original turns off this filter."));
+
+        Section(page, "DLSS 5 Neural Rendering · Desktop");
+        var configure = Ui.Button("Configure DLSS 5…", "ConfigureNeural");
+        configure.Click += (_, _) => EditNeural();
+        page.Add(Ui.Row(configure));
+        page.Add(neuralHint);
+
         videoWindowed.CheckedChanged += (_, _) => { if (!fillingVideo) FillVideoModes(videoWindowed.Checked ? lastWindowMode : lastFullscreenMode); };
         videoAdapter.SelectionChanged += (_, _) => { if (!fillingVideo) FillVideoModes(videoMode.SelectedItem as DisplayMode); };
         videoMode.SelectionChanged += (_, _) =>
@@ -54,6 +78,30 @@ internal sealed partial class ModernWindow
             videoDisplays = VideoDisplays.Read();
             if (SelectedInstall() is { } game) LoadVideo(game, pending);
         };
+    }
+
+    private string? EditNeural(string? input = null)
+    {
+        using var editor = new MainForm.NeuralEditor(neural, input);
+        if (editor.ShowDialog(Owner32) != System.Windows.Forms.DialogResult.OK) return null;
+        neural = editor.Settings;
+        neuralHint.Text = NeuralSettings.Summary(neural);
+        return editor.Output;
+    }
+
+    private void LoadFilters(string desktop, string vr)
+    {
+        var library = Filters.Library(out _);
+        foreach (var (box, id) in new[] { (desktopFilter, desktop), (vrFilter, vr) })
+        {
+            box.Items.Clear();
+            foreach (var preset in library) box.Items.Add(new Option(preset.Id, preset.Name));
+            if (!Ui.SelectValue(box, id ?? Filters.Original))
+            {
+                box.Items.Add(new Option(id ?? Filters.Original, "Unavailable — choose another filter"));
+                box.SelectedIndex = box.Items.Count - 1;
+            }
+        }
     }
 
     private void LoadVideo(string? game, VideoSettings? pending = null)
@@ -73,6 +121,9 @@ internal sealed partial class ModernWindow
             videoSync.Checked = settings.VSync;
             videoWidescreen.Checked = settings.Widescreen;
             videoMultiView.Checked = settings.MultiView;
+            LoadFilters(settings.DesktopFilter, settings.VrFilter);
+            neural = settings.Neural;
+            neuralHint.Text = NeuralSettings.Summary(neural);
             Ui.SelectValue(videoShader, settings.Shader.ToString());
             Ui.SelectValue(videoAa, settings.Samples.ToString());
             videoLanguage.Items.Clear();
@@ -128,6 +179,7 @@ internal sealed partial class ModernWindow
         return new(VideoAdapterIndex(), mode.Width, mode.Height, mode.Refresh, mode.Bits, videoWindowed.Checked,
             int.TryParse(Ui.Selected(videoShader), out var shader) ? shader : 3,
             int.TryParse(Ui.Selected(videoAa), out var samples) ? samples : 0, videoSync.Checked,
-            videoWidescreen.Checked, videoMultiView.Checked, Ui.Selected(videoLanguage) ?? "GAME.DIC");
+            videoWidescreen.Checked, videoMultiView.Checked, Ui.Selected(videoLanguage) ?? "GAME.DIC",
+            Ui.Selected(desktopFilter) ?? Filters.Original, Ui.Selected(vrFilter) ?? Filters.Original, neural);
     }
 }

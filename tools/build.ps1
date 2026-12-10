@@ -32,7 +32,7 @@ $batchPath = Join-Path (Split-Path $BuildDir -Parent) 'native-build.cmd'
 & $env:ComSpec /d /c $batchPath
 if ($LASTEXITCODE) { throw 'Native build failed.' }
 
-# The launcher's controller reader (input/, driving_input.dll) is 64-bit like the launcher: its own
+# The launcher's controller reader and desktop neural helper are 64-bit like the launcher: their own
 # CMake tree beside the renderer's (build/native -> build/native-input).
 $inputDir = "$BuildDir-input"
 $inputBatch = @"
@@ -47,10 +47,10 @@ exit /b %errorlevel%
 $inputBatchPath = Join-Path (Split-Path $BuildDir -Parent) 'input-build.cmd'
 [IO.File]::WriteAllText($inputBatchPath, $inputBatch, [Text.Encoding]::ASCII)
 & $env:ComSpec /d /c $inputBatchPath
-if ($LASTEXITCODE) { throw 'Controller reader build failed.' }
+if ($LASTEXITCODE) { throw '64-bit controller reader or desktop helper build failed.' }
 
 $launcher = Join-Path $root 'launcher/rFactor1VR.csproj'
 if (!$NativeOnly -and (Test-Path -LiteralPath $launcher)) {
-    & dotnet build $launcher -c Release --nologo
+    & dotnet build $launcher -c Release --nologo "-p:NativeBin=$BuildDir\bin" "-p:InputBin=$inputDir\bin"
     if ($LASTEXITCODE) { throw 'Launcher build failed.' }
 }

@@ -18,7 +18,7 @@ void AfterBuildProjection(BYTE* view, float* projection) noexcept; // after 0x5F
 IDirect3DSurface9* FilterRenderTarget(DWORD index, IDirect3DSurface9* surface) noexcept;
 IDirect3DSurface9* FilterDepth(IDirect3DSurface9* surface) noexcept;
 const D3DVIEWPORT9* FilterViewport(const D3DVIEWPORT9* viewport, D3DVIEWPORT9& scratch) noexcept;
-const D3DRECT* FilterClearRects(DWORD count, const D3DRECT* rects, D3DRECT (&scratch)[8]) noexcept; // null result: whole target
+const D3DRECT* FilterClearRects(DWORD count, const D3DRECT* rects, D3DRECT (&scratch)[8], DWORD flags, float z) noexcept; // null result: whole target
 
 void OnTimedShot(IDirect3DDevice9* device, unsigned frameNumber) noexcept; // render thread, Present
 void OnReset() noexcept;                                         // before IDirect3DDevice9::Reset

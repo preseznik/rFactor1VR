@@ -99,7 +99,8 @@ internal static class ModernTests
             }
             else check(false, "VR resolution is a slider");
             foreach (var name in new[] { "Install", "Profile", "Mod", "Car", "Track", "LaunchVR", "Launch", "Runtime", "ReplayRecord", "SetupsList", "ModList", "RecenterShortcut",
-                         "PanelKey0", "VideoResolution", "Championship", "CarsTiles", "TracksTiles", "LogText" })
+                         "PanelKey0", "VideoResolution", "DesktopFilter", "VrFilter", "ManageFilters", "ConfigureNeural", "NeuralScreenshot",
+                         "Championship", "CarsTiles", "TracksTiles", "LogText" })
                 check(window.FindForTest<FrameworkElement>(name) is not null, $"the control {name} is there under its Classic name");
             check(window.FindForTest<Button>("LaunchVR") is { IsEnabled: false }, "without an install nothing can be launched");
 
@@ -199,6 +200,10 @@ internal static class ModernTests
             check(launch.IsEnabled && mod.Items.Count == content.Mods.Count() && car.Items.Count > 0 && track.Items.Count > 0,
                 "with an install Quick drive fills in and Launch VR is enabled");
             check(window.FindForTest<ListView>("ModList")?.Items.Count == content.ModRows.Count(), "the Mods page lists the install's mods");
+            Ui.SelectValue(window.FindForTest<ComboBox>("DesktopFilter")!, "natural");
+            Ui.SelectValue(window.FindForTest<ComboBox>("VrFilter")!, "vivid");
+            check(window.CurrentChoicesForTest().For(game).Video is { DesktopFilter: "natural", VrFilter: "vivid" },
+                "Modern saves both Video filter selections");
             check(window.DriveCardForTest(false).Name.Length > 0 && window.DriveCardForTest(true).Name.Length > 0, "the car and track cards name the selection");
             FindOnQuickDrive(shots, window, content, car, track, check);
             RateOnQuickDrive(window, car, check);

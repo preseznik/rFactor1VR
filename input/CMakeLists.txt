@@ -12,3 +12,5 @@ target_compile_features(driving_input PRIVATE cxx_std_20)
 target_compile_definitions(driving_input PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(driving_input PRIVATE /W4 /EHsc)
 target_link_libraries(driving_input PRIVATE dinput8 dxguid ole32 xinput)
+# The optional desktop renderer helper needs the same x64 toolchain as the controller reader.
+add_subdirectory(../neural "${CMAKE_BINARY_DIR}/neural")

@@ -5,7 +5,8 @@ namespace RFactor1VR;
 
 internal sealed record VideoSettings(int Adapter = 0, int Width = 640, int Height = 480, int Refresh = 0,
     int Bits = 32, bool Windowed = true, int Shader = 3, int Samples = 0, bool VSync = false,
-    bool Widescreen = true, bool MultiView = false, string Language = "GAME.DIC")
+    bool Widescreen = true, bool MultiView = false, string Language = "GAME.DIC",
+    string DesktopFilter = Filters.Original, string VrFilter = Filters.Original, NeuralSettings? Neural = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Valid => Adapter is >= 0 and < 32 && Width is >= 640 and <= 7680 && Height is >= 480 and <= 4320 &&
@@ -33,7 +34,7 @@ internal sealed record VideoSettings(int Adapter = 0, int Width = 640, int Heigh
 
     public VideoSettings ForSession(bool vr, bool showroom) => vr || showroom ? this with
     {
-        Windowed = true, Refresh = 0, Bits = 32, MultiView = false
+        Windowed = true, Refresh = 0, Bits = 32, MultiView = false, Neural = null
     } : this;
 
     public string NativeMode => string.Create(CultureInfo.InvariantCulture,

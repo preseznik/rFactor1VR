@@ -46,5 +46,7 @@
     <Content Condition="Exists('$(NativeBin)\d3d9.dll')" Include="$(NativeBin)\d3d9.dll" Link="renderer\d3d9.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <!-- Reads controllers for the Controls tab and the controller recentre button (DrivingInput.cs). -->
     <Content Condition="Exists('$(InputBin)\driving_input.dll')" Include="$(InputBin)\driving_input.dll" Link="driving_input.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- The optional x64 desktop helper and MIT caller shim stay beside the launcher. -->
+    <Content Condition="Exists('$(InputBin)\rFactor1VR-neural.exe')" Include="$(InputBin)\rFactor1VR-neural.exe;$(InputBin)\nvngx.dll_rfactor1vr.dll" Link="renderer\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 </Project>

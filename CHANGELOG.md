@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Video → Filters** lets you choose different looks for desktop and VR in each game folder. Compare presets on a screenshot, tune colour, sharpening, bloom and adaptive exposure, and share your own filters. Day and Night settings can follow the track's lighting. **Original** keeps the game's colours unchanged.
+  - Try **Clear VR**, **Golden Hour** or **Endurance**. Adjust the filmic curve, separate shadow and highlight colours, glare, halo and exposure response. Import a 3D colour table or start from the supported settings in an Assetto Corsa filter.
+- **DLSS 5 Neural Rendering** can save a processed screenshot copy or enhance the desktop scene before the HUD. Live rendering is experimental and off by default. It requires your own compatible NVIDIA runtime and can increase input latency. VR stays on the stereo filter path.
+
 - Added: cars, tracks and mods you copy into the game folder yourself (or delete from it) show up without restarting the launcher. It reads the install again whenever you switch back to it, and says what it found ("Found 2 new cars (…) and a new track (…)."). Nothing on screen moves when nothing changed, and it does not read while rFactor runs.
   - **Refresh** beside the install summary at the top right (Modern), **Refresh content** beside **Add folder…** (Classic), or F5 in either, read it again at once.
 - Added: **Edit bindings…** lights up a binding while its input is pressed, so you can check that each control is on the button, key, pedal or axis you meant. An axis lights up from a tenth of its travel, and the new **Live** column shows how far (62%), "On" for a button or key, or "Not connected" when that binding's controller is missing.

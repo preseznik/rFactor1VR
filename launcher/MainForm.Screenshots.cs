@@ -13,6 +13,7 @@ internal sealed partial class MainForm
     private readonly ComboBox shotFormat = Combo("ScreenshotFormat");
     private readonly Button openShotsFolder = Button("Open folder", "OpenScreenshotFolder");
     private readonly Button openNewestShot = Button("Open the newest", "OpenNewestScreenshot");
+    private readonly Button neuralShot = Button("DLSS 5 copy…", "NeuralScreenshot");
     private string? screenshotsFolder;
     private ScreenshotFile? newestShot;
     private int screenshotsVersion;
@@ -28,7 +29,7 @@ internal sealed partial class MainForm
         foreach (var (value, label) in Screenshots.Formats) shotFormat.Items.Add(new Option(value.ToString(CultureInfo.InvariantCulture), label));
         shotFormat.AccessibleName = "Save screenshots as";
         Field(page, "Save them as", shotFormat);
-        page.Controls.Add(Row(openShotsFolder, openNewestShot));
+        page.Controls.Add(Row(openShotsFolder, openNewestShot, neuralShot));
         page.Controls.Add(Hint("The format is the profile's (rFactor's \"Screenshot File Type\"), written into it when you launch if you changed it here. " +
                                "The Modern interface's Media → Screenshots shows the pictures."));
         openShotsFolder.Click += (_, _) =>
@@ -49,7 +50,15 @@ internal sealed partial class MainForm
             try { Process.Start(new ProcessStartInfo(shot.Path) { UseShellExecute = true })?.Dispose(); }
             catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { notice.Text = "The screenshot could not be opened: " + error.Message; }
         };
-        openShotsFolder.Enabled = openNewestShot.Enabled = false;
+        neuralShot.Click += (_, _) =>
+        {
+            using var input = new OpenFileDialog { Title = "Choose a screenshot", InitialDirectory = screenshotsFolder ?? "",
+                Filter = "Screenshots|*.jpg;*.jpeg;*.png;*.bmp", RestoreDirectory = true };
+            if (input.ShowDialog(this) != DialogResult.OK || EditNeural(input.FileName) is not { } copy) return;
+            notice.Text = "Saved " + copy;
+            LoadScreenshots();
+        };
+        openShotsFolder.Enabled = openNewestShot.Enabled = neuralShot.Enabled = false;
     }
 
     private void LoadScreenshots() => _ = LoadScreenshotsAsync();
@@ -72,6 +81,7 @@ internal sealed partial class MainForm
         shotsHowTo.Text = Screenshots.HowTo(Screenshots.Control(game, Selected(profile)));
         openShotsFolder.Enabled = folder is not null;
         openNewestShot.Enabled = newestShot is not null;
+        neuralShot.Enabled = folder is not null;
     }
 
     private void LoadScreenshotSettings()

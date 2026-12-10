@@ -46,6 +46,8 @@ internal static class SelfTests
             Previews(data);
             // A window exception fails the test.
             Application.ThreadException += (_, e) => { ++failures; Console.Error.WriteLine("FAIL (window): " + e.Exception); };
+            FilterTests.Run(output, (condition, detail) => Check(condition, detail));
+            NeuralTests.Run(output, (condition, detail) => Check(condition, detail));
             Window(output);
             if (game is not null) Install(output, Installations.Normalize(game));
             ModernTests.Run(output, game is null ? null : Installations.Normalize(game), (condition, detail) => Check(condition, detail));
@@ -540,6 +542,14 @@ internal static class SelfTests
                     $"{item.Label}: the career file gets the car");
             Console.WriteLine($"  {item.Label}: {content.Cars(item.File).Count()} cars, {content.Tracks(item.File, null).Count()} tracks");
             var vr = LaunchPlan.Request(game, profile ?? "Player", true, content, item.File, car.Path, track.Path, new Choices(), [], driving: new DrivingControls());
+            if (item.File == DriveContent.QuickDrive)
+            {
+                var choices = new Choices().With(new InstallChoice(game, Video: new(DesktopFilter: "muted", VrFilter: "vivid")));
+                string? Filter(bool stereo) => LaunchPlan.Request(game, profile ?? "Player", stereo, content, item.File, car.Path,
+                    track.Path, choices, [], driving: new DrivingControls()).ProxyEnvironment?.GetValueOrDefault("RF1VR_FILTER");
+                Check(vr.ProxyEnvironment?.ContainsKey("RF1VR_FILTER") == false && Filter(false) == Filters.Load("muted").RendererValue() &&
+                      Filter(true) == Filters.Load("vivid").RendererValue(), "Default, desktop and VR launch plans select the right filter");
+            }
             Check(vr.ProxyEnvironment is { } panel && panel["RF1VR_PANEL_KEYS"] == PanelKeys.Default && panel["RF1VR_PANEL_WHEEL"] == "0" &&
                   panel["RF1VR_SEAT_FOR"] == SeatPanelTarget.Text("All cars of " + item.Label) && vr.SeatPanel?.SeatKey == ModPresets.ModKey(item.File),
                 $"{item.Label}: a VR launch gives the seat panel its keys and what it saves for");
@@ -572,6 +582,10 @@ internal static class SelfTests
         Check(launch.Enabled && mod.Items.Count == content.Mods.Count() && Find<ComboBox>("Car").Items.Count > 0 && Find<ComboBox>("Track").Items.Count > 0,
             "with an install the Drive tab fills in and Launch VR is enabled");
         Check(Find<ListView>("ModList").Items.Count == content.ModRows.Count(), "the Mods tab lists the install's mods");
+        Find<ComboBox>("DesktopFilter").SelectedIndex = 1;
+        Find<ComboBox>("VrFilter").SelectedIndex = 2;
+        Check(form.CurrentChoicesForTest().For(game).Video is { DesktopFilter: "natural", VrFilter: "vivid" },
+            "Classic saves both Video filter selections");
         var driveBest = Find<Label>("DriveBest");
         for (var waited = 0; waited < 100 && driveBest.Text.Length == 0; ++waited) { Application.DoEvents(); Thread.Sleep(100); }
         Check(driveBest.Text.Length > 0 && Directory.Exists(ResultsArchive.Folder(game)) == Directory.Exists(ResultsArchive.GameFolder(game)),
