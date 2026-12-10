@@ -240,6 +240,8 @@ internal static class GameSession
             }
             var proxy = ProxySource();
             if (Problem(request, proxy) is { } problem) throw new IOException(problem);
+            if (request.Vr && !request.Showroom && SteamVrStart.Ensure(request.Runtime, Note, message => Report(game, SessionStatus.Preparing, message, 0, logFolder)))
+                Report(game, SessionStatus.Preparing, "Preparing the game folder…", 0, logFolder);
             if (request.FullDump) foreach (var line in PruneCrashDumps(Installations.LogDirectory, logFolder)) Note(line);
             var journal = new SessionJournal(SessionJournal.CurrentVersion, game, DateTime.UtcNow, request.Vr, request.Profile,
                 SessionJournal.Staging, 0, logFolder, [], [], []);

@@ -39,11 +39,35 @@ internal static class OpenXrRuntimes
         catch (Exception error) when (error is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return null; }
     }
 
+    // The manifest the game loads for a choice: Default's is an inherited XR_RUNTIME_JSON, else this PC's runtime.
+    public static string? EffectiveManifest(string choice) =>
+        choice == Default ? Environment.GetEnvironmentVariable("XR_RUNTIME_JSON") is { Length: > 0 } inherited ? inherited : SystemManifest() : Manifest(choice);
+
+    // SteamVR's folder when a manifest is SteamVR's (steamxr_win32.json and steamxr_win64.json, in its
+    // folder, or one that says VALVE_runtime_is_steamvr), else null.
+    public static string? SteamVrFolder(string? manifest)
+    {
+        if (manifest is null || !File.Exists(manifest)) return null;
+        var steamVr = Path.GetFileName(manifest).StartsWith("steamxr_", StringComparison.OrdinalIgnoreCase);
+        if (!steamVr)
+        {
+            try
+            {
+                if (new FileInfo(manifest).Length > 65536) return null;
+                using var document = JsonDocument.Parse(File.ReadAllText(manifest));
+                steamVr = document.RootElement.TryGetProperty("runtime", out var runtime) &&
+                    runtime.TryGetProperty("VALVE_runtime_is_steamvr", out var flag) && flag.ValueKind == JsonValueKind.True;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return null; }
+        }
+        return steamVr ? Path.GetDirectoryName(Path.GetFullPath(manifest)) : null;
+    }
+
     // Why a choice cannot be used, or null when it can.
     public static string? Problem(string choice)
     {
         if (!Valid(choice)) return "Choose OpenXR (system Default), VDXR or SteamVR as the VR runtime.";
-        var manifest = choice == Default ? Environment.GetEnvironmentVariable("XR_RUNTIME_JSON") is { Length: > 0 } inherited ? inherited : SystemManifest() : Manifest(choice);
+        var manifest = EffectiveManifest(choice);
         if (choice == Default && manifest is null)
             return "No 32-bit OpenXR runtime is set as this PC's default. Install or start your headset's PC software (Meta Quest Link, SteamVR or Virtual Desktop), or choose VDXR or SteamVR.";
         if (manifest is null || !File.Exists(manifest))

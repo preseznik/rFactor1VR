@@ -72,6 +72,7 @@ internal static class SelfTests
         File.Delete(LauncherSettings.SettingsPath);
         Check(GameSession.TraceArgument == "+trace=5", "Trace rFactor passes +trace=5");
         Check(GameSession.AllCpusArgument == "+fullproc", "rFactor starts with +fullproc (all CPUs, not only the first)");
+        SteamVrStartChecks();
         Check(GameSession.IsCrashDumpName("rFactor-1234.dmp") && !GameSession.IsCrashDumpName("rFactor-.dmp") && !GameSession.IsCrashDumpName("rFactor-12a.dmp") &&
               !GameSession.IsCrashDumpName("rFactor.exe.1234.dmp") && !GameSession.IsCrashDumpName("other-1234.dmp"), "only the renderer's own dump names count as crash dumps");
 
@@ -846,6 +847,43 @@ internal static class SelfTests
     }
 
     private static void Wait(Task task) => Wait(task.ContinueWith(done => { done.GetAwaiter().GetResult(); return true; }, TaskScheduler.Default));
+
+    // Launch VR starts SteamVR first only when the session's runtime is SteamVR's (ProJict 91ef7722).
+    private static void SteamVrStartChecks()
+    {
+        var folder = Directory.CreateTempSubdirectory("rf1vr-steamvr-");
+        var inherited = Environment.GetEnvironmentVariable("XR_RUNTIME_JSON");
+        try
+        {
+            var steamVr = Directory.CreateDirectory(Path.Combine(folder.FullName, "SteamVR")).FullName;
+            var named = Path.Combine(steamVr, "steamxr_win32.json");
+            File.WriteAllText(named, """{"runtime": {"library_path": "bin\\vrclient.dll"}}""");
+            var flagged = Path.Combine(folder.FullName, "renamed.json");
+            File.WriteAllText(flagged, "{\"runtime\": {\"library_path\": \"vrclient.dll\", \"VALVE_runtime_is_steamvr\": true}}");
+            var other = Path.Combine(folder.FullName, "xrsim-x86.json");
+            File.WriteAllText(other, "{\"runtime\": {\"library_path\": \"xrsim.dll\", \"VALVE_runtime_is_steamvr\": false}}");
+            var broken = Path.Combine(folder.FullName, "broken.json");
+            File.WriteAllText(broken, "{ not json");
+            Check(OpenXrRuntimes.SteamVrFolder(named) == steamVr && OpenXrRuntimes.SteamVrFolder(flagged) == folder.FullName &&
+                  OpenXrRuntimes.SteamVrFolder(other) is null && OpenXrRuntimes.SteamVrFolder(broken) is null &&
+                  OpenXrRuntimes.SteamVrFolder(null) is null && OpenXrRuntimes.SteamVrFolder(Path.Combine(folder.FullName, "missing.json")) is null,
+                "SteamVR's runtime is told by its manifest's name or its VALVE_runtime_is_steamvr; other and unreadable manifests are not SteamVR");
+            Check(SteamVrStart.Starter(steamVr) is null, "no vrstartup.exe in a SteamVR folder: nothing to start");
+            var starter = Path.Combine(Directory.CreateDirectory(Path.Combine(steamVr, "bin", "win64")).FullName, "vrstartup.exe");
+            File.WriteAllBytes(starter, []);
+            Check(SteamVrStart.Starter(steamVr) == starter, @"SteamVR is started with its own bin\win64\vrstartup.exe");
+            Environment.SetEnvironmentVariable("XR_RUNTIME_JSON", other);
+            var notes = new List<string>();
+            var started = SteamVrStart.Ensure(OpenXrRuntimes.Default, notes.Add, notes.Add);
+            Check(OpenXrRuntimes.EffectiveManifest(OpenXrRuntimes.Default) == other && !started && notes.Count == 0,
+                "with another runtime (here xr-sim through XR_RUNTIME_JSON) Launch VR leaves SteamVR alone");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XR_RUNTIME_JSON", inherited);
+            folder.Delete(true);
+        }
+    }
 
     private static void Check(bool condition, string? detail = null, [CallerArgumentExpression(nameof(condition))] string? expression = null, [CallerLineNumber] int line = 0)
     {

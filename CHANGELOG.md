@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: **Launch VR** starts SteamVR first when SteamVR is the VR runtime (chosen on the VR page, or this PC's default OpenXR runtime) and it is not running, and waits up to a minute for it to come up before rFactor starts. The launcher shows "Starting SteamVR…" meanwhile, and the session's log says how long it took.
 - Changed: **VR resolution** on the VR page is a slider, in 5% steps with a tick every 10%, and shows its value beside it.
 
 ## 0.1.14 (Experimental)
