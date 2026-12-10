@@ -37,6 +37,8 @@ internal sealed class ModBrowser : DockPanel
     private readonly TextButton getRuntime = Ui.Button("Get the WebView2 Runtime from Microsoft", "GetModsRuntime");
     private readonly StackPanel rows = new StackPanel().Named("GetModsDownloads");
     private readonly Border strip;
+    private readonly ModPageList list;
+    private HashSet<string> installed = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<DownloadRow> downloads = [];
     private WebView2? view;
     private Task<bool>? starting;
@@ -101,6 +103,11 @@ internal sealed class ModBrowser : DockPanel
         messageStack.Children.Add(getRuntime);
         viewHost.Children.Add(messageStack);
         viewHost.SetResourceReference(Panel.BackgroundProperty, "Field");
+        // Beside the page: the mods on it.
+        list = new ModPageList(InstallFromList, item => Navigate(item.Url), item => PostToPage(new { type = "point", id = item.Id }));
+        list.Show([], "Open one of the mod sites above.");
+        SetDock(list, Dock.Left);
+        Children.Add(list);
         Children.Add(viewHost);
         message.Text = "Loading the browser…";
 
@@ -166,19 +173,40 @@ internal sealed class ModBrowser : DockPanel
                 e.Handled = true; // one view: links that open a window open here
                 if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https") core.Navigate(uri.AbsoluteUri);
             };
-            core.SourceChanged += (_, _) => { address.Text = core.Source; EnableBar(); };
+            core.SourceChanged += (_, e) =>
+            {
+                address.Text = core.Source;
+                EnableBar();
+                if (e.IsNewDocument) list.Show([], KnownPage ? "Reading the page…" : NotASite);
+            };
             core.HistoryChanged += (_, _) => EnableBar();
             core.NavigationCompleted += (_, e) =>
             {
                 EnableBar();
                 SendInstalled();
+                if (KnownPage) PostToPage(new { type = "list" });
+                if (list.Items.Count == 0) list.Show([], KnownPage ? NothingFound : core.Source == "about:blank" ? "Open one of the mod sites above." : NotASite);
                 navigated?.TrySetResult(e.IsSuccess);
             };
             core.WebMessageReceived += (_, e) =>
             {
-                if (ModSites.ReadMessage(e.Source, e.WebMessageAsJson, DateTime.UtcNow) is { } wanted) intent = wanted;
+                var json = e.WebMessageAsJson;
+                if (ModSites.ReadMessage(e.Source, json, DateTime.UtcNow) is { } wanted) intent = wanted;
+                else if (e.Source == core.Source && ModSites.ReadFound(e.Source, json) is { } items)
+                {
+                    list.Show(items, NothingFound);
+                    list.SetStatus(ListStatus);
+                }
             };
             core.DownloadStarting += OnDownloadStarting;
+            core.PermissionRequested += (_, e) =>
+            {
+                // The list's Install clicks the page's link for it, which Edge counts as the page downloading on its
+                // own: the known sites may, more than once. Nothing else (notifications, location, camera…) is given.
+                var site = Uri.TryCreate(e.Uri, UriKind.Absolute, out var asking) ? ModSites.Match(asking) : null;
+                e.State = e.PermissionKind == CoreWebView2PermissionKind.MultipleAutomaticDownloads && site is not null
+                    ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+            };
             view = created;
             await RegisterScript();
             message.Text = "";
@@ -229,11 +257,24 @@ internal sealed class ModBrowser : DockPanel
         core.Reload();
     }
 
+    private const string NotASite = "Get mods lists the mods on Classic Motorsport Hub, OverTake and ModDB pages. A mod archive downloaded from this page still shows below, to install.";
+    private const string NothingFound = "No mods on this page. Open a folder of the repository, a mod's page or a list of mods.";
+
+    private bool KnownPage => ModSites.Match(view?.Source) is not null;
+
+    // A message to the page's script (ModSites.js), if it is there to read it.
+    private void PostToPage(object message)
+    {
+        if (view?.CoreWebView2 is not { } core) return;
+        try { core.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(message)); }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException) { }
+    }
+
     // The installed archives, in every page from now on and in the one shown.
     private async Task RegisterScript()
     {
         if (view?.CoreWebView2 is not { } core) return;
-        var installed = ModSites.InstalledNames(host.Game);
+        installed = new HashSet<string>(ModSites.InstalledNames(host.Game), StringComparer.OrdinalIgnoreCase);
         if (scriptId is not null) core.RemoveScriptToExecuteOnDocumentCreated(scriptId);
         scriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(ModSites.Script(installed));
     }
@@ -241,8 +282,30 @@ internal sealed class ModBrowser : DockPanel
     private void SendInstalled()
     {
         if (view?.CoreWebView2 is not { } core) return;
-        try { core.PostWebMessageAsJson(ModSites.InstalledMessage(ModSites.InstalledNames(host.Game))); }
+        try { core.PostWebMessageAsJson(ModSites.InstalledMessage(installed)); }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException) { }
+        list.SetStatus(ListStatus);
+    }
+
+    // The list's Install: marks the next download for installing, as the page's own Install button does, and
+    // follows the mod's link as a click on it would (from this page).
+    private void InstallFromList(ModPageItem item)
+    {
+        if (view?.CoreWebView2 is not { } core || !Uri.TryCreate(item.Url, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https")) return;
+        intent = new ModInstallIntent(ModSites.Match(view.Source)?.Name ?? "", item.Name, DateTime.UtcNow);
+        list.SetStatus(item.Name, "Starting the download…");
+        try { core.NavigateWithWebResourceRequest(core.Environment.CreateWebResourceRequest(link.AbsoluteUri, "GET", null, "Referer: " + core.Source)); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException) { core.Navigate(link.AbsoluteUri); }
+    }
+
+    // What the list says of a mod: how its download is going, else whether it is installed.
+    private string? ListStatus(ModPageItem item) =>
+        downloads.FirstOrDefault(d => item.Name.Equals(d.Page, StringComparison.OrdinalIgnoreCase))?.State is { Length: > 0 } state ? state
+        : installed.Contains(item.Name) ? "✓ Installed" : null;
+
+    private void DownloadChanged(DownloadRow row)
+    {
+        if (row.Page is { } page) list.SetStatus(page, row.State);
     }
 
     // Another install was chosen, or a mod installed or removed: the pages show it.
@@ -368,7 +431,7 @@ internal sealed class ModBrowser : DockPanel
             var fraction = total > 0 ? Math.Clamp(got / (double)total, 0, 1) : 0;
             doneColumn.Width = new GridLength(fraction, GridUnitType.Star);
             leftColumn.Width = new GridLength(1 - fraction, GridUnitType.Star);
-            state.Text = (installWhenDone ? "Downloading, to install: " : "Downloading: ") + ModArchiveInstaller.FormatBytes(got) + (total > 0 ? " of " + ModArchiveInstaller.FormatBytes(total) : "");
+            Say((installWhenDone ? "Downloading, to install: " : "Downloading: ") + ModArchiveInstaller.FormatBytes(got) + (total > 0 ? " of " + ModArchiveInstaller.FormatBytes(total) : ""));
         }
 
         private async Task Changed()
@@ -396,7 +459,11 @@ internal sealed class ModBrowser : DockPanel
 
         private static string Words(string name) => System.Text.RegularExpressions.Regex.Replace(name, "(?<=[a-z])(?=[A-Z])", " ").ToLowerInvariant();
 
-        public void Say(string text) => state.Text = text;
+        public void Say(string text)
+        {
+            state.Text = text;
+            owner.DownloadChanged(this);
+        }
 
         public void Refused(string text)
         {
@@ -435,7 +502,13 @@ internal sealed class ModBrowser : DockPanel
 
     internal ModInstallIntent? IntentForTest => intent;
 
-    internal void PostInstalledForTest(IEnumerable<string> names) => view?.CoreWebView2?.PostWebMessageAsJson(ModSites.InstalledMessage(names));
+    internal void InstalledForTest(IEnumerable<string> names)
+    {
+        installed = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        SendInstalled();
+    }
+
+    internal ModPageList ListForTest => list;
 
     // The page as the browser shows it (WebView2 draws outside WPF, so window pictures leave it blank).
     internal async Task<System.Windows.Media.Imaging.BitmapSource?> CaptureForTest()

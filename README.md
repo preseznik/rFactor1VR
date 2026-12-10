@@ -181,8 +181,11 @@ kept.
 - **Content → Get mods** (the Classic interface: **Get mods…** on the Mods tab) shows Classic
   Motorsport Hub, OverTake and ModDB in a browser inside the launcher. Their pages get an
   **Install** button beside each mod. It downloads the mod the site's own way and installs it into
-  the install chosen on Quick drive, after the same preview as **Install from an archive**. Some
-  OverTake downloads need a free account there, which you sign in to in that browser.
+  the install chosen on Quick drive, after the same preview as **Install from an archive**. The
+  list on the left gathers the mods on the page, with a filter, their details on hover, and
+  **Install** (or **Open** for a mod listed on a category page). Clicking a mod there shows it on
+  the page, and the list folds away with the arrow at its top. Some OverTake downloads need a free
+  account there, which you sign in to in that browser.
   **Clear sign-ins** signs you out again. Only mod archives (`.zip`, `.rar`, `.7z`) are
   downloaded, into `%LOCALAPPDATA%\rFactor1VR\Downloads`; for anything else, **Open in your
   browser** opens the page in your own. Get mods needs Microsoft Edge WebView2, which comes with

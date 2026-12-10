@@ -28,20 +28,23 @@ internal static class Ratings
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static Store? cache;
-    private static (string Path, DateTime Written) cacheKey;
+    private static (string Path, DateTime Written, long Length) cacheKey;
 
     public static string FilePath => Path.Combine(LauncherSettings.DataDirectory, "ratings.json");
 
-    // The file as it is now (read again when another launcher window or a self-test changed it).
+    // The file as it is now (read again when another launcher window or a self-test changed it: its time,
+    // or its length when two writes came within the same tick of the file's clock).
     private static Store Load()
     {
         var path = FilePath;
-        var written = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
-        if (cache is not null && cacheKey == (path, written)) return cache;
+        var file = new FileInfo(path);
+        var written = file.Exists ? file.LastWriteTimeUtc : DateTime.MinValue;
+        var length = file.Exists ? file.Length : -1;
+        if (cache is not null && cacheKey == (path, written, length)) return cache;
         var store = new Store();
         try
         {
-            if (written != DateTime.MinValue && new FileInfo(path).Length <= 4 << 20 &&
+            if (written != DateTime.MinValue && length <= 4 << 20 &&
                 JsonSerializer.Deserialize<Store>(File.ReadAllText(path), Options) is { } read)
             {
                 foreach (var (key, value) in read.Cars ?? []) if (value is >= 1 and <= Max) store.Cars[key] = value;
@@ -50,7 +53,7 @@ internal static class Ratings
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         cache = store;
-        cacheKey = (path, written);
+        cacheKey = (path, written, length);
         return store;
     }
 
@@ -69,7 +72,8 @@ internal static class Ratings
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         SafeFiles.WriteAtomically(path, JsonSerializer.Serialize(store, Options) + Environment.NewLine);
         cache = store;
-        cacheKey = (path, File.GetLastWriteTimeUtc(path));
+        var saved = new FileInfo(path);
+        cacheKey = (path, saved.LastWriteTimeUtc, saved.Length);
     }
 }
 

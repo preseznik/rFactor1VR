@@ -15,6 +15,27 @@ internal sealed record ModInstallIntent(string Site, string Name, DateTime At)
     public bool Fresh(DateTime now) => now >= At && now - At <= Lifetime;
 }
 
+// A mod a page shows, as ModSites.js reads it: a download (Install) or, on a list of mods, the mod's own
+// page (Open); with what the page says of it (Info: label and value) and its description.
+internal sealed record ModPageItem(string Id, bool Download, string Name, string Url, IReadOnlyList<KeyValuePair<string, string>> Info, string About)
+{
+    public string? Value(params string[] labels) => Info.Where(p => labels.Contains(p.Key, StringComparer.OrdinalIgnoreCase)).Select(p => p.Value).FirstOrDefault();
+
+    // One line under its name: version, size, date, author, as far as the page says them.
+    public string Summary => string.Join(" · ", new[]
+    {
+        Value("Version"), Value("Size", "File size"), Value("Last update", "Updated", "Added", "Date", "Released", "First release"), Value("Author", "Uploader"),
+    }.Where(v => !string.IsNullOrEmpty(v)));
+
+    // The list's filter: every word, in any order and case, in its name, details or description.
+    public bool Matches(string[] words) => words.All(word => Name.Contains(word, StringComparison.CurrentCultureIgnoreCase) ||
+        About.Contains(word, StringComparison.CurrentCultureIgnoreCase) || Info.Any(p => p.Value.Contains(word, StringComparison.CurrentCultureIgnoreCase)));
+}
+
+// What Get mods keeps between runs (get-mods.json): whether its list of the page's mods is folded away,
+// and which archive each page's Install brought in.
+internal sealed record GetModsState(bool ListCollapsed = false, Dictionary<string, string>? Pages = null);
+
 internal static class ModSites
 {
     public static readonly ModSite[] Known =
@@ -55,11 +76,52 @@ internal static class ModSites
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "install") return null;
-            var name = root.TryGetProperty("name", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
-            name = new string([.. name.Where(c => !char.IsControl(c))]).Trim();
-            return new ModInstallIntent(site.Name, name.Length > 200 ? name[..200] : name, now);
+            return new ModInstallIntent(site.Name, Text(root, "name", 200), now);
         }
         catch (JsonException) { return null; }
+    }
+
+    // The page's list of its mods, as ModSites.js sends it: {"type":"found","items":[{"id","kind","name","url",
+    // "info":[[label,value]…],"about"}…]}. Only pages of the known sites send one; what does not fit is left out.
+    public const int MaxItems = 500;
+
+    public static List<ModPageItem>? ReadFound(string? source, string json)
+    {
+        if (!Uri.TryCreate(source, UriKind.Absolute, out var page) || Match(page) is null || json.Length > 2_000_000) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || Text(root, "type", 10) != "found" || !root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) return null;
+            var list = new List<ModPageItem>();
+            foreach (var item in items.EnumerateArray().Take(MaxItems))
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var (id, kind, name, url) = (Text(item, "id", 20), Text(item, "kind", 10), Text(item, "name", 200), Text(item, "url", 2048));
+                if (id.Length == 0 || name.Length == 0 || kind is not ("download" or "page") ||
+                    !Uri.TryCreate(url, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https")) continue;
+                var info = new List<KeyValuePair<string, string>>();
+                if (item.TryGetProperty("info", out var pairs) && pairs.ValueKind == JsonValueKind.Array)
+                    foreach (var pair in pairs.EnumerateArray().Take(12))
+                    {
+                        if (pair.ValueKind != JsonValueKind.Array || pair.GetArrayLength() != 2 || pair[0].ValueKind != JsonValueKind.String || pair[1].ValueKind != JsonValueKind.String) continue;
+                        var (label, value) = (Clean(pair[0].GetString(), 40), Clean(pair[1].GetString(), 200));
+                        if (label.Length > 0 && value.Length > 0) info.Add(new(label, value));
+                    }
+                list.Add(new ModPageItem(id, kind == "download", name, link.AbsoluteUri, info, Text(item, "about", 400)));
+            }
+            return list;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static string Text(JsonElement element, string name, int max) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? Clean(value.GetString(), max) : "";
+
+    private static string Clean(string? text, int max)
+    {
+        var clean = new string([.. (text ?? "").Where(c => !char.IsControl(c))]).Trim();
+        return clean.Length > max ? clean[..max] : clean;
     }
 
     // A download's file name, as the site suggests it, made safe to save.
@@ -104,28 +166,45 @@ internal static class ModSites
         return [.. installed.Concat(pages.Where(p => installed.Contains(p.Value)).Select(p => p.Key)).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
+    public static string StatePath => System.IO.Path.Combine(LauncherSettings.DataDirectory, "get-mods.json");
+
+    public static GetModsState LoadState()
+    {
+        try { return File.Exists(StatePath) ? JsonSerializer.Deserialize<GetModsState>(File.ReadAllText(StatePath)) ?? new() : new(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return new(); }
+    }
+
+    private static void SaveState(GetModsState state)
+    {
+        try { SafeFiles.WriteAtomically(StatePath, JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    public static void SetListCollapsed(bool collapsed)
+    {
+        var state = LoadState();
+        if (state.ListCollapsed != collapsed) SaveState(state with { ListCollapsed = collapsed });
+    }
+
     // Which archive each page's Install brought in (the page's name, such as an OverTake resource's
     // title, to the archive's file name), so pages that name the mod rather than its file show it installed.
-    public static string PagesPath => System.IO.Path.Combine(LauncherSettings.DataDirectory, "get-mods.json");
+    public static Dictionary<string, string> Remembered() => Pages(LoadState());
 
-    public static Dictionary<string, string> Remembered()
+    private static Dictionary<string, string> Pages(GetModsState state)
     {
-        try
-        {
-            if (!File.Exists(PagesPath)) return new(StringComparer.OrdinalIgnoreCase);
-            var saved = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(PagesPath)) ?? [];
-            return new(saved.Where(p => p.Key.Length > 0 && p.Value is { Length: > 0 }), StringComparer.OrdinalIgnoreCase);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return new(StringComparer.OrdinalIgnoreCase); }
+        var pages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (page, archive) in state.Pages ?? [])
+            if (page.Length > 0 && archive is { Length: > 0 }) pages[page] = archive;
+        return pages;
     }
 
     public static void Remember(string? page, string archive)
     {
         if (string.IsNullOrWhiteSpace(page) || page.Equals(archive, StringComparison.OrdinalIgnoreCase)) return;
-        var pages = Remembered();
+        var state = LoadState();
+        var pages = Pages(state);
         pages[page] = archive;
-        try { SafeFiles.WriteAtomically(PagesPath, JsonSerializer.Serialize(pages, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        SaveState(state with { Pages = pages });
     }
 
     // ModSites.js with the sites and the installed archives filled in, to run in every page.

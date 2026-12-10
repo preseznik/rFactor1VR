@@ -17,8 +17,9 @@ internal sealed partial class ModernWindow
         var heading = new TextBlock { Text = "Get mods" };
         heading.SetResourceReference(FrameworkElement.StyleProperty, "PageTitle");
         top.Children.Add(heading);
-        var hint = Ui.Hint("Car and track mods from the sites below, as they show them. On Classic Motorsport Hub, OverTake and ModDB, the Install button beside a mod " +
-                           "downloads it and installs it into the install chosen on Quick drive: you see what goes where first, as with Install from archive on the Mods page. " +
+        var hint = Ui.Hint("Car and track mods from the sites below, as they show them. On Classic Motorsport Hub, OverTake and ModDB, the list on the left gathers " +
+                           "the mods on the page with their details, and Install (there, or beside the mod on the page) downloads one and installs it into the install " +
+                           "chosen on Quick drive: you see what goes where first, as with Install from archive on the Mods page. " +
                            "Only mod archives (.zip, .rar, .7z) are downloaded, into the launcher's Downloads folder; nothing in them is run.");
         hint.MaxWidth = 980;
         hint.HorizontalAlignment = HorizontalAlignment.Left;
