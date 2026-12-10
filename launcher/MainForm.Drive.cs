@@ -39,8 +39,8 @@ internal sealed partial class MainForm
         }
         state.Margin = new Padding(0, 0, 0, 8);
         page.Controls.Add(state);
-        driveCarCard = new DrivePreviewCard("Car", car);
-        driveTrackCard = new DrivePreviewCard("Track", track);
+        driveCarCard = new DrivePreviewCard("Car", car, isTrack: false);
+        driveTrackCard = new DrivePreviewCard("Track", track, isTrack: true);
         page.Controls.Add(new DriveColumns(driveCarCard, driveTrackCard, 650));
         // In a panel of its own: a row hidden while the window is created would move to the end of the page.
         var bestRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
@@ -122,6 +122,12 @@ internal sealed partial class MainForm
             using var picker = new DriveContentPicker(isTrack ? "tracks" : "cars", box.Items.OfType<Option>().ToArray(), Selected(box),
                 value => content?.SearchText(value, isTrack) ?? "");
             if (picker.ShowDialog(this) == DialogResult.OK && picker.Selection is { } path) SelectValue(box, path);
+        };
+        card.Rating.Rated += (_, _) =>
+        {
+            if (Selected(box) is not { } value) return;
+            try { Ratings.Set(value, isTrack, card.Rating.Value); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { notice.Text = "The rating could not be saved. " + error.Message; }
         };
         tips.SetToolTip(card.Browse, isTrack ? "Find a track by its name, venue, location or layout." : "Find a car by its name, team, driver, number or class.");
         card.PreviewMenu.Click += (_, _) => ShowPreviewMenu(card, box, isTrack);

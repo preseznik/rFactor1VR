@@ -63,6 +63,11 @@ Quick drive, type in **Find a car…** or **Find a track…** beside the list: w
 (by name, and for cars also team, driver, number or class; for tracks venue or location), and Enter
 or a click picks it. The Classic interface's **Browse** finds by the same words.
 
+To rate a car or a track from 1 to 5, click the circles beside its name on Quick drive's cards or in
+its details on **Content → Cars** and **Tracks**: 1 shows red, 2 orange, 3 yellow, 4 light green and
+5 green. Clicking the rating already set clears it. The Cars and Tracks pictures show the ratings,
+which count for every rFactor install (they are kept in `%LOCALAPPDATA%\rFactor1VR\ratings.json`).
+
 The **Classic** interface is the earlier window with tabs. Both use the same settings, presets,
 times and championships. Switch under **Settings → Advanced** (in Classic, on the **Advanced**
 tab); the launcher remembers the choice. `rFactor1VR.exe --classic` or `--modern` opens one for a

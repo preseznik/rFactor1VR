@@ -48,6 +48,17 @@ internal sealed partial class ModernWindow
         if (currentPage == "Tracks") tracksBrowser?.LoadPictures();
     }
 
+    // A rating set on a Quick drive card or in a browser's details: saved, and shown everywhere.
+    private void RatingChanged(string value, bool isTrack, int rating)
+    {
+        try { Ratings.Set(value, isTrack, rating); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { notice.Text = "The rating could not be saved. " + error.Message; }
+        driveCarCard?.ShowRating();
+        driveTrackCard?.ShowRating();
+        carsBrowser?.ShowRatings();
+        tracksBrowser?.ShowRatings();
+    }
+
     // Quick drive's car and track, marked in the browsers.
     private void ShowDriveSelectionInBrowsers()
     {
@@ -217,6 +228,8 @@ internal sealed partial class ModernWindow
     }
 
     internal (string Title, string Facts) SelectInBrowserForTest(bool isTrack, string path) => (isTrack ? tracksBrowser : carsBrowser)!.SelectForTest(path);
+    internal (int Tile, int Details) BrowserRatingForTest(bool isTrack, string path) => (isTrack ? tracksBrowser : carsBrowser)!.RatingForTest(path);
+    internal void RateInBrowserForTest(bool isTrack, int value) => (isTrack ? tracksBrowser : carsBrowser)!.RateForTest(value);
 
     internal bool DriveFromBrowserForTest(bool isTrack) => (isTrack ? tracksBrowser : carsBrowser)!.SelectedEntry is { } entry && SelectForDrive(entry);
 
@@ -262,6 +275,7 @@ internal sealed partial class ModernWindow
         private readonly Image picture = new() { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock placeholder = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
         private readonly Border badge;
+        private readonly RatingDots rating = new(9, editable: false) { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom };
         public BrowserEntry Entry { get; }
         public bool PictureLoaded { get; private set; }
         public const double TileWidth = 220, PictureHeight = 124;
@@ -285,6 +299,12 @@ internal sealed partial class ModernWindow
             badge.SetResourceReference(Border.BackgroundProperty, "AccentFill");
             ((TextBlock)badge.Child).SetResourceReference(TextBlock.ForegroundProperty, "OnAccent");
             frame.Children.Add(badge);
+            // A rated one shows its circles in the picture's corner, on a shade the outlines show on.
+            var ratingShade = new Border { CornerRadius = new CornerRadius(3), Padding = new Thickness(5, 3, 5, 3), Margin = new Thickness(6),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Child = rating,
+                Background = new SolidColorBrush(Color.FromArgb(0xC0, 0x0B, 0x11, 0x18)) };
+            ratingShade.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Visibility)) { Source = rating });
+            frame.Children.Add(ratingShade);
             Children.Add(frame);
             var words = new StackPanel { Margin = new Thickness(9, 6, 9, 8) };
             var name = new TextBlock { Text = entry.Label, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold };
@@ -296,7 +316,16 @@ internal sealed partial class ModernWindow
             SetRow(words, 1);
             Children.Add(words);
             ToolTip = entry.Label + (entry.Loose ? "  (in no series)" : "");
+            ShowRating();
         }
+
+        public void ShowRating()
+        {
+            rating.Value = Ratings.Get(Entry.Path, Entry.IsTrack);
+            rating.Visibility = rating.Value > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        public int RatingValue => rating.Value;
 
         public void Show(BitmapSource? image)
         {
@@ -327,6 +356,7 @@ internal sealed partial class ModernWindow
         private readonly Grid facts = new() { Margin = new Thickness(0, 10, 0, 4) };
         private readonly TextBlock bestsHeading = new() { Text = "YOUR BEST LAPS", Margin = new Thickness(0, 12, 0, 4) };
         private readonly TextBlock bestsText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
+        private readonly RatingDots rating = new(17, editable: true) { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 2) };
         private readonly TextButton select, show, setPicture, removePicture;
         private readonly FrameworkElement details, empty;
         private List<BrowserTile> all = [];
@@ -392,6 +422,9 @@ internal sealed partial class ModernWindow
             title.SetResourceReference(FrameworkElement.StyleProperty, "CardTitle");
             title.Named(key + "DetailTitle");
             detailStack.Children.Add(title);
+            detailStack.Children.Add(rating.Named(key + "DetailRating"));
+            System.Windows.Automation.AutomationProperties.SetName(rating, $"Your rating of this {noun}");
+            rating.Rated += (_, _) => { if (SelectedEntry is { } entry) window.RatingChanged(entry.Path, isTrack, rating.Value); };
             facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(108) });
             facts.ColumnDefinitions.Add(new ColumnDefinition());
             facts.Named(key + "DetailFacts");
@@ -540,6 +573,7 @@ internal sealed partial class ModernWindow
             if (entry is null) return;
             overline.Text = (isTrack ? "TRACK" : "CAR") + (entry.Series.Count > 0 ? "  ·  " + entry.Series[0].Label.ToUpperInvariant() : "  ·  IN NO SERIES");
             title.Text = entry.Label;
+            rating.Value = Ratings.Get(entry.Path, isTrack);
             facts.Children.Clear();
             facts.RowDefinitions.Clear();
             foreach (var (caption, value) in window.BrowserFacts(entry, game))
@@ -563,6 +597,18 @@ internal sealed partial class ModernWindow
             picture.Source = image;
             pictureEmpty.Text = image is null ? (isTrack ? "No preview. Picture… adds one." : "No preview. Picture… adds one, or capture it from Quick drive.") : "";
         }
+
+        // The tiles' and the details' ratings, after one changed.
+        public void ShowRatings()
+        {
+            foreach (var tile in all) tile.ShowRating();
+            if (SelectedEntry is { } entry) rating.Value = Ratings.Get(entry.Path, isTrack);
+        }
+
+        public (int Tile, int Details) RatingForTest(string path) =>
+            (all.FirstOrDefault(t => SamePath(t.Entry.Path, path))?.RatingValue ?? -1, SelectedEntry is { } entry && SamePath(entry.Path, path) ? rating.Value : -1);
+
+        public void RateForTest(int value) => rating.Rate(value);
 
         public void StopLoads()
         {

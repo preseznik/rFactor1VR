@@ -44,8 +44,8 @@ internal sealed partial class ModernWindow
     private void BuildDrivePage()
     {
         var page = Page("Drive", "Drive", "Quick drive", 1400);
-        driveCarCard = new DriveCard("Car", car, keepTop: true);
-        driveTrackCard = new DriveCard("Track", track);
+        driveCarCard = new DriveCard("Car", car, isTrack: false, keepTop: true);
+        driveTrackCard = new DriveCard("Track", track, isTrack: true);
         captureCar = driveCarCard.CaptureButton;
         page.Add(new Columns(driveCarCard, driveTrackCard, 760) { Margin = new Thickness(0, 10, 0, 4) });
         page.Add(driveBest);
@@ -95,6 +95,7 @@ internal sealed partial class ModernWindow
     private void BindCard(DriveCard card, ComboBox box, bool isTrack)
     {
         card.SearchText = value => content?.SearchText(value, isTrack) ?? "";
+        card.Rating.Rated += (_, _) => { if (Ui.Selected(box) is { } value) RatingChanged(value, isTrack, card.Rating.Value); };
         card.Browse.Click += (_, _) => ShowPage(isTrack ? "Tracks" : "Cars");
         card.PreviewMenu.Click += (_, _) => ShowPreviewMenu(card, box, isTrack);
         if (!isTrack) card.CaptureButton.Click += (_, _) => CaptureSelectedCar();
@@ -329,6 +330,8 @@ internal sealed class DriveCard : Border
     private readonly ListBox matches = new() { MaxHeight = 340, Focusable = false };
     private readonly Popup results = new() { StaysOpen = false, Placement = PlacementMode.Bottom, AllowsTransparency = true };
     private readonly DockPanel bottom = new();
+    private readonly bool isTrack;
+    public RatingDots Rating { get; } = new(15, editable: true);
     public Func<string, string>? SearchText { get; set; }
     public TextBox Find => find;
     public ListBox Matches => matches;
@@ -338,9 +341,10 @@ internal sealed class DriveCard : Border
     public TextButton PreviewMenu { get; }
     public TextButton CaptureButton { get; }
 
-    public DriveCard(string title, ComboBox selector, bool keepTop = false)
+    public DriveCard(string title, ComboBox selector, bool isTrack, bool keepTop = false)
     {
         this.selector = selector;
+        this.isTrack = isTrack;
         this.Named(Ui.Id(selector) + "Card");
         // A car picture is cut at the bottom when the card is wider than the picture: under the car is
         // only the showroom floor, which the name covers anyway.
@@ -369,7 +373,14 @@ internal sealed class DriveCard : Border
         name.SetResourceReference(StyleProperty, "CardTitle");
         caption.Children.Add(overline);
         caption.Children.Add(name);
+        caption.Margin = new Thickness(0, 0, Rating.Width + 18, 0); // the rating sits beside the name
         shade.Child = caption;
+        Rating.Named(Ui.Id(selector) + "Rating");
+        // On a backing of its own, so its circles read on any picture.
+        var ratingBack = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 5, 7, 5), Margin = new Thickness(0, 0, 10, 12), Child = Rating,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Background = new SolidColorBrush(Color.FromArgb(0xC8, 0x0B, 0x11, 0x18)) };
+        ratingBack.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Visibility)) { Source = Rating });
+        System.Windows.Automation.AutomationProperties.SetName(Rating, "Your rating of this " + title.ToLowerInvariant());
 
         Browse = Ui.Button("Change…", Ui.Id(selector) + "Browse");
         System.Windows.Automation.AutomationProperties.SetName(Browse, "Browse " + title.ToLowerInvariant() + "s");
@@ -386,6 +397,7 @@ internal sealed class DriveCard : Border
         frame.Children.Add(picture);
         frame.Children.Add(emptyStack);
         frame.Children.Add(shade);
+        frame.Children.Add(ratingBack);
         frame.Children.Add(tools);
         frame.SizeChanged += (_, e) => { if (e.WidthChanged) frame.Height = Math.Clamp(e.NewSize.Width * 0.5, 150, 390); };
         frame.Height = 260;
@@ -393,6 +405,8 @@ internal sealed class DriveCard : Border
         selector.Margin = new Thickness(12, 10, 8, 12);
         System.Windows.Automation.AutomationProperties.SetName(selector, title);
         BuildFind(title.ToLowerInvariant());
+        selector.SelectionChanged += (_, _) => ShowRating();
+        ShowRating();
         var layout = new DockPanel();
         DockPanel.SetDock(bottom, Dock.Bottom);
         layout.Children.Add(bottom);
@@ -465,6 +479,14 @@ internal sealed class DriveCard : Border
     public string EmptyText => empty.Text;
 
     public void ShowName() => name.Text = (selector.SelectedItem as Option)?.Label ?? "";
+
+    // The selected car's or track's rating (none shown without a selection).
+    public void ShowRating()
+    {
+        var value = (selector.SelectedItem as Option)?.Value;
+        Rating.Value = Ratings.Get(value, isTrack);
+        Rating.Visibility = value is null ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     public void ShowPreview(ImageSource? next, string fallback, bool canCapture = false)
     {

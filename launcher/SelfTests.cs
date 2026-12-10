@@ -73,6 +73,7 @@ internal static class SelfTests
         Check(GameSession.TraceArgument == "+trace=5", "Trace rFactor passes +trace=5");
         Check(GameSession.AllCpusArgument == "+fullproc", "rFactor starts with +fullproc (all CPUs, not only the first)");
         SteamVrStartChecks();
+        RatingsChecks();
         Check(GameSession.IsCrashDumpName("rFactor-1234.dmp") && !GameSession.IsCrashDumpName("rFactor-.dmp") && !GameSession.IsCrashDumpName("rFactor-12a.dmp") &&
               !GameSession.IsCrashDumpName("rFactor.exe.1234.dmp") && !GameSession.IsCrashDumpName("other-1234.dmp"), "only the renderer's own dump names count as crash dumps");
 
@@ -588,6 +589,22 @@ internal static class SelfTests
             opponents.Value = before;
         }
 
+        // Ratings: the Drive tab's car and track cards set them; the selected one's shows.
+        {
+            var ratedCar = Find<ComboBox>("Car").SelectedItem as Option;
+            var circles = Find<RatingCircles>("CarRating");
+            var shownFirst = circles.Value == Ratings.Get(ratedCar?.Value, false) && circles.Visible == (ratedCar is not null);
+            circles.Rate(4);
+            var saved = Ratings.Get(ratedCar?.Value, false);
+            circles.Rate(4);
+            var cleared = Ratings.Get(ratedCar?.Value, false);
+            Find<RatingCircles>("TrackRating").Rate(2);
+            var track2 = Ratings.Get((Find<ComboBox>("Track").SelectedItem as Option)?.Value, true);
+            Find<RatingCircles>("TrackRating").Rate(2);
+            Check(shownFirst && ratedCar is not null && saved == 4 && cleared == 0 && circles.Value == 0 && track2 == 2,
+                $"the Drive tab's cards rate the selected car and track (car 4 → {saved}, again → {cleared}; track 2 → {track2})");
+        }
+
         // A preset brings back the series, car and track.
         var carBox = Find<ComboBox>("Car");
         var savedCar = carBox.SelectedItem as Option;
@@ -852,6 +869,33 @@ internal static class SelfTests
     }
 
     private static void Wait(Task task) => Wait(task.ContinueWith(done => { done.GetAwaiter().GetResult(); return true; }, TaskScheduler.Default));
+
+    // Ratings of cars and tracks (ProJict fbf9c292): 1-5 or none, saved in ratings.json for every install.
+    private static void RatingsChecks()
+    {
+        const string car = @"GAMEDATA\VEHICLES\RF3\TEAM +OCTANE\RF302.VEH", track = @"GAMEDATA\LOCATIONS\ORCHARDLAKE\ORCHARD_LAKE_OVAL\ORCHARD_LAKE_OVAL.SCN";
+        File.Delete(Ratings.FilePath);
+        Check(Ratings.Get(car, false) == 0 && Ratings.Get(null, false) == 0, "nothing is rated at first");
+        Ratings.Set(car, false, 4);
+        Ratings.Set(track, true, 2);
+        Check(Ratings.Get(car.ToLowerInvariant(), false) == 4 && Ratings.Get(car, true) == 0 && Ratings.Get(track, true) == 2 &&
+              File.ReadAllText(Ratings.FilePath).Contains("RF302.VEH", StringComparison.OrdinalIgnoreCase),
+            "a car's and a track's ratings are saved apart, whatever the case of their path");
+        File.SetLastWriteTimeUtc(Ratings.FilePath, DateTime.UtcNow.AddMinutes(-1)); // as if another window had written it: read again
+        Check(Ratings.Get(car, false) == 4, "ratings are read back from ratings.json");
+        Ratings.Set(car, false, 0);
+        Ratings.Set(track, true, 9);
+        Check(Ratings.Get(car, false) == 0 && Ratings.Get(track, true) == 0, "0 (or anything outside 1-5) removes a rating");
+        File.WriteAllText(Ratings.FilePath, "{ not json");
+        Check(Ratings.Get(car, false) == 0, "an unreadable ratings.json counts as nothing rated");
+        File.WriteAllText(Ratings.FilePath, """{"schema": 1, "cars": {"a.veh": 3, "b.veh": 12}, "tracks": null}""");
+        Check(Ratings.Get("A.VEH", false) == 3 && Ratings.Get("b.veh", false) == 0, "ratings outside 1-5 in the file are ignored");
+        File.Delete(Ratings.FilePath);
+        var colours = Enumerable.Range(1, Ratings.Max).Select(Ratings.Colour).ToList();
+        Check(colours[0].R > 200 && colours[0].G < 100 && colours[1].R > colours[1].G && colours[1].G > colours[1].B + 60 && colours[2].R > 200 && colours[2].G > 180 &&
+              colours[3].G > colours[3].R && colours[4].G > 150 && colours[4].R < 80 && colours.Distinct().Count() == 5,
+            "the circles are red for 1, orange for 2, yellow for 3, light green for 4 and green for 5");
+    }
 
     // Launch VR starts SteamVR first only when the session's runtime is SteamVR's (ProJict 91ef7722).
     private static void SteamVrStartChecks()

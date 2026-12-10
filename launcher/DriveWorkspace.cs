@@ -54,13 +54,16 @@ internal sealed class DrivePreviewCard : Panel
     private readonly Label empty;
     private readonly PictureBox image;
     private readonly ComboBox selector;
+    private readonly bool isTrack;
     public Button Browse { get; }
     public Button PreviewMenu { get; }
     public Button CaptureButton { get; }
+    public RatingCircles Rating { get; }
 
-    public DrivePreviewCard(string title, ComboBox selector)
+    public DrivePreviewCard(string title, ComboBox selector, bool isTrack)
     {
         this.selector = selector;
+        this.isTrack = isTrack;
         Name = selector.Name + "Card";
         Tag = "drive-surface";
         TabStop = false;
@@ -76,8 +79,19 @@ internal sealed class DrivePreviewCard : Panel
         CaptureButton.BringToFront();
         image.Resize += (_, _) => PlaceCapture();
         selector.AccessibleName = title;
-        Controls.AddRange([heading, Browse, PreviewMenu, image, selector]);
-        selector.SelectedIndexChanged += (_, _) => Invalidate();
+        Rating = new RatingCircles(selector.Name + "Rating") { Tag = "drive-surface" };
+        Rating.AccessibleName = "Your rating of this " + title.ToLowerInvariant();
+        Controls.AddRange([heading, Rating, Browse, PreviewMenu, image, selector]);
+        selector.SelectedIndexChanged += (_, _) => { Invalidate(); ShowRating(); };
+        ShowRating();
+    }
+
+    // The selected car's or track's rating (Ratings.cs; none shown without a selection).
+    public void ShowRating()
+    {
+        var value = (selector.SelectedItem as Option)?.Value;
+        Rating.Value = Ratings.Get(value, isTrack);
+        Rating.Visible = value is not null;
     }
 
     public void ShowPreview(Image? next, string fallback, bool canCapture = false)
@@ -108,9 +122,11 @@ internal sealed class DrivePreviewCard : Panel
         var bar = Px(42);
         var inner = Math.Max(1, Width - 2*inset);
         var pictureHeight = Math.Clamp(inner / 2, Px(120), Px(325));
-        heading.SetBounds(inset + Px(3), 0, Math.Max(1, Width - Px(146)), bar);
         PreviewMenu.SetBounds(Width - inset - Px(34), Px(7), Px(34), Px(28));
         Browse.SetBounds(PreviewMenu.Left - Px(83), Px(7), Px(76), Px(28));
+        var ratingWidth = Rating.PreferredWidth(Px(20));
+        Rating.SetBounds(Browse.Left - Px(12) - ratingWidth, Px(11), ratingWidth, Px(20));
+        heading.SetBounds(inset + Px(3), 0, Math.Max(1, Rating.Left - inset - Px(6)), bar);
         image.SetBounds(inset, bar, inner, pictureHeight);
         selector.SetBounds(inset, image.Bottom + Px(9), inner, selector.PreferredHeight);
         Height = selector.Bottom + inset;

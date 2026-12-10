@@ -156,6 +156,24 @@ internal static class ModernTests
         Pump(() => false, 50);
     }
 
+    // Ratings (ProJict fbf9c292): Quick drive's card rates the car; its tile in Cars shows it, and its details
+    // there change it too.
+    private static void RateOnQuickDrive(ModernWindow window, ComboBox car, Action<bool, string> check)
+    {
+        var card = window.DriveCardControlForTest(false)!;
+        if (Ui.Selected(car) is not { } value) { check(false, "Quick drive has a car to rate"); return; }
+        var first = card.Rating.Value;
+        card.Rating.Rate(4);
+        var saved = Ratings.Get(value, false);
+        var inBrowser = window.BrowserRatingForTest(false, value).Tile;
+        window.SelectInBrowserForTest(false, value);
+        window.RateInBrowserForTest(false, 3);
+        var afterDetails = (Ratings.Get(value, false), card.Rating.Value, window.BrowserRatingForTest(false, value));
+        window.RateInBrowserForTest(false, 4);
+        check(first == 0 && saved == 4 && inBrowser == 4 && afterDetails is (3, 3, (3, 3)) && card.Rating.Value == 4 && Ratings.Get(value, false) == 4,
+            $"the car card rates Quick drive's car (4 → saved {saved}, its tile {inBrowser}); its details in Cars change it everywhere ({afterDetails})");
+    }
+
     private static void WithInstall(string shots, string game, Action<bool, string> check)
     {
         var content = DriveContent.Load(game);
@@ -174,6 +192,7 @@ internal static class ModernTests
             check(window.FindForTest<ListView>("ModList")?.Items.Count == content.ModRows.Count(), "the Mods page lists the install's mods");
             check(window.DriveCardForTest(false).Name.Length > 0 && window.DriveCardForTest(true).Name.Length > 0, "the car and track cards name the selection");
             FindOnQuickDrive(shots, window, content, car, track, check);
+            RateOnQuickDrive(window, car, check);
 
             // The browsers: every car and layout, by name and series, and Select for Quick drive.
             window.ShowPage("Cars");
@@ -247,7 +266,9 @@ internal static class ModernTests
             check(window.SelectedChampionshipForTest() is null && !Championships.Load().Any(c => c.Name.StartsWith("Modern self-test")), "and deleted");
             check(window.RaceChangesForTest().Count == 0, "unchanged race settings write nothing into the profile");
 
-            // Every page, to look at: wide, and Quick drive narrow too.
+            // Every page, to look at: wide, and Quick drive narrow too. Quick drive's car and track rated, to show the circles.
+            foreach (var (isTrack, stars) in new[] { (false, 4), (true, 2) })
+                if (window.DriveCardControlForTest(isTrack)!.Rating is { } dots && dots.Value != stars) dots.Rate(stars);
             window.Width = 1400; window.Height = 900;
             foreach (var key in Pages)
             {

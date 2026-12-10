@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: rate each car and track from 1 to 5 circles: 1 red, 2 orange, 3 yellow, 4 light green, 5 green. Click the circles on Quick drive's car and track cards (both interfaces) or in **Content → Cars** and **Tracks** next to the selected one's name; a click on the rating already set clears it, and with the keyboard 1–5 set it and 0 clears it. The Cars and Tracks pictures show the circles of the ones you rated. Ratings are kept in `ratings.json` beside the launcher's settings and count for every rFactor install.
 - Added: **Find a car…** and **Find a track…** beside Quick drive's lists. Typing drops down what matches, by name or by what else is known of it (a car's team, driver, number or class; a track's venue, location or layout), every word in any order, and Enter or a click picks it. The lists keep everything, so nothing changes until you pick. The Classic interface's **Browse** finds by the same words.
 - Added: **Launch VR** starts SteamVR first when SteamVR is the VR runtime (chosen on the VR page, or this PC's default OpenXR runtime) and it is not running, and waits up to a minute for it to come up before rFactor starts. The launcher shows "Starting SteamVR…" meanwhile, and the session's log says how long it took.
 - Changed: **VR resolution** on the VR page is a slider, in 5% steps with a tick every 10%, and shows its value beside it.

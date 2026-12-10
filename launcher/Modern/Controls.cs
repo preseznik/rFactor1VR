@@ -331,6 +331,117 @@ internal sealed class Columns : Panel
     }
 }
 
+// A rating as five circles (Ratings.cs): as many as the rating filled in its colour (1 red to 5 green),
+// the rest outlined. Editable ones take a click (on the rating already set, it clears it), show what
+// a click would set while the mouse is over them, and with the keyboard 1-5 set, 0 or Delete clear,
+// Left and Right step. Rated tells the owner; Value alone (from code) does not.
+internal sealed class RatingDots : FrameworkElement
+{
+    private int value, hover;
+    private readonly bool editable;
+    private readonly double diameter, gap;
+    public event EventHandler? Rated;
+
+    public RatingDots(double diameter, bool editable)
+    {
+        this.diameter = diameter;
+        this.editable = editable;
+        gap = Math.Round(diameter * 0.4);
+        Width = Ratings.Max * diameter + (Ratings.Max - 1) * gap + 2;
+        Height = diameter + 2;
+        Focusable = editable;
+        Cursor = editable ? Cursors.Hand : null;
+        if (editable) SetResourceReference(FocusVisualStyleProperty, "FocusRing");
+        AutomationProperties.SetName(this, "Rating");
+        Refresh();
+    }
+
+    public int Value
+    {
+        get => value;
+        set { this.value = Math.Clamp(value, 0, Ratings.Max); Refresh(); }
+    }
+
+    // A click or a key: sets the rating (the same again clears it) and tells the owner.
+    public void Rate(int rating)
+    {
+        if (!editable) return;
+        Value = rating == value ? 0 : rating;
+        Rated?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void Refresh()
+    {
+        ToolTip = editable ? Ratings.Describe(value) + (value > 0 ? ". Click a circle to change it; the same one again clears it." : ". Click a circle to rate.")
+            : Ratings.Describe(value);
+        AutomationProperties.SetHelpText(this, Ratings.Describe(value));
+        InvalidateVisual();
+    }
+
+    private int CircleAt(Point point) => Math.Clamp((int)(point.X / (diameter + gap)) + 1, 1, Ratings.Max);
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (editable && CircleAt(e.GetPosition(this)) is var over && over != hover) { hover = over; InvalidateVisual(); }
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (hover != 0) { hover = 0; InvalidateVisual(); }
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        if (!editable) return;
+        Focus();
+        Rate(CircleAt(e.GetPosition(this)));
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        if (editable) e.Handled = true; // the card or the tile under it does not take the click
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (!editable) return;
+        int? next = e.Key switch
+        {
+            >= Key.D1 and <= Key.D5 => e.Key - Key.D0,
+            >= Key.NumPad1 and <= Key.NumPad5 => e.Key - Key.NumPad0,
+            Key.D0 or Key.NumPad0 or Key.Delete or Key.Back => 0,
+            Key.Right or Key.Up => Math.Min(Ratings.Max, value + 1),
+            Key.Left or Key.Down => Math.Max(0, value - 1),
+            _ => null,
+        };
+        if (next is not { } rating) return;
+        if (rating != value) { Value = rating; Rated?.Invoke(this, EventArgs.Empty); }
+        e.Handled = true;
+    }
+
+    protected override void OnRender(DrawingContext context)
+    {
+        context.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight)); // the gaps take clicks too
+        var shown = hover > 0 ? hover : value;
+        var (r, g, b) = Ratings.Colour(Math.Max(shown, 1));
+        var fill = new SolidColorBrush(Color.FromArgb(hover > 0 ? (byte)0xB0 : (byte)0xFF, r, g, b));
+        var outline = new Pen(TryFindResource("Muted") as Brush ?? Brushes.Gray, Math.Max(1.2, diameter / 10));
+        var radius = diameter / 2;
+        for (var i = 0; i < Ratings.Max; ++i)
+        {
+            var centre = new Point(1 + radius + i * (diameter + gap), 1 + radius);
+            if (i < shown) context.DrawEllipse(fill, null, centre, radius, radius);
+            else context.DrawEllipse(null, outline, centre, radius - outline.Thickness / 2, radius - outline.Thickness / 2);
+        }
+    }
+}
+
 // A whole number on a slider, with its value beside it (the Classic interface's ValueSlider). It moves
 // in steps; ticks mark every tickEvery (0: none); a value set between steps goes to the nearest one.
 internal sealed class ValueSlider : UserControl
