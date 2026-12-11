@@ -310,8 +310,18 @@ internal static class DriveSearch
     public static string[] Words(string? text) => (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 
     public static bool Matches(Option item, string[] words, string search = "") =>
-        words.All(word => item.Label.Contains(word, StringComparison.CurrentCultureIgnoreCase) || item.Value.Contains(word, StringComparison.OrdinalIgnoreCase) ||
-                          search.Contains(word, StringComparison.CurrentCultureIgnoreCase));
+        words.All(word =>
+        {
+            if (word.StartsWith('#'))
+            {
+                if (ContentTags.Matches(item.Value, word)) return true;
+                // Racing numbers such as #27 are also part of car names.
+                if (word.Length < 2 || !char.IsDigit(word[1])) return false;
+            }
+            return item.Label.Contains(word, StringComparison.CurrentCultureIgnoreCase) ||
+                   item.Value.Contains(word, StringComparison.OrdinalIgnoreCase) ||
+                   search.Contains(word, StringComparison.CurrentCultureIgnoreCase);
+        });
 
     // The items a search finds, in their list's order; none for an empty search.
     public static List<Option> Find(IEnumerable<Option> items, string? text, Func<string, string>? search)

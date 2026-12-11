@@ -10,7 +10,7 @@ internal static class LiveFilters
     internal const string Flag = "RF1VR_LIVE_FILTERS", Manifest = "filters.live";
 
     internal static void Stage(SessionRequest request, string folder, IDictionary<string, string?> environment,
-        Action<string> note, List<string> warnings)
+        Action<string> note, List<string> warnings, List<FilterPreset>? snapshot = null)
     {
         environment.Remove(Flag);
         if (request.Showroom || request.Filter is not { } selected) return;
@@ -45,6 +45,7 @@ internal static class LiveFilters
             SafeFiles.WriteAtomically(Path.Combine(folder, Manifest), text.ToString());
             if (presets.Take(count).Any(p => p.NeedsDepth)) environment["RF1VR_D3D9ON12"] = "1";
             environment[Flag] = "1";
+            if (apps) snapshot?.AddRange(presets.Take(count));
             note($"Staged {count} live filters for this session.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

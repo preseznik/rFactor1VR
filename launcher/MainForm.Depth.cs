@@ -6,7 +6,7 @@ internal sealed partial class MainForm
     {
         private readonly CheckBox lighting = Check("SoftLighting", "Soft diffuse lighting · Experimental");
         private readonly CheckBox materials = Check("EnhancedMaterials", "Enhanced materials · Experimental");
-        private readonly CheckBox hdr = Check("SceneHdr", "Scene-linear HDR · Desktop experiment");
+        private readonly CheckBox hdr = Check("SceneHdr", "Scene-linear HDR · Experimental");
         private readonly ComboBox weather = Combo("VisualWeather");
         private readonly CheckBox layered = Check("LayeredSky", "Layered sky");
         private readonly ValueSlider cloudShadows = new("CloudShadows", "Cloud shadows", 0, 100, suffix: "%");
@@ -20,6 +20,7 @@ internal sealed partial class MainForm
         private readonly ValueSlider nightLighting = new("NightLighting", "Night lighting", 0, 100, suffix: "%");
         private readonly ValueSlider scattering = new("Scattering", "Atmospheric scattering", 0, 100, suffix: "%");
         private readonly ValueSlider softness = new("ShadowSoftness", "Shadow softness", 0, 100, suffix: "%");
+        private readonly ValueSlider emissive = new("Emissive", "Emissive materials", 0, 100, suffix: "%");
         private readonly ValueSlider bloom = new("HdrBloom", "HDR bloom", 0, 100, suffix: "%");
         private readonly ValueSlider asphalt = new("Asphalt", "Asphalt detail", 0, 100, suffix: "%");
         private readonly ValueSlider paint = new("Paint", "Paint clear coat", 0, 100, suffix: "%");
@@ -31,6 +32,8 @@ internal sealed partial class MainForm
         private readonly ValueSlider strength = new("DepthStrength","Strength",0,100,suffix:"%");
         private readonly ValueSlider radius = new("DepthRadius","Radius",5,200,suffix:" cm");
         private readonly ValueSlider range = new("DepthRange","Fade out",2,150,suffix:" m");
+        private readonly CheckBox followTime = Check("FollowRaceTime", "Follow race time");
+        private readonly ValueSlider visualTime = new("VisualTime","Visual time of day",0,1439,tickEvery: 180,format: RaceSettings.TimeOfDay);
         private readonly ComboBox quality = Combo("DepthQuality");
         private readonly ValueSlider density = new("HazeDensity","Amount",0,100,suffix:"%");
         private readonly ValueSlider start = new("HazeStart","Starts at",0,2000,suffix:" m");
@@ -42,7 +45,8 @@ internal sealed partial class MainForm
             lighting.Checked,shadows.Checked,materials.Checked,asphalt.Value,paint.Value,reflections.Value,
             sunlight.Value,hdr.Checked,weather.SelectedIndex,scattering.Value,softness.Value,bloom.Value,
             layered.Checked,cloudShadows.Value,skyReflections.Value,grain.Value,metallic.Value,
-            sceneReflections.Value,wetRoad.Value,headlights.Value,nightLighting.Value,followLights.Checked);
+            sceneReflections.Value,wetRoad.Value,headlights.Value,nightLighting.Value,followLights.Checked,emissive.Value,
+            followTime.Checked ? -1 : visualTime.Value);
 
         internal DepthEditor(bool vr, DepthSettings? settings)
         {
@@ -73,6 +77,10 @@ internal sealed partial class MainForm
 
             weather.Items.AddRange(DepthSettings.WeatherNames);
             Field(page,"Sky and weather",weather);
+            page.Controls.Add(followTime);
+            Field(page,"Visual time of day",visualTime);
+            visualTime.ValueChanged += (_, _) => followTime.Checked = false;
+            page.Controls.Add(Hint("Choose a sky and drag to set a fixed time. Race timing, headlight rules and grip stay unchanged."));
             Field(page,"Atmospheric scattering",scattering);
             page.Controls.Add(layered);
             Field(page,"Cloud shadows",cloudShadows);
@@ -90,12 +98,10 @@ internal sealed partial class MainForm
             Field(page,"Scene reflections",sceneReflections);
             page.Controls.Add(Hint("Choose a sky for sun and cloud reflections. Scene reflections use the current view and, when available, the rear mirror. Both can reduce frame rate."));
             Field(page,"Sunlight",sunlight);
-            if (!vr)
-            {
-                page.Controls.Add(hdr);
-                Field(page,"HDR bloom",bloom);
-                page.Controls.Add(Hint("Preserves highlights on supported surfaces before SDR output. Requires Desktop anti-aliasing set to None and can reduce frame rate."));
-            }
+            page.Controls.Add(hdr);
+            Field(page,"Emissive materials",emissive);
+            Field(page,"HDR bloom",bloom);
+            page.Controls.Add(Hint("Preserves bright highlights until the world is mapped to SDR. Emissive materials boost supported lights. Bloom spreads bright light. HDR uses extra GPU memory, especially in VR or with MSAA."));
             Field(page,"Driving beams",headlights);
             page.Controls.Add(followLights);
             Field(page,"Night lighting",nightLighting);
@@ -152,9 +158,12 @@ internal sealed partial class MainForm
             cloudShadows.Value = settings.CloudShadows;
             skyReflections.Value = settings.SkyReflections;
             sunlight.Value = settings.Sunlight;
-            hdr.Checked = settings.SceneHdr && hdr.Parent != null;
-            bloom.Value = hdr.Parent != null ? settings.HdrBloom : 0;
+            hdr.Checked = settings.SceneHdr;
+            bloom.Value = settings.HdrBloom;
+            emissive.Value = settings.Emissive;
             weather.SelectedIndex = settings.Weather;
+            visualTime.Value = settings.VisualTime < 0 ? 720 : settings.VisualTime;
+            followTime.Checked = settings.VisualTime < 0;
             scattering.Value = settings.Scattering;
             softness.Value = settings.ShadowSoftness;
             shadows.Checked = settings.DetailedShadows;
@@ -178,12 +187,12 @@ internal sealed partial class MainForm
         private void EnableFields()
         {
             lighting.Enabled = !materials.Checked;
-            scattering.Enabled = layered.Enabled = weather.SelectedIndex > 0;
+            followTime.Enabled = visualTime.Enabled = scattering.Enabled = layered.Enabled = weather.SelectedIndex > 0;
             cloudShadows.Enabled = weather.SelectedIndex > 1;
             skyReflections.Enabled = materials.Checked && weather.SelectedIndex > 0;
             sceneReflections.Enabled = wetRoad.Enabled = grain.Enabled = metallic.Enabled = materials.Checked;
             softness.Enabled = shadows.Checked;
-            bloom.Enabled = materials.Checked && hdr.Checked;
+            emissive.Enabled = bloom.Enabled = materials.Checked && hdr.Checked;
             asphalt.Enabled = paint.Enabled = reflections.Enabled = sunlight.Enabled = hdr.Enabled = materials.Checked;
             strength.Enabled = radius.Enabled = range.Enabled = quality.Enabled = occlusion.Checked;
             density.Enabled = start.Enabled = halfDistance.Enabled = tint.Enabled = haze.Checked;

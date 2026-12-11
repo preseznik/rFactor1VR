@@ -191,7 +191,7 @@ void RenderVrEyes(IDirect3DDevice9* device, void* scene, void* edx, int arg) {
                 Log("stereo: second eye reuses the first eye's rear-view mirror (view %p, target %08x)", rearView,
                     *reinterpret_cast<const unsigned*>(rearView + 0x318));
         }
-        lighting::Begin(device, index);
+        lighting::Begin(device,index,vrEyes[index].target);
         realSceneRender(scene, edx, arg);
         lighting::End();
         depth_effects::FinishRear(device, index, skipRear);
@@ -295,7 +295,7 @@ void RenderDesktopWorld(IDirect3DDevice9* device, void* scene, void* edx, int ar
         rearProjection[0] = 0;
         if(Effects().materials && Effects().sceneReflections && depth_effects::Enabled())
             rearView = FindView(static_cast<const BYTE*>(scene) + 0x1AC, "REARVIEW");
-        lighting::Begin(device, -1);
+        lighting::Begin(device,-1,d.back.Get());
     }
     realSceneRender(scene, edx, arg);
     lighting::End();
@@ -312,7 +312,7 @@ void RenderDesktopWorld(IDirect3DDevice9* device, void* scene, void* edx, int ar
     if(FAILED(hr) && hr != D3DERR_NOTFOUND) return;
     const bool bound = saved.Get() == d.depth.Get();
     if(bound && FAILED(device->SetDepthStencilSurface(nullptr))) return;
-    depth_effects::Desktop(device, d.back.Get(), d.depth.Get(), d.world.Projection());
+    depth_effects::Desktop(device, hdr::DesktopInput(d.back.Get()), d.depth.Get(), d.world.Projection());
     if(bound && FAILED(device->SetDepthStencilSurface(saved.Get()))) Log("depth: failed to restore desktop depth surface");
 }
 
@@ -336,6 +336,7 @@ void __fastcall HookSceneRender(void* scene, void* edx, int arg) {
         else realSceneRender(scene, edx, arg);
         // The game's next scene draws the HUD. Leave it and the monitor/menu untouched.
         if(!GetConfig().vr && cockpit) {
+            hdr::Resolve(device,0);
             if(neural::Enabled()) neural::Desktop(device);
             if(filters::Enabled()) filters::Desktop(device);
             if(GetConfig().appsEdge) apps::BeginHud(device);
@@ -583,7 +584,7 @@ bool WorldTarget(IDirect3DDevice9* device) noexcept {
 IDirect3DSurface9* FilterRenderTarget(DWORD index, IDirect3DSurface9* surface) noexcept {
     if(index != 0 || eye < 0 || !vrPass) return surface;
     if(surface && surface == passBack) surface = vrEyes[eye].target;
-    targetIsEye = surface && surface == vrEyes[eye].target;
+    targetIsEye = surface && (surface == vrEyes[eye].target || hdr::IsLayer(surface));
     return surface;
 }
 

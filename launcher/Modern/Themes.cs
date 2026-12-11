@@ -33,6 +33,14 @@ internal static class Themes
 
     public static string Name(string key) => All.First(theme => theme.Key == Normalize(key)).Name;
 
+    // The WinForms tools opened by the Modern launcher share these solid colours.
+    internal static System.Drawing.Color FormsColour(string key, System.Drawing.Color fallback)
+    {
+        if (!Values[Current].TryGetValue(key, out var value) || value is not SolidColorBrush brush) return fallback;
+        var c = brush.Color;
+        return System.Drawing.Color.FromArgb(c.A, c.R, c.G, c.B);
+    }
+
     // A window's Theme as it is loaded: remembers its Dark blue values and takes the current theme.
     internal static void Register(Theme theme)
     {

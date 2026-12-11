@@ -18,7 +18,6 @@ internal sealed partial class ModernWindow
     private ControlsContext? controlsContext;
 
     // ---- chase camera ----
-    private readonly ComboBox chaseMouseMode = Ui.Combo("ChaseMouseMode");
     private readonly NumberBox chaseMouseSensitivity = Ui.Number("ChaseMouseSensitivity", ChaseCameraSettings.MinSensitivity, ChaseCameraSettings.MaxSensitivity);
     private readonly NumberBox chaseStickSensitivity = Ui.Number("ChaseStickSensitivity", ChaseCameraSettings.MinSensitivity, ChaseCameraSettings.MaxSensitivity);
     private readonly Tick chaseInvertVertical = Ui.Check("ChaseInvertVertical", "Invert vertical for mouse and right stick");
@@ -151,9 +150,7 @@ internal sealed partial class ModernWindow
     private void BuildChaseCameraControls(PageStack page)
     {
         Section(page, "Chase camera");
-        foreach (var option in new[] { new Option("right", "Hold right mouse button"), new Option("left", "Hold left mouse button"), new Option("always", "Always on") })
-            chaseMouseMode.Items.Add(option);
-        Field(page, "Mouse look", chaseMouseMode);
+        page.Add(Ui.Hint("Hold the right mouse button to orbit or scroll to zoom. Release it to show the pointer."));
         Field(page, "Mouse sensitivity (%)", chaseMouseSensitivity);
         Field(page, "Right-stick sensitivity (%)", chaseStickSensitivity);
         Field(page, "Maximum zoom out (m)", chaseMaxDistance);
@@ -166,7 +163,6 @@ internal sealed partial class ModernWindow
     private void LoadChaseCameraControls()
     {
         var camera = (choices.ChaseCamera ?? new ChaseCameraSettings()).Normalized();
-        Ui.SelectValue(chaseMouseMode, camera.MouseMode);
         chaseMouseSensitivity.Value = camera.MouseSensitivity;
         chaseStickSensitivity.Value = camera.StickSensitivity;
         chaseInvertVertical.Checked = camera.InvertVertical;
@@ -175,7 +171,7 @@ internal sealed partial class ModernWindow
         chaseMaxDistance.Value = camera.MaxDistance;
     }
 
-    private ChaseCameraSettings ChaseCameraChoice => new(Ui.Selected(chaseMouseMode) ?? "right", chaseMouseSensitivity.Value,
+    private ChaseCameraSettings ChaseCameraChoice => new(chaseMouseSensitivity.Value,
         chaseStickSensitivity.Value, chaseInvertVertical.Checked, chaseHorizontalOnly.Checked, chaseMaxDistance.Value);
 
     private void LoadControls()

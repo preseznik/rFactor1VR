@@ -22,6 +22,11 @@ float4 tone : register(c12); // day toe/shoulder/midpoint, night operator
 float4 stars : register(c13); // amount, length, spokes, aspect
 float4 lens : register(c14); // ghost, ring, dirt
 float4 nightTone : register(c15);
+float4 shape : register(c16); // angle, softness, dispersion, streak tint
+float4 film : register(c17); // grain, aberration, barrel distortion, frame
+float4 diffusion : register(c18); // scatter, halation, filmic contrast, LUT edge
+float4 solar : register(c19);
+float4 measured : register(c20); // depth-weighted meter active, EV
 static const float3 weights = float3(0.2126, 0.7152, 0.0722);
 
 // 16x16 stratified samples from both eyes reduced to 4x4 then 1x1.
@@ -41,6 +46,7 @@ float4 Meter(float2 uv : TEXCOORD0) : COLOR0 {
 
 // Two channels keep small changes in EV across frames on ordinary 8-bit targets.
 float previousEV() {
+    if(measured.x > 0) return measured.y;
     return dot(tex2D(history,0.5).rg, float2(1,1.0/255)) * 8 - 4;
 }
 float4 Adapt(float2 uv : TEXCOORD0) : COLOR0 {
@@ -82,15 +88,35 @@ float4 Lens(float2 uv : TEXCOORD0) : COLOR0 {
     float3 colourSum = 0;
     if (stars.x > 0) {
         [loop] for (int i=0; i<int(stars.z); ++i) {
-            float angle = 6.2831853*i/stars.z;
+            float angle = shape.x+6.2831853*i/stars.z;
             float2 step = float2(cos(angle)/stars.w,sin(angle))*(.005+.047*stars.y);
             float3 streak = 0;
             [unroll] for(int k=1; k<=5; ++k)
-                streak += tex2Dlod(scene,float4(uv+step*k*.2,0,0)).rgb * (6-k)/15;
+            {
+                float2 offset = step*k*.2;
+                float2 q = uv+offset;
+                float3 tap = tex2Dlod(scene,float4(q,0,0)).rgb;
+                if(shape.y>0) {
+                    float2 side = float2(-offset.y,offset.x)*.09*shape.y;
+                    tap = .5*tap+.25*(tex2Dlod(scene,float4(q+side,0,0)).rgb+tex2Dlod(scene,float4(q-side,0,0)).rgb);
+                }
+                if(shape.z>0) {
+                    float2 s = offset*.1*shape.z;
+                    tap.rb = float2(tex2Dlod(scene,float4(q+s,0,0)).r,tex2Dlod(scene,float4(q-s,0,0)).b);
+                }
+                streak += tap*(6-k)/15;
+            }
             colourSum += streak * (stars.x*1.8/stars.z);
         }
     }
     float2 d = uv-.5;
+    if(solar.z > 0) {
+        float2 axis = solar.xy-.5;
+        float2 a = (d+.7*axis)*float2(stars.w,1);
+        float2 b = (d-.35*axis)*float2(stars.w,1);
+        colourSum += solar.z*(float3(.18,.26,.35)*exp2(-650*dot(a,a))+
+                              float3(.4,.25,.1)*exp2(-1300*dot(b,b)));
+    }
     if(lens.x > 0)
         colourSum += lens.x*(tex2D(scene,.5-d*.68).rgb * float3(.5,.36,.28) +
                               tex2D(scene,.5-d*1.3).rgb * float3(.22,.33,.45) * (1-smoothstep(.32,.39,max(abs(d.x),abs(d.y)))));
@@ -102,8 +128,10 @@ float4 Lens(float2 uv : TEXCOORD0) : COLOR0 {
     }
     if(lens.z > 0) {
         float2 pixel = floor(uv*128);
-        float2 coord = float2(pixel.x+128*fmod(pixel.y,8),floor(pixel.y/8));
-        float speck = tex2D(atlas,(coord+.5)/float2(1024,64)).a;
+        float w = diffusion.w*diffusion.w;
+        float index = pixel.y*128+pixel.x;
+        float2 coord = float2(fmod(index,w),floor(index/w));
+        float speck = tex2D(atlas,(coord+.5)/float2(w,2*diffusion.w)).a;
         colourSum += lens.z * speck * tex2D(scene,uv).rgb;
     }
     return float4(colourSum,1);
@@ -142,16 +170,24 @@ float3 MapTone(float3 c, float op, float3 knobs) {
     return sqrt(max(0,x));
 }
 float3 Table(float3 c) {
-    float z = c.b*31;
-    float slice = min(30,floor(z));
-    float2 p = (c.rg*31 + .5 + float2(slice*32,0)) / float2(1024,64);
-    float2 dz = float2(1.0/32,0), night = float2(0,.5);
+    float n = diffusion.w;
+    float z = c.b*(n-1);
+    float slice = min(n-2,floor(z));
+    float2 p = (c.rg*(n-1) + .5 + float2(slice*n,0)) / float2(n*n,2*n);
+    float2 dz = float2(1.0/n,0), night = float2(0,.5);
     float3 dayColour = lerp(tex2D(atlas,p).rgb,tex2D(atlas,p+dz).rgb,z-slice);
     float3 nightColour = lerp(tex2D(atlas,p+night).rgb,tex2D(atlas,p+night+dz).rgb,z-slice);
     return lerp(nightColour,dayColour,curve.w);
 }
 float4 Grade(float2 uv : TEXCOORD0) : COLOR0 {
+    float2 radial = uv-.5;
+    float radius = dot(radial,radial);
+    uv += radial*radius*film.z*.14;
     float3 c = tex2D(scene,uv).rgb;
+    if(film.y>0) {
+        float2 shift = radial*radius*film.y*.015;
+        c.rb = float2(tex2D(scene,uv+shift).r,tex2D(scene,uv-shift).b);
+    }
     if (detail.z > 0) {
         float2 x = float2(detail.x,0), y = float2(0,detail.y);
         float3 neighbours = (tex2D(scene,uv+x).rgb+tex2D(scene,uv-x).rgb+
@@ -162,9 +198,13 @@ float4 Grade(float2 uv : TEXCOORD0) : COLOR0 {
     if (lookup.z > 0) light += tex2D(flare,uv).rgb;
     if (glow.x > 0) light += glow.x * tex2D(second,uv).rgb;
     if (optics.x > 0) light += optics.x * tex2D(wide,uv).rgb;
+    if(diffusion.x+diffusion.y > 0) {
+        float3 scattered = tex2D(wide,uv).rgb;
+        light += scattered*diffusion.x*.55 + max(0,scattered-c)*float3(1,.21,.045)*diffusion.y;
+    }
     if (optics.y > 0) {
         float2 d = float2(detail.x*12,0);
-        light += optics.y * ((tex2D(second,uv+d)+tex2D(second,uv-d))*.32 +
+        light += optics.y * lerp(1,float3(.45,.76,1.55),shape.w) * ((tex2D(second,uv+d)+tex2D(second,uv-d))*.32 +
                 (tex2D(second,uv+2*d)+tex2D(second,uv-2*d))*.13 +
                 (tex2D(second,uv+4*d)+tex2D(second,uv-4*d))*.05).rgb;
     }
@@ -181,11 +221,19 @@ float4 Grade(float2 uv : TEXCOORD0) : COLOR0 {
     float3 mapped = MapTone(c,response.w,tone.xyz);
     if(curve.w < 1 && (response.w != tone.w || response.w == 5))
         mapped = lerp(MapTone(c,tone.w,nightTone.xyz),mapped,curve.w);
+    if(diffusion.z>0) {
+        float3 t = saturate(mapped);
+        mapped = lerp(mapped,t*t*(3-2*t),diffusion.z*.45);
+    }
     float l = dot(mapped,weights);
     c = lerp(mapped,l,lookup.y*smoothstep(.62,1,l));
     c = pow(saturate(c),colour.w/adapt.x);
     if (lookup.x > 0) c = Table(c);
     float2 pos = uv*2-1;
     c *= 1 - optics.w * smoothstep(.18,1.8,dot(pos,pos));
+    if(film.x>0) {
+        float noise = frac(52.9829189*frac(dot(floor(uv/detail.xy)+film.w,float2(.06711056,.00583715))));
+        c += (noise-.5)*film.x*.09;
+    }
     return float4(c,1);
 }

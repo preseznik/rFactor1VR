@@ -1,21 +1,24 @@
 // Ported from GRIDAUTOSPORTVR/launcher/LauncherAppearance.cs (2026-12-05), via GRID2VR.
 using System.Drawing.Drawing2D;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace RFactor1VR;
 
 // Adapted from DiRT2VR's LauncherAppearance: preserve controls and handlers when
-// switching appearance, follow Windows colours, and use rFactor 1 VR's blue accents.
+// switching appearance, follow Windows colours, and use the launcher's colours in its tools.
 internal static class LauncherAppearance
 {
     public static bool Modern { get; set; }
     public static bool Dark => Modern || Application.IsDarkModeEnabled;
-    public static Color Surface => Dark ? Color.FromArgb(16, 22, 31) : Color.FromArgb(246, 248, 251);
-    public static Color Cell => Dark ? Color.FromArgb(31, 44, 60) : Color.White;
-    public static Color Ink => Dark ? Color.FromArgb(236, 242, 248) : Color.FromArgb(28, 32, 40);
-    public static Color Line => Dark ? Color.FromArgb(67, 87, 111) : Color.FromArgb(184, 194, 210);
-    public static Color Accent => AccentFor(Dark);
+    private static Color Theme(string key, Color fallback) => Modern && !SystemInformation.HighContrast
+        ? RFactor1VR.Modern.Themes.FormsColour(key, fallback) : fallback;
+    public static Color Surface => Dark ? Theme("Surface", Color.FromArgb(16, 22, 31)) : Color.FromArgb(246, 248, 251);
+    public static Color Cell => Dark ? Theme("Field", Color.FromArgb(31, 44, 60)) : Color.White;
+    public static Color Ink => Dark ? Theme("Ink", Color.FromArgb(236, 242, 248)) : Color.FromArgb(28, 32, 40);
+    public static Color Line => Dark ? Theme("Line", Color.FromArgb(67, 87, 111)) : Color.FromArgb(184, 194, 210);
+    public static Color Accent => Theme("Accent", AccentFor(Dark));
     internal static Color AccentFor(bool dark) => dark ? Color.FromArgb(82, 181, 250) : Color.FromArgb(22, 86, 184);
     public static int Px(Control control, int value) => (int)Math.Round(value * control.DeviceDpi / 96.0);
 
@@ -29,18 +32,18 @@ internal static class LauncherAppearance
         }
         mode.FlatStyle = FlatStyle.Flat;
         mode.UseVisualStyleBackColor = false;
-        mode.BackColor = mode.Checked ? Color.FromArgb(8, 111, 178) : Cell;
+        mode.BackColor = mode.Checked ? Theme("AccentFill", Color.FromArgb(8, 111, 178)) : Cell;
         mode.ForeColor = Ink;
         mode.FlatAppearance.BorderColor = mode.Checked ? Accent : Line;
-        mode.FlatAppearance.CheckedBackColor = Color.FromArgb(8, 111, 178);
-        mode.FlatAppearance.MouseOverBackColor = Color.FromArgb(31, 64, 92);
+        mode.FlatAppearance.CheckedBackColor = Theme("AccentFill", Color.FromArgb(8, 111, 178));
+        mode.FlatAppearance.MouseOverBackColor = Theme("FieldHover", Color.FromArgb(31, 64, 92));
     }
 
     private sealed class OriginalStyle(Control control)
     {
         public Padding Padding { get; } = control.Padding;
         public Padding Margin { get; } = control.Margin;
-        public FlatStyle Flat { get; } = control is Button button ? button.FlatStyle : FlatStyle.Standard;
+        public FlatStyle Flat { get; } = control is ButtonBase button ? button.FlatStyle : FlatStyle.Standard;
         public bool Visual { get; } = control is Button button && button.UseVisualStyleBackColor;
     }
     private static readonly ConditionalWeakTable<Control, OriginalStyle> Originals = new();
@@ -57,11 +60,11 @@ internal static class LauncherAppearance
             root.ForeColor = styled ? Ink : Dark && !SystemInformation.HighContrast ? Color.White : input ? SystemColors.WindowText : SystemColors.ControlText;
             if (styled)
             {
-                if (root.Tag is "drive-surface") root.BackColor = Color.FromArgb(24, 34, 48);
-                if (root.Tag is "preview-canvas" or "preview-empty") root.BackColor = Color.FromArgb(11, 17, 26);
-                if (root.Tag is "hint" or "preview-empty") root.ForeColor = Color.FromArgb(161, 181, 203);
+                if (root.Tag is "drive-surface") root.BackColor = Theme("Panel", Color.FromArgb(24, 34, 48));
+                if (root.Tag is "preview-canvas" or "preview-empty") root.BackColor = Theme("Base", Color.FromArgb(11, 17, 26));
+                if (root.Tag is "hint" or "preview-empty") root.ForeColor = Theme("Muted", Color.FromArgb(161, 181, 203));
                 if (root.Parent?.Tag is "drive-surface" && !input && root.Tag is not ("preview-canvas" or "preview-empty" or "drive-mode"))
-                    root.BackColor = Color.FromArgb(24, 34, 48);
+                    root.BackColor = Theme("Panel", Color.FromArgb(24, 34, 48));
             }
             if (root is RadioButton { Tag: "drive-mode" } mode) StyleDriveMode(mode);
             if (root is ComboBox { Tag: "drive-selection" } selector)
@@ -84,16 +87,19 @@ internal static class LauncherAppearance
                 {
                     button.BackColor = Cell;
                     button.FlatAppearance.BorderColor = button.Name == "SaveSettings" ? Accent : Line;
-                    button.FlatAppearance.MouseOverBackColor = Dark ? Color.FromArgb(38, 50, 72) : Color.FromArgb(226, 236, 252);
-                    button.FlatAppearance.MouseDownBackColor = Dark ? Color.FromArgb(40, 60, 98) : Color.FromArgb(204, 222, 250);
+                    button.FlatAppearance.MouseOverBackColor = Dark ? Theme("FieldHover", Color.FromArgb(38, 50, 72)) : Color.FromArgb(226, 236, 252);
+                    button.FlatAppearance.MouseDownBackColor = Dark ? Theme("AccentDim", Color.FromArgb(40, 60, 98)) : Color.FromArgb(204, 222, 250);
                     if (button.Name == "LaunchVR")
                     {
-                        button.BackColor = Color.FromArgb(8, 111, 178); button.ForeColor = Color.White;
-                        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(12, 128, 196);
-                        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(7, 85, 145);
+                        button.BackColor = Theme("AccentFill", Color.FromArgb(8, 111, 178)); button.ForeColor = Color.White;
+                        button.FlatAppearance.MouseOverBackColor = Theme("AccentHover", Color.FromArgb(12, 128, 196));
+                        button.FlatAppearance.MouseDownBackColor = Theme("AccentPressed", Color.FromArgb(7, 85, 145));
                     }
                 }
             }
+            if (root is CheckBox check && check is not AppearanceSwitch)
+                check.FlatStyle = styled && RFactor1VR.Modern.Themes.Current != RFactor1VR.Modern.Themes.DarkBlue
+                    ? FlatStyle.Flat : original.Flat;
             if (root is LinkLabel link)
             {
                 link.LinkColor = styled ? Accent : SystemColors.HotTrack;
@@ -104,6 +110,46 @@ internal static class LauncherAppearance
         }
         finally { root.ResumeLayout(true); }
         root.Invalidate();
+    }
+}
+
+// Leave range, input, ticks, accessibility and the focus rectangle to Windows.
+// Draw just the thumb in the active palette instead of the system accent.
+internal sealed class ToolTrackBar : TrackBar
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Header { internal nint Window, Id; internal int Code; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CustomDraw
+    {
+        internal Header Header;
+        internal int Stage;
+        internal nint DC;
+        internal int Left, Top, Right, Bottom;
+        internal nuint Part;
+        internal int State;
+        internal nint Data;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int reflectedNotify = 0x204E, customDraw = -12, prePaint = 1, itemPrePaint = 0x10001, thumb = 2;
+        if (m.Msg == reflectedNotify && m.LParam != 0 && LauncherAppearance.Modern &&
+            !SystemInformation.HighContrast && Modern.Themes.Current != Modern.Themes.DarkBlue &&
+            Marshal.PtrToStructure<Header>(m.LParam).Code == customDraw)
+        {
+            var draw = Marshal.PtrToStructure<CustomDraw>(m.LParam);
+            if (draw.Stage == prePaint) { m.Result = 0x20; return; } // CDRF_NOTIFYITEMDRAW
+            if (draw.Stage == itemPrePaint && draw.Part == thumb)
+            {
+                using var graphics = Graphics.FromHdc(draw.DC);
+                using var brush = new SolidBrush(Enabled ? LauncherAppearance.Accent : LauncherAppearance.Line);
+                graphics.FillRectangle(brush, draw.Left, draw.Top, draw.Right - draw.Left, draw.Bottom - draw.Top);
+                m.Result = 4; // CDRF_SKIPDEFAULT
+                return;
+            }
+        }
+        base.WndProc(ref m);
     }
 }
 

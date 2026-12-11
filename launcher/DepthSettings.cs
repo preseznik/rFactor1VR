@@ -7,7 +7,8 @@ internal sealed record DepthSettings(bool Occlusion = false, int Strength = 45, 
     int Asphalt = 65, int Paint = 65, int Reflections = 65, int Sunlight = 65, bool SceneHdr = false,
     int Weather = 0, int Scattering = 55, int ShadowSoftness = 0, int HdrBloom = 0,
     bool LayeredSky = false, int CloudShadows = 0, int SkyReflections = 0, int RoadGrain = 0, int MetallicPaint = 0,
-    int SceneReflections = 0, int WetRoad = 0, int Headlights = 0, int NightLighting = 0, bool FollowHeadlights = false)
+    int SceneReflections = 0, int WetRoad = 0, int Headlights = 0, int NightLighting = 0, bool FollowHeadlights = false,
+    int Emissive = 0, int VisualTime = -1)
 {
     internal static readonly string[] WeatherNames = ["Original", "Clear", "Broken cloud", "Overcast", "Changing"];
 
@@ -25,17 +26,19 @@ internal sealed record DepthSettings(bool Occlusion = false, int Strength = 45, 
         SkyReflections = Math.Clamp(SkyReflections,0,100), RoadGrain = Math.Clamp(RoadGrain,0,100),
         MetallicPaint = Math.Clamp(MetallicPaint,0,100), SceneReflections = Math.Clamp(SceneReflections,0,100),
         WetRoad = Math.Clamp(WetRoad,0,100), Headlights = Math.Clamp(Headlights,0,100),
-        NightLighting = Math.Clamp(NightLighting,0,100)
+        NightLighting = Math.Clamp(NightLighting,0,100), Emissive = Math.Clamp(Emissive,0,100),
+        VisualTime = VisualTime is >= 0 and < 1440 ? VisualTime : -1
     };
 
-    internal static string Summary(DepthSettings? desktop, DepthSettings? vr, bool msaa)
+    internal static string Summary(DepthSettings? desktop, DepthSettings? vr)
     {
-        static string Caption(DepthSettings? value, bool showHdr)
+        static string Caption(DepthSettings? value)
         {
             var effects = new List<string>();
             if (value is { Weather: > 0 } && value.Weather < WeatherNames.Length)
-                effects.Add(WeatherNames[value.Weather] + (value.LayeredSky ? " (layered)" : ""));
-            if (value is { EnhancedMaterials: true }) effects.Add(showHdr && value.SceneHdr ? "materials + HDR" : "materials");
+                effects.Add(WeatherNames[value.Weather] + (value.LayeredSky ? " (layered)" : "") +
+                    (value.VisualTime is >= 0 and < 1440 ? " at " + RaceSettings.TimeOfDay(value.VisualTime) : ""));
+            if (value is { EnhancedMaterials: true }) effects.Add(value.SceneHdr ? "materials + HDR" : "materials");
             else if (value is { SoftLighting: true }) effects.Add("soft lighting");
             if (value is { EnhancedMaterials: true, WetRoad: > 0 }) effects.Add("wet road");
             if (value is { Headlights: > 0 } or { NightLighting: > 0 }) effects.Add("night lights");
@@ -44,8 +47,7 @@ internal sealed record DepthSettings(bool Occlusion = false, int Strength = 45, 
             if (value is { Haze: true, Density: > 0 }) effects.Add("haze");
             return effects.Count == 0 ? "off" : string.Join(", ", effects);
         }
-        string warning = msaa && desktop is { EnhancedMaterials: true, SceneHdr: true } ? " (HDR paused by MSAA)" : "";
-        return $"Desktop — {Caption(desktop, !msaa)}{warning}      VR — {Caption(vr, false)}";
+        return $"Desktop — {Caption(desktop)}      VR — {Caption(vr)}";
     }
 
     internal static void Apply(VideoSettings video, bool vr, Dictionary<string,string> env)
@@ -69,9 +71,10 @@ internal sealed record DepthSettings(bool Occlusion = false, int Strength = 45, 
             if (s.MetallicPaint > 0) env.TryAdd("RF1VR_METALLIC_PAINT", FormattableString.Invariant($"{s.MetallicPaint}"));
             DepthEffect("RF1VR_SCENE_REFLECTIONS", s.SceneReflections);
             DepthEffect("RF1VR_WET_ROAD", s.WetRoad);
-            if (!vr && s.SceneHdr && video.Samples == 0)
+            if (s.SceneHdr)
             {
                 env.TryAdd("RF1VR_SCENE_HDR", "1");
+                if (s.Emissive > 0) env.TryAdd("RF1VR_EMISSIVE", FormattableString.Invariant($"{s.Emissive}"));
                 if (s.HdrBloom > 0) env.TryAdd("RF1VR_HDR_BLOOM", FormattableString.Invariant($"{s.HdrBloom}"));
             }
         }
@@ -86,6 +89,7 @@ internal sealed record DepthSettings(bool Occlusion = false, int Strength = 45, 
             env["RF1VR_D3D9ON12"] = "1";
             env.TryAdd("RF1VR_WEATHER", FormattableString.Invariant($"{s.Weather}"));
             env.TryAdd("RF1VR_SCATTERING", FormattableString.Invariant($"{s.Scattering}"));
+            if (s.VisualTime >= 0) env.TryAdd("RF1VR_VISUAL_TIME", FormattableString.Invariant($"{s.VisualTime}"));
             if (s.LayeredSky) env.TryAdd("RF1VR_LAYERED_SKY", "1");
             if (s.Weather > 1 && s.CloudShadows > 0)
                 env.TryAdd("RF1VR_CLOUD_SHADOWS", FormattableString.Invariant($"{s.CloudShadows}"));

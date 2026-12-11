@@ -100,7 +100,7 @@ internal static class ModernTests
             else check(false, "VR resolution is a slider");
             foreach (var name in new[] { "Install", "Profile", "Mod", "Car", "Track", "LaunchVR", "Launch", "Runtime", "ReplayRecord", "SetupsList", "ModList", "RecenterShortcut",
                          "PanelKey0", "VideoResolution", "DesktopFilter", "VrFilter", "ManageFilters", "ConfigureNeural", "NeuralScreenshot",
-                         "LiveFilters", "DesktopDepth", "VrDepth", "Apps", "AppsEdge",
+                         "LiveFilters", "GraphicsProfiles", "DesktopDepth", "VrDepth", "Apps", "AppsEdge",
                          "Championship", "CarsTiles", "TracksTiles", "LogText" })
                 check(window.FindForTest<FrameworkElement>(name) is not null, $"the control {name} is there under its Classic name");
             check(window.FindForTest<Button>("LaunchVR") is { IsEnabled: false }, "without an install nothing can be launched");
@@ -206,9 +206,79 @@ internal static class ModernTests
             window.FindForTest<Tick>("LiveFilters")!.Checked = true;
             check(window.CurrentChoicesForTest().For(game).Video is { DesktopFilter: "natural", VrFilter: "vivid", LiveFilters: true },
                 "Modern saves both Video filter selections and live switching");
+            DepthTests.CheckProfileUi(game,window.CurrentChoicesForTest,window.ApplyGraphicsProfile,check);
             check(window.DriveCardForTest(false).Name.Length > 0 && window.DriveCardForTest(true).Name.Length > 0, "the car and track cards name the selection");
+            var clock = window.FindForTest<RFactor1VR.Modern.ValueSlider>("RaceStartTime")!;
+            var timeMode = window.FindForTest<ComboBox>("TimeMode")!;
+            var original = clock.Value;
+            var mode = timeMode.SelectedIndex;
+            if (clock.IsEnabled)
+            {
+                clock.Value = original == 845 ? 846 : 845;
+                var oldSize = (window.Width, window.Height);
+                window.Width = 1400; window.Height = 900;
+                Pump(() => false, 180);
+                Render(window, Path.Combine(shots, "drive-time.png"));
+                (window.Width, window.Height) = oldSize;
+                check(timeMode.SelectedIndex == 0 && window.RaceChangesForTest().Single().Key == "Practice1StartingTime",
+                    "dragging the practice clock selects a fixed time and changes just practice");
+                window.FindForTest<RadioButton>("Start-race")!.IsChecked = true;
+                var race = clock.Value;
+                var raceMode = timeMode.SelectedIndex;
+                clock.Value = race == 0 ? 1439 : 0;
+                check(window.RaceChangesForTest().Count == 2 && window.RaceChangesForTest().ContainsKey("QUICK RaceStartingTime"),
+                    "the race clock keeps a separate start time");
+                clock.Value = race;
+                timeMode.SelectedIndex = raceMode;
+                window.FindForTest<RadioButton>("Start-practice")!.IsChecked = true;
+                clock.Value = original;
+                timeMode.SelectedIndex = mode;
+                check(window.RaceChangesForTest().Count == 0, "restoring both clocks leaves the profile unchanged");
+            }
             FindOnQuickDrive(shots, window, content, car, track, check);
             RateOnQuickDrive(window, car, check);
+            foreach (var isTrack in new[] { false, true })
+            {
+                var key = isTrack ? "Track" : "Car";
+                var selector = isTrack ? track : car;
+                var selected = Ui.Selected(selector)!;
+                var card = window.DriveCardControlForTest(isTrack)!;
+                if (isTrack) card.Rating.Rate(4);
+                var quickFilter = window.FindForTest<ComboBox>(key + "RatingFilter")!;
+                var filteredList = window.FindForTest<ComboBox>(key + "RatedOptions")!;
+                quickFilter.SelectedIndex = 4; // three, not at least three
+                check(filteredList.Items.Count == 0 && Ui.Selected(selector) == selected, $"{key}: no matches leave Quick drive unchanged");
+                quickFilter.SelectedIndex = 5;
+                check(filteredList.Items.Count == 1 && Ui.Selected(filteredList) == selected, $"{key}: Quick drive lists only exact ratings");
+                window.ShowPage(key + "s");
+                var browserFilter = window.FindForTest<ComboBox>(key + "sRatingFilter")!;
+                browserFilter.SelectedIndex = 4;
+                check(window.BrowserForTest(isTrack, "").Shown == 0, $"{key}: Content excludes higher ratings");
+                browserFilter.SelectedIndex = 5;
+                window.SelectInBrowserForTest(isTrack, selected);
+                var tags = window.FindForTest<TextBox>(key + "sTags")!;
+                tags.Text = "#Weekend #hot-laps";
+                window.FindForTest<Button>(key + "sSaveTags")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                check(window.BrowserForTest(isTrack, "#WEEKEND").Shown == 1 && window.BrowserForTest(isTrack, "#week").Shown == 0,
+                    $"{key}: saved personal tags and rating combine in Content");
+                window.BrowserForTest(isTrack, "#weekend");
+                window.SelectInBrowserForTest(isTrack, selected);
+                if (!isTrack)
+                {
+                    check(window.FindForTest<Button>("CarsCapturePreview")!.IsEnabled && window.FindForTest<Button>("CarsGeneratePreviews")!.IsEnabled,
+                        "Content Cars offers a selected preview and a missing previews batch");
+                    Pump(() => false, 250);
+                    Render(window, Path.Combine(shots, "cars-tags.png"));
+                }
+                browserFilter.SelectedIndex = 0;
+                window.BrowserForTest(isTrack, "");
+                window.ShowPage("Drive");
+                card.Find.Text = "#hot-laps";
+                check(card.Matches.Items.OfType<Option>().SingleOrDefault()?.Value == selected, $"{key}: saved tags immediately filter the Quick drive list");
+                card.Find.Text = "";
+                quickFilter.SelectedIndex = 0;
+                ContentTags.Save(selected, "");
+            }
 
             // The browsers: every car and layout, by name and series, and Select for Quick drive.
             window.ShowPage("Cars");
@@ -338,6 +408,27 @@ internal static class ModernTests
             Pump(() => false, 150);
             var accent = AccentOf(window);
             accents[key] = accent;
+            void CheckPopup(string tool, LauncherForm popup)
+            {
+                using var form = popup;
+                form.ShowInactive = true;
+                form.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                form.Location = new System.Drawing.Point(-20000, -20000);
+                form.Show();
+                Pump(() => false, 70);
+                var surface = ((SolidColorBrush)window.FindResource("Surface")).Color;
+                check(form.BackColor == System.Drawing.Color.FromArgb(surface.R, surface.G, surface.B) &&
+                      LauncherAppearance.Accent == System.Drawing.Color.FromArgb(accent.R, accent.G, accent.B),
+                    $"{name}: {tool} uses the launcher's surface and accent");
+                using var image = new System.Drawing.Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(image, new System.Drawing.Rectangle(System.Drawing.Point.Empty, form.Size));
+                image.Save(Path.Combine(shots, $"{tool}-{key.ToLowerInvariant()}.png"));
+            }
+            CheckPopup("about", new AboutForm(null, false, checkNow: false));
+            CheckPopup("bindings", new DrivingControlsForm(new(), new ControlsContext(null, null, null, [])));
+            CheckPopup("filters", new MainForm.FilterEditor(null, new(), new()));
+            CheckPopup("dlss", new MainForm.NeuralEditor(null));
+            CheckPopup("depth", new MainForm.DepthEditor(false, null));
             var later = new Theme(); // as a dialog or the Get mods window opened now would have it
             var square = window.TryFindResource("Radius") is CornerRadius { TopLeft: 0, BottomRight: 0 };
             check(Themes.Current == key && accent != blue && (later["Accent"] as SolidColorBrush)?.Color == accent && square,

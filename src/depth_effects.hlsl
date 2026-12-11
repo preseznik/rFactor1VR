@@ -19,8 +19,8 @@ cbuffer Params : register(b0) {
     float4 camera;    // world origin and moving cloud shadow strength
     float4 sunWorld;  // world-space sun and layered sky flag
     float4 driving;   // scene reflections, wetness, driving lights and night glow
-    float4 driver;    // base game camera before applying headset pose
-    float4 forward;
+    float4 driver;    // xyz base camera, w scene-linear FP16 target
+    float4 forward;  // xyz car heading, w change in daylight from visual time
     float4 rearX, rearY, rearZ; // world direction to mirror clip space, rearZ.w is capture validity
 };
 #if MSAA
@@ -140,6 +140,11 @@ float2 ReadShafts(int2 p) {
                 lerp(scattering.Load(int3(base+int2(0,1),0)),scattering.Load(int3(base+1,0)),f.x),f.y);
 }
 
+// Colours authored for the SDR renderer use the same gamma-2 convention
+// as the material shaders. Screen-space samples already match the target.
+float3 SceneColour(float3 c) { return driver.w ? c*c : c; }
+float3 MeterColour(float3 c) { return driver.w ? sqrt(max(0,c)) : c; }
+
 #include "sky.hlsli"
 #include "driving_light.hlsli"
 
@@ -149,8 +154,8 @@ float4 Weather(float3 ray, bool sky, float distance, float4 layer) {
     SkyLight s = SkyLighting(worldRay.y,mu,shaft.w,worldX.w);
     if(sky) {
         float3 origin = (sunWorld.w || camera.w) ? camera.xyz : 0;
-        float4 colour = SkyColour(s,worldRay,origin,sunWorld,weather);
-        layer = lerp(layer,float4(colour.rgb,1),colour.a);
+        float4 colour = SkyColour(s,worldRay,origin,sunWorld,weather,driver.w != 0);
+        layer = lerp(layer,float4(colour.rgb,1),lerp(colour.a,1,abs(forward.w)));
     } else {
         // Project each visible point up to the moving deck along the sunlight.
         // Dim only the underlying scene contribution, leaving fog and haze intact.
@@ -165,9 +170,27 @@ float4 Weather(float3 ray, bool sky, float distance, float4 layer) {
         float optical = weather.w*path*(.65+.65*s.horizon);
         float rayleigh = .75*(1+mu*mu);
         float3 airColour = lerp(lerp(s.zenith,s.rim,.7)*(.7+.3*rayleigh),s.rim*.85,weather.z)+s.glow;
-        layer = lerp(layer,float4(saturate(airColour),1),1-exp2(-optical));
+        layer = lerp(layer,float4(SceneColour(saturate(airColour)),1),1-exp2(-optical));
     }
     return layer;
+}
+
+// A compact, fixed-pitch scene sample. No colour or depth surface leaves the GPU.
+// Alpha samples light visibility around the solar disc for desktop lens ghosts.
+float4 MeterGrid(float4 pos : SV_Position) : SV_Target {
+    int2 p = int2(pos.xy * size / float2(64,32));
+    float z = Raw(p);
+    float distance = View(p,z).z;
+    float light = 0;
+    if (pos.x < 4 && pos.y < 4)
+        light = step(1,Raw(int2(sun.xy*size + (pos.xy-2)*3)));
+    float shade = 0;
+    if (worldZ.w && shaft.w > 0 && weather.z > 0) {
+        float2 uv = CloudUV(camera.xyz,sunWorld.xyz,weather.xy);
+        shade = smoothstep(.32,.63,CloudMass(uv,weather.z));
+    }
+    return float4(dot(MeterColour(SceneRGB(p)),float3(.2126,.7152,.0722)),
+                  z >= 1 ? 1 : distance < 2.4 ? .5 : 0, shade, light);
 }
 
 float4 Composite(float4 pos : SV_Position) : SV_Target {
@@ -183,10 +206,25 @@ float4 Composite(float4 pos : SV_Position) : SV_Target {
     float3 ray = pointInView/max(.001,distance);
     float fog = sky ? 0 : density * (1-exp2(-max(0,distance-hazeStart)*hazeScale));
     // Accumulate premultiplied layers. The fixed-function blend retains the scene and its alpha.
-    float4 result = float4(hazeColour*fog,ao + fog*(1-ao));
+    float4 result = float4(SceneColour(hazeColour)*fog,ao + fog*(1-ao));
     if(!sky && any(driving > 0)) {
         float4 surface = DrivingLight(p,pointInView,ray,distance);
         result += surface*(1-result.a);
+    }
+    // Compensate for the game's baked-in daylight without changing the race
+    // clock. Leave highlights and the separate headlight layer intact.
+    if(!sky && forward.w != 0) {
+        float3 rgb = SceneRGB(p);
+        float peak = max(rgb.r,max(rgb.g,rgb.b));
+        // A saturated paint channel is common in daylight. Only protect peaks
+        // above display white on a linear target when simulating darkness.
+        if(forward.w < 0) {
+            float emitter = driver.w ? smoothstep(1.25,3,peak) : 0;
+            result.a += (1-result.a)*(1-emitter)*(-forward.w)*(driver.w ? .94 : .76);
+        } else {
+            float weight = (1-result.a)*(1-smoothstep(.78,1.15,peak));
+            result.rgb += weight*forward.w*min(rgb*(driver.w ? 3 : 1.1),.42);
+        }
     }
     float farWeight = sky ? 0 : 1-exp2(-max(0,distance-12)*.004);
     if (air.z > 0 && farWeight > 0) {
@@ -208,14 +246,14 @@ float4 Composite(float4 pos : SV_Position) : SV_Target {
         float facing = saturate(dot(ray,directionToSun.xyz));
         float3 tint = lerp(float3(.64,.76,.88),float3(1,.64,.37),sunset*(.4+.6*facing));
         tint = lerp(float3(.09,.13,.21),tint,daylight);
-        result = lerp(result,float4(tint,1),1-exp2(-optical));
+        result = lerp(result,float4(SceneColour(tint),1),1-exp2(-optical));
     }
     if (worldZ.w) result = Weather(ray,sky,distance,result);
     if (directionToSun.w && (sky || distance > 2)) {
         float2 rays = ReadShafts(p);
         float strength = dot(rays,sun.zw*float2(.38,.68)) * (sky ? 1 : smoothstep(2,28,distance));
         float3 tint = saturate(1+float3(.23,-.19,-.5)*shaft.z);
-        result = lerp(result,float4(tint,1),saturate(strength));
+        result = lerp(result,float4(SceneColour(tint),1),saturate(strength));
     }
     return result;
 }

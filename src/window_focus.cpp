@@ -6,6 +6,7 @@
 #include "live_bindings.h"
 #include "pad_rumble.h"
 #include <MinHook.h>
+#include <dwmapi.h>
 #include <cstring>
 
 // The game window: closing it, and focus loss in VR sessions. Addresses below are Steam 1.255's;
@@ -220,7 +221,7 @@ int __fastcall HookPump(void* self, void* edx) {
 
 LRESULT CALLBACK GameWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     if(GetConfig().appsEdge && apps::Message(message, wParam, lParam)) return 0;
-    if(chase::HandleMouse(hwnd, message, wParam, lParam)) return 0;
+    if(chase::HandleMouse(hwnd, message, wParam, lParam)) return message == WM_SETCURSOR ? TRUE : 0;
     const bool keepActive = GetConfig().keepActive;
     switch(message) {
     case WM_CLOSE:
@@ -272,9 +273,43 @@ LRESULT CALLBACK GameWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
                    : CallWindowProcA(stockProc, hwnd, message, wParam, lParam);
 }
 
+// On the showroom UI thread only, keep the D3D window drawable but cloaked.
+// HCBT_CREATEWND fires before the HWND is usable by DWM. WM_CREATE is early
+// enough to cloak before the first ShowWindow.
+LRESULT CALLBACK ShowroomWindow(int code, WPARAM target, LPARAM data) {
+    if(code == HC_ACTION) {
+        const auto& message = *reinterpret_cast<CWPSTRUCT*>(data);
+        if(message.message == WM_CREATE && !(GetWindowLongW(message.hwnd, GWL_STYLE) & WS_CHILD)) {
+            const auto ex = GetWindowLongW(message.hwnd, GWL_EXSTYLE);
+            SetWindowLongW(message.hwnd, GWL_EXSTYLE, (ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
+            const BOOL cloak = TRUE;
+            const auto hr = DwmSetWindowAttribute(message.hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
+            Log("showroom: background window %p, cloak %08lx", message.hwnd, hr);
+        }
+    }
+    return CallNextHookEx(nullptr, code, target, data);
+}
+
+LRESULT CALLBACK ShowroomFocus(int code, WPARAM target, LPARAM data) {
+    if(code == HCBT_ACTIVATE || code == HCBT_SETFOCUS) return 1;
+    return CallNextHookEx(nullptr, code, target, data);
+}
+
+BOOL WINAPI IgnoreForeground(HWND) { return FALSE; }
+
 } // namespace
 
 void InstallGameClose() noexcept {
+    if(GetConfig().showroomPreview) {
+        const DWORD thread = GetCurrentThreadId();
+        if(!SetWindowsHookExW(WH_CBT, ShowroomFocus, nullptr, thread) ||
+           !SetWindowsHookExW(WH_CALLWNDPROC, ShowroomWindow, nullptr, thread))
+            Log("showroom: could not install window hooks (%lu)", GetLastError());
+        auto foreground = reinterpret_cast<void*>(&SetForegroundWindow);
+        auto status = MH_CreateHook(foreground, reinterpret_cast<void*>(&IgnoreForeground), nullptr);
+        if(status == MH_OK) status = MH_EnableHook(foreground);
+        Log("showroom: foreground guard %s", MH_StatusToString(status));
+    }
     game = ForBuild(kGame);
     if(!game) return;
     MH_STATUS status = MH_ERROR_UNSUPPORTED_FUNCTION;

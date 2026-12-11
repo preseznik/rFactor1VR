@@ -20,6 +20,55 @@ internal sealed record FilterLook(int Brightness = 0, int Contrast = 100, int Sa
     int RayFalloff = 50, int SunGlow = 0, int Atmosphere = 0, int Horizon = 0, int Desaturate = 0,
     int HeightFog = 0, int RayWarmth = 20)
 {
+    public int Histogram { get; init; }
+    public int TrimLow { get; init; } = 8;
+    public int TrimHigh { get; init; } = 5;
+    public int Cockpit { get; init; } = 75;
+    public int ExcludeSky { get; init; } = 85;
+    public int Stability { get; init; } = 35;
+    public int TunnelIn { get; init; } = 160;
+    public int TunnelOut { get; init; } = 320;
+    public int NightGuard { get; init; } = 70;
+    public int Adaptive { get; init; }
+    public int SunEV { get; init; }
+    public int CloudEV { get; init; }
+    public int ShadeEV { get; init; }
+    public int CloudWarmth { get; init; }
+    public int WetContrast { get; init; }
+    public int LampBloom { get; init; }
+    public int SunBleach { get; init; }
+    public int DawnWarmth { get; init; }
+    public int NoonWarmth { get; init; }
+    public int DuskWarmth { get; init; }
+    public int NightWarmth { get; init; }
+    public int DawnSaturation { get; init; }
+    public int NoonSaturation { get; init; }
+    public int DuskSaturation { get; init; }
+    public int NightSaturation { get; init; }
+    public int DawnContrast { get; init; }
+    public int NoonContrast { get; init; }
+    public int DuskContrast { get; init; }
+    public int NightContrast { get; init; }
+    public int DawnBloom { get; init; }
+    public int NoonBloom { get; init; }
+    public int DuskBloom { get; init; }
+    public int NightBloom { get; init; }
+    public int DawnHaze { get; init; }
+    public int NoonHaze { get; init; }
+    public int DuskHaze { get; init; }
+    public int NightHaze { get; init; }
+    public int Rotation { get; init; }
+    public int Softness { get; init; }
+    public int Dispersion { get; init; }
+    public int Anamorphic { get; init; }
+    public int Diffusion { get; init; }
+    public int Halation { get; init; }
+    public int SunFlare { get; init; }
+    public int Grain { get; init; }
+    public int Aberration { get; init; }
+    public int Distortion { get; init; }
+    public int FilmicContrast { get; init; }
+
     internal void Validate()
     {
         if (Brightness is < -100 or > 100 || Contrast is < 0 or > 200 || Saturation is < 0 or > 200 ||
@@ -44,6 +93,58 @@ internal sealed record FilterLook(int Brightness = 0, int Contrast = 100, int Sa
             RayLength is < 0 or > 100 || RayFalloff is < 0 or > 100 || SunGlow is < 0 or > 100 ||
             Atmosphere is < 0 or > 100 || Horizon is < 0 or > 100 || Desaturate is < 0 or > 100 ||
             HeightFog is < 0 or > 100 || RayWarmth is < -100 or > 100)
+            throw new IOException("Filter adjustments are outside the supported range.");
+        if (Histogram is < 0 or > 1 ||
+            TrimLow is < 0 or > 45 ||
+            TrimHigh is < 0 or > 45 ||
+            Cockpit is < 0 or > 100 ||
+            ExcludeSky is < 0 or > 100 ||
+            Stability is < 0 or > 100 ||
+            TunnelIn is < 0 or > 500 ||
+            TunnelOut is < 0 or > 500 ||
+            NightGuard is < 0 or > 100 ||
+            Adaptive is < 0 or > 1 ||
+            SunEV is < -200 or > 200 ||
+            CloudEV is < -200 or > 200 ||
+            ShadeEV is < -200 or > 200 ||
+            CloudWarmth is < -100 or > 100 ||
+            WetContrast is < -100 or > 100 ||
+            LampBloom is < -100 or > 100)
+            throw new IOException("Filter adjustments are outside the supported range.");
+        if (SunBleach is < -100 or > 100 ||
+            DawnWarmth is < -100 or > 100 ||
+            NoonWarmth is < -100 or > 100 ||
+            DuskWarmth is < -100 or > 100 ||
+            NightWarmth is < -100 or > 100 ||
+            DawnSaturation is < -100 or > 100 ||
+            NoonSaturation is < -100 or > 100 ||
+            DuskSaturation is < -100 or > 100 ||
+            NightSaturation is < -100 or > 100 ||
+            DawnContrast is < -100 or > 100 ||
+            NoonContrast is < -100 or > 100 ||
+            DuskContrast is < -100 or > 100 ||
+            NightContrast is < -100 or > 100)
+            throw new IOException("Filter adjustments are outside the supported range.");
+        if (DawnBloom is < -100 or > 100 ||
+            NoonBloom is < -100 or > 100 ||
+            DuskBloom is < -100 or > 100 ||
+            NightBloom is < -100 or > 100 ||
+            DawnHaze is < -100 or > 100 ||
+            NoonHaze is < -100 or > 100 ||
+            DuskHaze is < -100 or > 100 ||
+            NightHaze is < -100 or > 100 ||
+            Rotation is < -180 or > 180 ||
+            Softness is < 0 or > 100)
+            throw new IOException("Filter adjustments are outside the supported range.");
+        if (Dispersion is < 0 or > 100 ||
+            Anamorphic is < 0 or > 100 ||
+            Diffusion is < 0 or > 100 ||
+            Halation is < 0 or > 100 ||
+            SunFlare is < 0 or > 100 ||
+            Grain is < 0 or > 100 ||
+            Aberration is < 0 or > 100 ||
+            Distortion is < -100 or > 100 ||
+            FilmicContrast is < 0 or > 100)
             throw new IOException("Filter adjustments are outside the supported range. Check the exposure limits.");
     }
 
@@ -54,9 +155,16 @@ internal sealed record FilterLook(int Brightness = 0, int Contrast = 100, int Sa
         Operator, Toe, Shoulder, Midpoint, Bleach, MeterWidth, MeterHeight, MeterX,
         MeterY, AdaptGamma, AdaptContrast, AdaptSaturation, DawnEV, NoonEV, DuskEV, NightEV,
         Star, StarLength, Ghost, Ring, Dirt, GlowResponse, StarBlades, Rays,
-        RayLength, RayFalloff, SunGlow, Atmosphere, Horizon, Desaturate, HeightFog, RayWarmth];
+        RayLength, RayFalloff, SunGlow, Atmosphere, Horizon, Desaturate, HeightFog, RayWarmth,
+        Histogram, TrimLow, TrimHigh, Cockpit, ExcludeSky, Stability, TunnelIn,
+        TunnelOut, NightGuard, Adaptive, SunEV, CloudEV, ShadeEV, CloudWarmth,
+        WetContrast, LampBloom, SunBleach, DawnWarmth, NoonWarmth, DuskWarmth, NightWarmth,
+        DawnSaturation, NoonSaturation, DuskSaturation, NightSaturation, DawnContrast, NoonContrast, DuskContrast,
+        NightContrast, DawnBloom, NoonBloom, DuskBloom, NightBloom, DawnHaze, NoonHaze,
+        DuskHaze, NightHaze, Rotation, Softness, Dispersion, Anamorphic, Diffusion,
+        Halation, SunFlare, Grain, Aberration, Distortion, FilmicContrast];
 
-    internal bool NeedsDepth => Rays + SunGlow + Atmosphere + Horizon + Desaturate + HeightFog > 0;
+    internal bool NeedsDepth => Rays + SunGlow + Atmosphere + Horizon + Desaturate + HeightFog + Histogram + Adaptive + SunFlare > 0;
 
     internal bool NeedsGrade => Kelvin != 6500 || Vibrance != 0 || Hue != 0 || Sepia != 0 ||
         Shadows != 0 || Highlights != 0 || ShadowTint != 0 || LightTint != 0;
@@ -66,7 +174,7 @@ internal sealed record FilterPreset(string Id, string Name, FilterLook Day, Filt
     string? Lut = null, int Twilight = 0, string? DirtMap = null)
 {
     [JsonRequired] public string Format { get; init; } = "rFactor1VR.Filter";
-    [JsonRequired] public int Version { get; init; } = 3;
+    [JsonRequired] public int Version { get; init; } = 4;
     internal bool NeedsAtlas => Day?.NeedsGrade == true || Night?.NeedsGrade == true || Lut != null ||
         Day?.Dirt > 0 || Night?.Dirt > 0;
     internal bool NeedsDepth => Day.NeedsDepth || Night.NeedsDepth;
@@ -75,11 +183,11 @@ internal sealed record FilterPreset(string Id, string Name, FilterLook Day, Filt
 
     internal void Validate()
     {
-        if (Format != "rFactor1VR.Filter" || Version is < 1 or > 3 || Day is null || Night is null ||
+        if (Format != "rFactor1VR.Filter" || Version is < 1 or > 4 || Day is null || Night is null ||
             Twilight is < -100 or > 100 ||
             Lighting is < 0 or > 2 || string.IsNullOrWhiteSpace(Name) || Name.Length > 64 ||
             Name != Name.Trim() || Name.Any(char.IsControl) || (!BuiltIn && !Filters.CustomId(Id)))
-            throw new IOException("Choose a valid rFactor1VR filter preset (version 1 to 3).");
+            throw new IOException("Choose a valid rFactor1VR filter preset (version 1 to 4).");
         if (Lut != null) FilterGrade.Decode(Lut);
         if (DirtMap != null) FilterGrade.DecodeDirt(DirtMap);
         Day.Validate();
@@ -89,14 +197,22 @@ internal sealed record FilterPreset(string Id, string Name, FilterLook Day, Filt
     internal string RendererValue()
     {
         Validate();
-        int[] values = [3, Lighting, NeedsAtlas ? 1 : 0, Twilight, .. Day.RendererValues, .. Night.RendererValues];
+        int[] values = [4, Lighting, NeedsAtlas ? (FilterGrade.Dimension(Lut) == 64 ? 2 : 1) : 0, Twilight, .. Day.RendererValues, .. Night.RendererValues];
         return string.Join(",", values.Select(v => v.ToString(CultureInfo.InvariantCulture)));
     }
 }
 
 internal static class Filters
 {
+    internal const int MaxBytes = 2 * 1024 * 1024;
     internal const string Original = "original", Extension = ".rf1vrfilter.json";
+    // Common environmental response. All values remain editable on a saved copy.
+    private static FilterLook Dynamic(FilterLook look) => look with
+    {
+        Auto = true, Histogram = 1, Adaptive = 1, SunEV = -16, ShadeEV = 9, CloudEV = 5, CloudWarmth = -6,
+        DawnWarmth = 13, DuskWarmth = 20, NightWarmth = -5, DuskSaturation = 6, NoonContrast = 2,
+        DuskBloom = 6, LampBloom = 3, SunBleach = 22, WetContrast = 4, DawnHaze = 6, DuskHaze = 4
+    };
     internal static readonly FilterPreset[] BuiltIns =
     [
         new(Original, "Original", new(), new()),
@@ -155,7 +271,30 @@ internal static class Filters
                 Shadows: 14, Auto: true, Target: 40, MeterHeight: 60, Centre: 65, Protect: 75,
                 MinEV: -28, MaxEV: 34, Speed: 75, Darken: 155, AdaptGamma: 5, Desaturate: 8),
             new(Operator: 5, Toe: 12, Shoulder: 50, Midpoint: 57, Sharpness: 26, Shadows: 16, Bloom: 5,
-                Auto: true, Target: 28, MeterHeight: 62, Centre: 60, Protect: 75, Speed: 75, Darken: 165, MaxEV: 48))
+                Auto: true, Target: 28, MeterHeight: 62, Centre: 60, Protect: 75, Speed: 75, Darken: 165, MaxEV: 48)),
+        new("pure-dynamic", "Pure Dynamic",
+            Dynamic(new(Operator:3, Saturation:97, Target:40, Protect:60, Sharpness:16, Bloom:6,
+                Rays:15, SunGlow:16, Atmosphere:10, MinEV:-45, MaxEV:50, AdaptGamma:6) { Diffusion=8, SunFlare=12 }),
+            Dynamic(new(Operator:3, Target:24, Gamma:106, Shadows:13, Bloom:12, Threshold:68) { Diffusion=13, NightGuard=90 })),
+        new("nordschleife", "Nordschleife",
+            Dynamic(new(Operator:4, Kelvin:6900, Saturation:93, Vibrance:20, Shadows:14, ShadowTint:-9,
+                Target:39, Centre:62, MaxEV:75, Rays:25, HeightFog:9, Atmosphere:21, Horizon:16, Sharpness:22) { TrimLow=14 })
+                with { ShadeEV = 15, CloudWarmth = -12, DawnHaze = 15, DuskWarmth = 12 },
+            Dynamic(new(Operator:4, Target:26, Shadows:15, Gamma:108, HeightFog:10, Bloom:10, Threshold:68, MaxEV:80))),
+        new("motorsport-tv", "Motorsport TV",
+            Dynamic(new(Operator:2, Contrast:106, Saturation:109, Target:42, Protect:80,
+                Sharpness:38, MeterHeight:58, MinEV:-28, MaxEV:38, Bloom:5) { FilmicContrast=18, Grain=5, Aberration=4, Distortion=-3 }),
+            Dynamic(new(Operator:2, Target:29, Gamma:108, Saturation:104, Contrast:103, Sharpness:30, Bloom:10,
+                Star:12, Threshold:72) { Rotation=15, Softness=34, Dispersion=14, Diffusion=9 })),
+        new("midnight-racing", "Midnight Racing",
+            Dynamic(new(Operator:4, Target:37, Saturation:91, Kelvin:7100, Bloom:8, Bleach:25, Glare:5) { Anamorphic=58 }),
+            Dynamic(new(Operator:4, Target:25, Black:2, Shadows:10, LightTint:18,
+                Sharpness:14, Bloom:18, Threshold:63, Glare:18,
+                Star:22, Vignette:9, MaxEV:85) { NightGuard=98, TrimHigh=13, Diffusion=19, Halation=22, Anamorphic=72, Rotation=24, Softness=48, Dispersion=27, Grain=8 }) with { LampBloom=8 }),
+        new("crystal-vr-plus", "Crystal VR+",
+            Dynamic(new(Operator:5, Toe:13, Shoulder:41, Target:40, Sharpness:35, Shadows:14, Saturation:97, Protect:80, MinEV:-27, MaxEV:37, Speed:73, Darken:148,
+                MeterHeight:68, Centre:52) { Stability=80, TrimHigh=9, Cockpit=90, TunnelIn=120, TunnelOut=225 }) with { DuskBloom=2, ShadeEV=5, SunEV=-8 },
+            Dynamic(new(Operator:5, Toe:10, Shoulder:44, Target:28, Gamma:107, Shadows:19, Sharpness:27, MaxEV:59, Threshold:75, Bloom:4) { Stability=85, NightGuard=96, Cockpit=90 }) with { LampBloom=1 })
     ];
 
     private static readonly JsonSerializerOptions Json = new()
@@ -177,12 +316,12 @@ internal static class Filters
         try
         {
             using var input = File.OpenRead(path);
-            if (input.Length > 64 * 1024) throw new IOException("Filter presets can be at most 64 KB.");
+            if (input.Length > MaxBytes) throw new IOException("Filter presets can be at most 2 MB.");
             var preset = JsonSerializer.Deserialize<FilterPreset>(input, Json) ?? throw new IOException("The filter is empty.");
             preset.Validate();
-            return preset with { Version = 3 };
+            return preset with { Version = 4 };
         }
-        catch (JsonException e) { throw new IOException("Choose an rFactor1VR filter JSON file (version 1 to 3).", e); }
+        catch (JsonException e) { throw new IOException("Choose an rFactor1VR filter JSON file (version 1 to 4).", e); }
     }
 
     internal static FilterPreset Load(string id)
@@ -225,7 +364,7 @@ internal static class Filters
     {
         preset.Validate();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(preset, Json);
-        if (bytes.Length > 64 * 1024) throw new IOException("The encoded filter exceeds the 64 KB preset limit.");
+        if (bytes.Length > MaxBytes) throw new IOException("The encoded filter exceeds the 2 MB preset limit.");
         SafeFiles.WriteAtomically(path, bytes);
     }
     internal static void Save(FilterPreset preset) => Write(Filename(preset.Id), preset);

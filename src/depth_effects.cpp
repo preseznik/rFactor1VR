@@ -1,4 +1,5 @@
 #include "depth_effects.h"
+#include "scene_hdr.h"
 #include "depth_scene.h"
 #include "filters.h"
 #include "scene_lighting.h"
@@ -18,6 +19,8 @@
 #include "depth_ShaftsMS.h"
 #include "depth_Lamps.h"
 #include "depth_LampsMS.h"
+#include "depth_MeterGrid.h"
+#include "depth_MeterGridMS.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -112,7 +115,11 @@ struct Pipeline {
     ComPtr<ID3D12CommandAllocator> allocators[Slots];
     ComPtr<ID3D12GraphicsCommandList> cmd;
     ComPtr<ID3D12RootSignature> root;
-    ComPtr<ID3D12PipelineState> aoPass, blendPass, shaftPass, lampPass;
+    ComPtr<ID3D12PipelineState> aoPass, blendPass, shaftPass, lampPass, meterPass;
+    ComPtr<ID3D12Resource> grid, samplesReadback;
+    D3D12_CPU_DESCRIPTOR_HANDLE gridRT{};
+    static constexpr UINT EyeBytes = 64*32*4;
+    unsigned meterEyes[Slots]{}, generation[Slots]{};
     ComPtr<ID3D12DescriptorHeap> views, targets;
     ComPtr<ID3D12Resource> depthCopy, ambient, shafts, sceneCopy, maskCopy, lamps, constants;
     D3D12_CPU_DESCRIPTOR_HANDLE halfRT{}, sceneRT{}, shaftRT{}, lampRT{};
@@ -120,6 +127,9 @@ struct Pipeline {
     BYTE* mapped{};
     UINT width{}, height{};
     DXGI_FORMAT colourFormat{}, depthFormat{};
+    bool Linear() const {
+        return colourFormat == DXGI_FORMAT_R16G16B16A16_FLOAT || colourFormat == DXGI_FORMAT_R16G16B16A16_TYPELESS;
+    }
     DXGI_SAMPLE_DESC samples{};
     UINT64 submitted{};
     ComPtr<ID3D12QueryHeap> timer;
@@ -166,12 +176,14 @@ struct Pipeline {
         // The six shared views are immutable. t6 changes per eye in the allocator's fence-protected slot.
         D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,6+2*Slots,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
         Check(dev->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&views)),"shader views");
-        heap = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV,4};
+        heap = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV,5};
         Check(dev->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&targets)),"render targets");
         halfRT = sceneRT = targets->GetCPUDescriptorHandleForHeapStart();
         sceneRT.ptr += dev->GetDescriptorHandleIncrementSize(heap.Type);
         shaftRT.ptr = sceneRT.ptr + dev->GetDescriptorHandleIncrementSize(heap.Type);
         lampRT.ptr = shaftRT.ptr + dev->GetDescriptorHandleIncrementSize(heap.Type);
+
+        gridRT.ptr = lampRT.ptr + dev->GetDescriptorHandleIncrementSize(heap.Type);
 
         // Constants no longer fit in the 64-DWORD root signature. Give each
         // eye its own aligned slice of the existing fence-protected frame ring.
@@ -292,6 +304,7 @@ struct Pipeline {
         ps.SampleDesc = scene.SampleDesc;
         ps.RasterizerState.MultisampleEnable = multi;
         ps.RTVFormats[0] = scene.Format;
+        if(scene.Format == DXGI_FORMAT_R16G16B16A16_TYPELESS) ps.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
         if(scene.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS) ps.RTVFormats[0] = DXGI_FORMAT_B8G8R8A8_UNORM;
         if(scene.Format == DXGI_FORMAT_B8G8R8X8_TYPELESS) ps.RTVFormats[0] = DXGI_FORMAT_B8G8R8X8_UNORM;
         if(scene.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS) ps.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -299,7 +312,7 @@ struct Pipeline {
         srv.Format = ps.RTVFormats[0];
         srv.ViewDimension = multi ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
         const auto& cfg = GetConfig();
-        if(cfg.appsEdge || filters::MayDesaturate() || cfg.sceneReflections || cfg.wetRoad || cfg.nightLighting || cfg.headlights) {
+        if(filters::MayMeter() || cfg.appsEdge || cfg.visualTime >= 0 || filters::MayDesaturate() || cfg.sceneReflections || cfg.wetRoad || cfg.nightLighting || cfg.headlights) {
             auto colour = scene;
             colour.Alignment = 0;
             colour.Flags = multi ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE;
@@ -337,6 +350,26 @@ struct Pipeline {
             Check(dev->CreateGraphicsPipelineState(&extract,IID_PPV_ARGS(&lampPass)),"lamp extraction");
         }
         dev->CreateShaderResourceView(lamps.Get(),&srv,handle);
+        if(filters::MayMeter()) {
+            D3D12_RESOURCE_DESC desc{D3D12_RESOURCE_DIMENSION_TEXTURE2D,0,64,32,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,
+                {1,0},D3D12_TEXTURE_LAYOUT_UNKNOWN,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET};
+            D3D12_HEAP_PROPERTIES read{D3D12_HEAP_TYPE_READBACK};
+            D3D12_RESOURCE_DESC buf{D3D12_RESOURCE_DIMENSION_BUFFER,0,EyeBytes*2*Slots,1,1,1,DXGI_FORMAT_UNKNOWN,
+                {1,0},D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+            auto meter = ps;
+            meter.SampleDesc = {1,0};
+            meter.RasterizerState.MultisampleEnable = FALSE;
+            meter.RTVFormats[0] = desc.Format;
+            meter.PS = multi ? D3D12_SHADER_BYTECODE{depthMeterGridMS,sizeof depthMeterGridMS}
+                             : D3D12_SHADER_BYTECODE{depthMeterGrid,sizeof depthMeterGrid};
+            if(SUCCEEDED(dev->CreateCommittedResource(&gpu,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_RENDER_TARGET,
+                          nullptr,IID_PPV_ARGS(&grid))) &&
+               SUCCEEDED(dev->CreateCommittedResource(&read,D3D12_HEAP_FLAG_NONE,&buf,D3D12_RESOURCE_STATE_COPY_DEST,
+                          nullptr,IID_PPV_ARGS(&samplesReadback))) &&
+               SUCCEEDED(dev->CreateGraphicsPipelineState(&meter,IID_PPV_ARGS(&meterPass))))
+                dev->CreateRenderTargetView(grid.Get(),nullptr,gridRT);
+            else Log("filters: histogram unavailable, keeping the standard meter");
+        }
         blend.BlendEnable = TRUE;
         blend.SrcBlend = blend.SrcBlendAlpha = D3D12_BLEND_ONE;
         blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
@@ -379,7 +412,9 @@ struct Pipeline {
         const float dark = camera.valid && (a.x || a.y || a.z) ? std::clamp((.10f-a.y)/.20f,0.f,1.f) : 0.f;
         const float night = dark*dark*(3-2*dark);
         const float beams = camera.valid ? cfg.headlights * (headlightState < 0 ? night : float(headlightState)) : 0;
-        const bool copyScene = grey || mask || beams || (night && cfg.nightLighting);
+        const bool sample = meterPass && filters::Metering();
+        const float shift = cfg.weather && camera.valid && sceneCopy ? filters::DayShift() : 0.f;
+        const bool copyScene = shift || sample || grey || mask || beams || (night && cfg.nightLighting);
         if((cfg.wetRoad || cfg.sceneReflections || cfg.nightLighting || cfg.headlights) &&
            (!submitted || submitted % 600 == 0 || FrameTracing()))
             Log("driving light: eye %u mask %d reflection %.2f wet %.2f beams %.2f night %.2f copy %d forward %.3f %.3f %.3f",
@@ -399,14 +434,14 @@ struct Pipeline {
             v[4],v[5],v[6],camera.valid ? 1.f : 0.f,
             a.amount,a.horizon,grey ? a.desaturate : 0.f,a.height,
             sun.x,sun.y,sun.z,light ? 1.f : 0.f,
-            a.windX,a.windZ,a.clouds,GetConfig().scattering,
+            a.windX,a.windZ,a.clouds,cfg.scattering,
             v[0],v[1],v[2],a.obscured,
             v[8],v[9],v[10],cfg.weather && camera.valid && (a.x || a.y || a.z) ? 1.f : 0.f,
             camera.origin[0],camera.origin[1],camera.origin[2],cfg.cloudShadows,
             a.x,a.y,a.z,cfg.layeredSky ? 1.f : 0.f,
             mask ? cfg.sceneReflections : 0.f,mask ? cfg.wetRoad : 0.f,beams,cfg.nightLighting*night,
-            camera.driver[0],camera.driver[1],camera.driver[2],0.f,
-            camera.forward[0],camera.forward[1],camera.forward[2],0.f
+            camera.driver[0],camera.driver[1],camera.driver[2],Linear() ? 1.f : 0.f,
+            camera.forward[0],camera.forward[1],camera.forward[2],shift
         };
         const auto slice = submitted % Slots * 2 + index;
         const auto offset = slice * ConstantStride;
@@ -454,6 +489,18 @@ struct Pipeline {
             Barrier(sceneCopy.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             Barrier(colour,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
         } else Barrier(colour,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if(sample) {
+            Draw(meterPass.Get(),gridRT,64,32);
+            Barrier(grid.Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+            dst.pResource = samplesReadback.Get();
+            dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            dst.PlacedFootprint = {slice*EyeBytes,{DXGI_FORMAT_R8G8B8A8_UNORM,64,32,1,256}};
+            src.pResource = grid.Get();
+            src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            cmd->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+            Barrier(grid.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        }
         if(lamps && night) {
             Barrier(lamps.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
             Draw(lampPass.Get(),lampRT,(width+3)/4,(height+3)/4);
@@ -476,6 +523,16 @@ struct Pipeline {
         if(completed == UINT64_MAX) throw Failure{DXGI_ERROR_DEVICE_REMOVED,"device lost"};
         if(submitted-completed >= Slots) return; // skip a pair rather than stall the renderer
         Timings(slot);
+        // The allocator check above guarantees that this whole pair has completed.
+        if(meterEyes[slot] && generation[slot] == filters::MeterGeneration() && filters::Metering()) {
+            const D3D12_RANGE range{slot*2*EyeBytes,(slot*2+meterEyes[slot])*EyeBytes}, none{};
+            void* data{};
+            if(SUCCEEDED(samplesReadback->Map(0,&range,&data))) {
+                filters::MeterFrame(static_cast<const BYTE*>(data)+range.Begin,meterEyes[slot]);
+                samplesReadback->Unmap(0,&none);
+            }
+        }
+        meterEyes[slot] = 0;
         IDirect3DResource9* originals[8]{};
         ComPtr<ID3D12Resource> acquired[8];
         ID3D12Resource* masks[2]{};
@@ -548,7 +605,8 @@ struct Pipeline {
             cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             const auto atmosphere = filters::Sky();
             const auto& settings = Effects();
-            const int state = settings.followHeadlights && settings.headlights ? lights::State() : -1;
+            const int lamp = (settings.followHeadlights && settings.headlights) || filters::Metering() ? lights::State() : -1;
+            const int state = settings.followHeadlights && settings.headlights ? lamp : -1;
             if(settings.followHeadlights && (!submitted || state != headlightState))
                 Log("driving light: player headlights %d (-1 automatic)",state);
             headlightState = state; // Both eyes use one game sample.
@@ -557,6 +615,9 @@ struct Pipeline {
             // Asymmetric frusta can put the sun at one eye's edge. Share the fade,
             // retaining separate sun centres and depth occlusion for the two views.
             if(count == 2) sun[0].visibility = sun[1].visibility = std::min(sun[0].visibility,sun[1].visibility);
+            filters::View(sun[0].u,sun[0].v,sun[0].visibility*std::clamp(sun[0].z,0.f,1.f),lamp);
+            meterEyes[slot] = meterPass && filters::Metering() ? count : 0;
+            generation[slot] = filters::MeterGeneration();
             for(unsigned i=0; i<count; ++i)
                 Record(i,eyes[i].projection,acquired[i*2+1].Get(),acquired[i*2].Get(),masks[i],mirrors[i],atmosphere,sun[i]);
             if(timeFrame) {
@@ -584,6 +645,9 @@ void Process(IDirect3DDevice9* device,const Eye* eyes,unsigned count) noexcept {
         const float* m = eyes[i].projection;
         if(!m || !eyes[i].colour || !eyes[i].depth || !(m[0] > 0 && m[5] > 0 && m[10] >= 1 && m[14] < 0)) return;
     }
+    // The Materials app can switch between SDR and FP16 without a device reset.
+    if(count == 2 && hdr::Ready(0) != hdr::Ready(1)) return;
+    if(pipeline && pipeline->width && pipeline->Linear() != hdr::Ready(0)) OnReset();
     try {
         if(!pipeline) {
             pipeline = new Pipeline;

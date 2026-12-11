@@ -43,7 +43,7 @@ SkyLight SkyLighting(float elevation, float mu, float sunHeight, float veil) {
     return s;
 }
 
-float4 SkyColour(SkyLight s, float3 ray, float3 origin, float4 sunDir, float4 climate) {
+float4 SkyColour(SkyLight s, float3 ray, float3 origin, float4 sunDir, float4 climate, bool hdr) {
     float2 p = CloudUV(origin,ray,climate.xy);
     float mass = CloudMass(p,climate.z);
     float cloud = smoothstep(.32,.63,mass)*smoothstep(0,.24,climate.z);
@@ -65,8 +65,9 @@ float4 SkyColour(SkyLight s, float3 ray, float3 origin, float4 sunDir, float4 cl
         deck *= .70+.36*edge;
         deck += white*(.17+.38*mu*mu)*edge*(1-cloud);
         float disc = smoothstep(.99994,.99999,mu);
-        glow += white*s.day*(1-cloud)*(disc+.32*exp2(-150*(1-mu)));
+        glow += white*s.day*(1-cloud)*((hdr ? 2.4 : 1)*disc+.32*exp2(-150*(1-mu)));
         opacity = .86+.12*cloud;
     }
-    return float4(saturate(lerp(tint,deck,cloud)+glow),opacity*smoothstep(-.06,.09,ray.y));
+    float3 rgb = lerp(tint,deck,cloud)+glow;
+    return float4(hdr ? rgb*rgb : saturate(rgb),opacity*smoothstep(-.06,.09,ray.y));
 }

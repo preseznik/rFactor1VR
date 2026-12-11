@@ -26,6 +26,15 @@ internal sealed partial class MainForm
     private void BuildVideoPage()
     {
         var page = Page(Tabs, "Video");
+        var profiles = Button("Graphics profiles…", "GraphicsProfiles");
+        profiles.Click += (_, _) =>
+        {
+            using var dialog = new MainForm.GraphicsProfiles(CurrentVideo(), CurrentChoices());
+            if (dialog.ShowDialog(this) == System.Windows.Forms.DialogResult.OK)
+                ApplyGraphicsProfile(dialog.Selected, dialog.Restored);
+        };
+        page.Controls.Add(Row(profiles));
+        page.Controls.Add(Hint("Save and load display settings, filters, weather, materials, DLSS 5 and VR graphics together."));
         Section(page, "Display");
         Field(page, "Graphics adapter", videoAdapter);
         Field(page, "Resolution", videoMode);
@@ -60,7 +69,6 @@ internal sealed partial class MainForm
         Section(page, "Materials, lighting and shadows");
         var desktopEffects = Button("Desktop effects…", "DesktopDepth");
         var vrEffects = Button("VR effects…", "VrDepth");
-        videoAa.SelectedIndexChanged += (_, _) => UpdateDepthHint();
         desktopEffects.Click += (_, _) => EditDepth(false);
         vrEffects.Click += (_, _) => EditDepth(true);
         page.Controls.Add(Row(desktopEffects, vrEffects));
@@ -89,8 +97,23 @@ internal sealed partial class MainForm
         };
     }
 
+    internal void ApplyGraphicsProfile(GraphicsProfile profile, VideoSettings video)
+    {
+        LoadVideo(SelectedInstall(), video);
+        vrResolution.Value = profile.EyeScale;
+        cockpitNear.Value = profile.NearCm;
+        SelectValue(mirrors, profile.Mirrors.ToString());
+        mirrorsOnce.Checked = profile.MirrorsOnce;
+        shadowsOnce.Checked = profile.ShadowsOnce;
+        desktopMirror.Checked = profile.DesktopMirror;
+        comfort.Checked = profile.Comfort;
+        appsEnabled.Checked = profile.Apps;
+        SelectValue(appsEdge, profile.AppsEdge.ToString());
+        videoHint.Text = $"Loaded {profile.Name}. " + videoHint.Text;
+    }
+
     private void UpdateDepthHint() =>
-        depthHint.Text = DepthSettings.Summary(desktopDepth, vrDepth, Selected(videoAa) is "2" or "4" or "8");
+        depthHint.Text = DepthSettings.Summary(desktopDepth, vrDepth);
 
     private void EditDepth(bool vr)
     {

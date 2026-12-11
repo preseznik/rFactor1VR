@@ -52,9 +52,23 @@ struct Input {
 sampler2D skyMap : register(s4);
 float4 finish : register(c29); // road grain, metallic paint, dynamic sky, static road candidate
 float4 strength : register(c30); // road, paint, reflections, direct light
-float4 sunlight : register(c31); // weather RGB multiplier, FP16 batch marker
+float4 sunlight : register(c31); // weather RGB multiplier
 
 float3 Square(float3 x) { return x * x; }
+
+#if MATERIAL == 0
+// The verified light sprites use the texture's original coverage and vertex
+// fade. Only their RGB contributes extra radiance to the world and bloom.
+float4 UnlitGlow(float2 uv : TEXCOORD0, float4 colour : COLOR0) : COLOR0 {
+    float4 bulb = tex2D(surfaceMap,uv) * colour;
+    return float4(Square(bulb.rgb)*(1+finish.x),bulb.a);
+}
+float4 DiffuseGlow(Input i) : COLOR0 {
+    float4 base = Shade(i,false);
+    float3 emission = tex2D(surfaceMap,i.uv).rgb*i.colour.rgb;
+    return float4(Square(base.rgb)+Square(emission)*finish.x,base.a);
+}
+#endif
 
 // The older materials are authored in display space. Approximate their transfer
 // with gamma 2. Keep the light energy and the specular lobes unclamped until output.
@@ -224,16 +238,12 @@ float4 Display(float4 c) {
     c.rgb *= (min(peak,.64) + .36*x/(.36+x)) / max(peak,.00001);
     return float4(sqrt(c.rgb),c.a);
 }
-float4 WithMarker(float4 c) {
-    // Zero is an uncovered texel. Preserve even opaque materials with zero alpha.
-    return float4(c.rgb, sunlight.w + c.a);
-}
 float4 Enhanced(Input i) : COLOR0 { return Display(Surface(i,false,false)); }
-float4 Linear(Input i) : COLOR0 { return WithMarker(Surface(i,false,false)); }
+float4 Linear(Input i) : COLOR0 { return Surface(i,false,false); }
 float4 ReflectSky(Input i) : COLOR0 { return Display(Surface(i,false,true)); }
-float4 LinearSky(Input i) : COLOR0 { return WithMarker(Surface(i,false,true)); }
+float4 LinearSky(Input i) : COLOR0 { return Surface(i,false,true); }
 
 float4 Masked(Input i, out float4 mask : COLOR1) : COLOR0 { return Display(Surface(i,false,false,mask)); }
-float4 MaskedLinear(Input i, out float4 mask : COLOR1) : COLOR0 { return WithMarker(Surface(i,false,false,mask)); }
+float4 MaskedLinear(Input i, out float4 mask : COLOR1) : COLOR0 { return Surface(i,false,false,mask); }
 float4 MaskedSky(Input i, out float4 mask : COLOR1) : COLOR0 { return Display(Surface(i,false,true,mask)); }
-float4 MaskedLinearSky(Input i, out float4 mask : COLOR1) : COLOR0 { return WithMarker(Surface(i,false,true,mask)); }
+float4 MaskedLinearSky(Input i, out float4 mask : COLOR1) : COLOR0 { return Surface(i,false,true,mask); }

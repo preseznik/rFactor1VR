@@ -1,6 +1,7 @@
 #include "chase_camera.h"
 #include "common.h"
 #include "seat_panel.h"
+#include "apps.h"
 #include <MinHook.h>
 #include <Xinput.h>
 #include <intrin.h>
@@ -57,7 +58,8 @@ UpdateFn realUpdate{};
 SelectFn realSelect{};
 ReadPadFn readPad{};
 ULONGLONG lastSwingmanFrame{};
-bool mouseAnchored{};
+bool dragging{};
+int cursorShows{};
 POINT lastMouse{};
 float mouseX{}, mouseY{}, wheel{};
 
@@ -86,8 +88,22 @@ int __fastcall HookSelect(const BYTE* manager, void* edx, int command, int advan
 }
 
 void ResetMouse() {
-    mouseAnchored = false;
+    dragging = false;
     mouseX = mouseY = wheel = 0;
+}
+
+bool PointerBusy() {
+    const Config& config = GetConfig();
+    return (config.appsEdge && apps::PointerOver()) || (config.vr && panel::BlocksControllers());
+}
+
+// ShowCursor is a per-thread counter. Undo only the increments we made to
+// counter rFactor hiding the cursor on track. Menus manage their own cursor.
+void RestoreCursorCount() {
+    while(cursorShows > 0) {
+        ShowCursor(FALSE);
+        --cursorShows;
+    }
 }
 
 float CameraAxis(SHORT raw) {
@@ -121,7 +137,7 @@ void UpdateOrbit(void* camera) {
     const bool foreground = window && window == GetForegroundWindow();
     const Config& config = GetConfig();
     const bool panelOpen = config.vr && panel::BlocksControllers();
-    if(!foreground || panelOpen || since > 150) ResetMouse();
+    if(dragging && (!foreground || since > 150 || PointerBusy() || !(GetKeyState(VK_RBUTTON) & 0x8000))) ResetMouse();
     UpdateZoom(camera, std::exchange(wheel, 0.f), config.chaseMaxDistance);
     if(panelOpen || (!foreground && !(config.vr && config.keepActive))) return;
 
@@ -150,37 +166,91 @@ uintptr_t __fastcall HookUpdate(void* camera, void* edx, uintptr_t position, uin
 
 } // namespace
 
+// Run on the window thread each frame, including when the mouse is stationary.
+// rFactor hides the pointer when switching from the monitor to the car.
+void UpdateCursor() noexcept {
+    const HWND window = GameWindow();
+    if(!realUpdate || !window || GetForegroundWindow() != window || !Driving()) {
+        ResetMouse();
+        RestoreCursorCount();
+        return;
+    }
+    if(dragging && (GetTickCount64() - lastSwingmanFrame > 150 || PointerBusy() ||
+                    !(GetKeyState(VK_RBUTTON) & 0x8000))) ResetMouse();
+
+    CURSORINFO info{sizeof info};
+    RECT client{};
+    if(!GetCursorInfo(&info) || !GetClientRect(window, &client)) return;
+    POINT point = info.ptScreenPos;
+    if(!ScreenToClient(window, &point) || !PtInRect(&client, point) ||
+       GetAncestor(WindowFromPoint(info.ptScreenPos), GA_ROOT) != window) {
+        ResetMouse();
+        RestoreCursorCount();
+        return;
+    }
+    if(dragging) {
+        if(info.hCursor) SetCursor(nullptr);
+        return;
+    }
+    static const HCURSOR arrow = LoadCursor(nullptr, IDC_ARROW);
+    if(info.hCursor != arrow) {
+        SetCursor(arrow);
+        if(!GetCursorInfo(&info)) return;
+    }
+    if(!(info.flags & CURSOR_SHOWING) && !(info.flags & CURSOR_SUPPRESSED) && cursorShows < 8) {
+        if(ShowCursor(TRUE) <= 0) ++cursorShows;
+        else ShowCursor(FALSE);
+    }
+}
+
 bool HandleMouse(HWND window, UINT message, WPARAM wParam, LPARAM lParam) noexcept {
-    if(!realUpdate || (message != WM_MOUSEMOVE && message != WM_MOUSEWHEEL && message != WM_RBUTTONDOWN &&
-                       message != WM_RBUTTONUP && message != WM_LBUTTONDOWN && message != WM_LBUTTONUP &&
-                       message != WM_MOUSELEAVE && message != WM_KILLFOCUS)) return false;
-    if(message == WM_MOUSELEAVE) {
-        mouseAnchored = false;
+    if(!realUpdate) return false;
+    switch(message) {
+    case WM_KILLFOCUS:
+    case WM_MOUSELEAVE:
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+    case WM_RBUTTONUP:
+        ResetMouse();
+        if(message == WM_KILLFOCUS || message == WM_MOUSELEAVE) RestoreCursorCount();
+        else UpdateCursor();
+        return false;
+    case WM_SETCURSOR:
+        if(LOWORD(lParam) != HTCLIENT || GetForegroundWindow() != window || !Driving()) return false;
+        UpdateCursor();
+        return true;
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONDBLCLK:
+    case WM_MOUSEMOVE:
+    case WM_MOUSEWHEEL:
+        break;
+    default:
         return false;
     }
-    if(message == WM_KILLFOCUS || GetForegroundWindow() != window || !Driving() || GetTickCount64() - lastSwingmanFrame > 150 ||
-       (GetConfig().vr && panel::BlocksControllers())) {
+
+    if(!(wParam & MK_RBUTTON) || GetForegroundWindow() != window || !Driving() ||
+       GetTickCount64() - lastSwingmanFrame > 150 || PointerBusy()) {
         ResetMouse();
         return false;
     }
-    if(message == WM_MOUSEWHEEL) {
-        wheel += static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
-        return true;
-    }
-    const POINT mouse{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-    const ChaseMouse mode = GetConfig().chaseMouse;
-    const UINT button = mode == ChaseMouse::Left ? MK_LBUTTON : MK_RBUTTON;
-    const bool orbiting = mode == ChaseMouse::Always || (wParam & button) != 0;
-    if(message == WM_MOUSEMOVE && mouseAnchored && orbiting) {
-        mouseX += static_cast<float>(mouse.x - lastMouse.x);
-        mouseY += static_cast<float>(mouse.y - lastMouse.y);
-    }
-    if(!mouseAnchored && orbiting) {
+    // Require a fresh press in Swingman. Entering the window with a button
+    // already held, or moving off an app, must not jump the camera.
+    if(message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK) {
+        ResetMouse();
+        dragging = true;
+        lastMouse = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         TRACKMOUSEEVENT tracking{sizeof tracking, TME_LEAVE, window, 0};
         TrackMouseEvent(&tracking);
+        SetCursor(nullptr);
+    } else if(dragging && message == WM_MOUSEWHEEL) {
+        wheel += static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
+        return true;
+    } else if(dragging && message == WM_MOUSEMOVE) {
+        const POINT mouse{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        mouseX += static_cast<float>(mouse.x - lastMouse.x);
+        mouseY += static_cast<float>(mouse.y - lastMouse.y);
+        lastMouse = mouse;
     }
-    mouseAnchored = orbiting;
-    lastMouse = mouse;
     return false;
 }
 
@@ -189,8 +259,8 @@ void Install() noexcept {
     globals = ForBuild(build::kGlobals);
     if(!game || !globals->gameState) return;
     const Config& config = GetConfig();
-    Log("chase settings: mouse mode %u, mouse %.2fx, stick %.2fx, invert vertical %d, horizontal only %d, max distance %.0f m",
-        unsigned(config.chaseMouse), config.chaseMouseSensitivity, config.chaseStickSensitivity,
+    Log("chase settings: hold right mouse button, mouse %.2fx, stick %.2fx, invert vertical %d, horizontal only %d, max distance %.0f m",
+        config.chaseMouseSensitivity, config.chaseStickSensitivity,
         config.chaseInvertVertical, config.chaseHorizontalOnly, config.chaseMaxDistance);
     drivingBindingReturn = game->drivingCall.at + 8;
     auto* selector = reinterpret_cast<void*>(game->select.at);

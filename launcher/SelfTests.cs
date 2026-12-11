@@ -123,15 +123,22 @@ internal static class SelfTests
     private static void Settings()
     {
         Check(LauncherSettings.Load() == new Choices(), "no settings file gives the defaults");
-        var chase = new ChaseCameraSettings("left", 125, 150, InvertVertical: true, HorizontalOnly: true, MaxDistance: 8);
+        var chase = new ChaseCameraSettings(125, 150, InvertVertical: true, HorizontalOnly: true, MaxDistance: 8);
         LauncherSettings.Save(new Choices(ChaseCamera: chase));
         var chaseEnvironment = new Dictionary<string, string>();
         LauncherSettings.Load().ChaseCamera?.AddTo(chaseEnvironment);
-        Check(LauncherSettings.Load().ChaseCamera == chase && chaseEnvironment.Count == 6 &&
-              chaseEnvironment["RF1VR_CHASE_MOUSE"] == "1" && chaseEnvironment["RF1VR_CHASE_MOUSE_SENS"] == "125" &&
+        Check(LauncherSettings.Load().ChaseCamera == chase && chaseEnvironment.Count == 5 &&
+              !chaseEnvironment.ContainsKey("RF1VR_CHASE_MOUSE") && chaseEnvironment["RF1VR_CHASE_MOUSE_SENS"] == "125" &&
               chaseEnvironment["RF1VR_CHASE_STICK_SENS"] == "150" && chaseEnvironment["RF1VR_CHASE_INVERT_Y"] == "1" &&
               chaseEnvironment["RF1VR_CHASE_HORIZONTAL"] == "1" && chaseEnvironment["RF1VR_CHASE_MAX_M"] == "8",
             "chase camera settings round-trip and reach the renderer in the requested units");
+        foreach (var oldMode in new[] { "left", "always" })
+        {
+            var legacy = new { ChaseCamera = new { MouseMode = oldMode, MouseSensitivity = 175 } };
+            File.WriteAllText(LauncherSettings.SettingsPath, System.Text.Json.JsonSerializer.Serialize(legacy));
+            var old = LauncherSettings.Load().ChaseCamera;
+            Check(old == new ChaseCameraSettings(MouseSensitivity: 175), $"old {oldMode} mode is ignored without losing mouse sensitivity");
+        }
         var saved = new Choices(Runtime: OpenXrRuntimes.SteamVr, RecenterKey: 0x24, Mirrors: 3, AddedInstalls: [@"D:\rF copy"], SelectedInstall: @"D:\rF copy")
             .With(new InstallChoice(@"D:\rF copy", "Player", "SRGrandPrix05.rfm", @"GAMEDATA\VEHICLES\X.VEH", @"GAMEDATA\LOCATIONS\Y.GDB"));
         LauncherSettings.Save(saved);
@@ -597,8 +604,9 @@ internal static class SelfTests
         Find<ComboBox>("VrFilter").SelectedIndex = 2;
         Find<CheckBox>("LiveFilters").Checked = true;
         Check(form.CurrentChoicesForTest().For(game).Video is { DesktopFilter: "natural", VrFilter: "vivid", LiveFilters: true } &&
-            Find<Button>("DesktopDepth").Enabled && Find<Button>("VrDepth").Enabled,
+            Find<Button>("GraphicsProfiles").Enabled && Find<Button>("DesktopDepth").Enabled && Find<Button>("VrDepth").Enabled,
             "Classic saves both filter selections and live switching, with separate depth editors");
+        DepthTests.CheckProfileUi(game,form.CurrentChoicesForTest,form.ApplyGraphicsProfile,(ok,detail) => Check(ok,detail));
         var driveBest = Find<Label>("DriveBest");
         for (var waited = 0; waited < 100 && driveBest.Text.Length == 0; ++waited) { Application.DoEvents(); Thread.Sleep(100); }
         Check(driveBest.Text.Length > 0 && Directory.Exists(ResultsArchive.Folder(game)) == Directory.Exists(ResultsArchive.GameFolder(game)),
@@ -611,6 +619,18 @@ internal static class SelfTests
         Check(raceProfile.Opponents is null ? !opponents.Enabled : opponents.Enabled && opponents.Value == raceProfile.Opponents.Value,
             "the Drive tab shows the profile's race settings");
         Check(form.RaceChangesForTest().Count == 0, "unchanged race settings write nothing");
+        var startClock = Find<ValueSlider>("RaceStartTime");
+        var timeMode = Find<ComboBox>("TimeMode");
+        if (startClock.Enabled && Find<RadioButton>("Start-practice").Checked)
+        {
+            var original = startClock.Value;
+            var mode = timeMode.SelectedIndex;
+            startClock.Value = original == 865 ? 864 : 865;
+            Check(timeMode.SelectedIndex == 0 && form.RaceChangesForTest().Single().Key == "Practice1StartingTime",
+                "the Drive time slider changes the practice start independently");
+            startClock.Value = original;
+            timeMode.SelectedIndex = mode;
+        }
         if (opponents.Enabled)
         {
             var before = opponents.Value;
@@ -1094,9 +1114,24 @@ internal static class SelfTests
     {
         const string car = @"GAMEDATA\VEHICLES\RF3\TEAM +OCTANE\RF302.VEH", track = @"GAMEDATA\LOCATIONS\ORCHARDLAKE\ORCHARD_LAKE_OVAL\ORCHARD_LAKE_OVAL.SCN";
         File.Delete(Ratings.FilePath);
+        ContentTags.Save(car, "#Weekend, weekend Test-car");
+        ContentTags.Save(track, "Weekend");
+        Check(ContentTags.Personal(car.ToLowerInvariant()) == "#weekend #test-car" &&
+              DriveContentPicker.Matches(new Option(car, "Team"), "#OPEN-WHEEL #weekend tea") &&
+              !DriveContentPicker.Matches(new Option(car, "Team"), "#week") &&
+              DriveContentPicker.Matches(new Option(track, "Orchard"), "#oval #weekend") &&
+              ContentTags.BuiltIn(@"GAMEDATA\VEHICLES\OTHER\RF3\CAR.VEH") == "",
+            "personal and stock tags match whole tags, combine with text and stay scoped to their paths");
+        ContentTags.Save(car, "");
+        Check(!ContentTags.Matches(car, "#weekend") && ContentTags.Matches(car, "#formula") &&
+              File.ReadAllText(ContentTags.FilePath).Contains("#weekend"), "clearing car tags preserves built-ins and other entries");
+        ContentTags.Save(track, "");
         Check(Ratings.Get(car, false) == 0 && Ratings.Get(null, false) == 0, "nothing is rated at first");
         Ratings.Set(car, false, 4);
         Ratings.Set(track, true, 2);
+        Check(Ratings.Filter(5, false)(car) && !Ratings.Filter(4, false)(car) && Ratings.Filter(3, true)(track) &&
+              !Ratings.Filter(1, true)(track) && Ratings.Filter(1, true)("unrated.scn") && Ratings.Filter(0, true)(track),
+            "rating filters match the exact rating, unrated or all");
         Check(Ratings.Get(car.ToLowerInvariant(), false) == 4 && Ratings.Get(car, true) == 0 && Ratings.Get(track, true) == 2 &&
               File.ReadAllText(Ratings.FilePath).Contains("RF302.VEH", StringComparison.OrdinalIgnoreCase),
             "a car's and a track's ratings are saved apart, whatever the case of their path");

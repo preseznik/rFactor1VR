@@ -211,8 +211,8 @@ internal sealed class DrivingControlsForm : LauncherForm
     private void DrawHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
     {
         if (!Application.IsDarkModeEnabled || e.Header is null) { e.DrawDefault = true; return; }
-        using (var back = new SolidBrush(Color.FromArgb(25, 25, 25))) e.Graphics.FillRectangle(back, e.Bounds);
-        using (var line = new Pen(Color.FromArgb(99, 99, 99))) e.Graphics.DrawLine(line, e.Bounds.Right - 1, e.Bounds.Top, e.Bounds.Right - 1, e.Bounds.Bottom - 1);
+        using (var back = new SolidBrush(LauncherAppearance.Modern ? LauncherAppearance.Surface : Color.FromArgb(25, 25, 25))) e.Graphics.FillRectangle(back, e.Bounds);
+        using (var line = new Pen(LauncherAppearance.Modern ? LauncherAppearance.Line : Color.FromArgb(99, 99, 99))) e.Graphics.DrawLine(line, e.Bounds.Right - 1, e.Bounds.Top, e.Bounds.Right - 1, e.Bounds.Bottom - 1);
         TextRenderer.DrawText(e.Graphics, e.Header.Text, rows.Font, Rectangle.FromLTRB(e.Bounds.Left + 6, e.Bounds.Top, e.Bounds.Right - 4, e.Bounds.Bottom), rows.ForeColor,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }

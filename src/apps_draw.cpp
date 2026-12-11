@@ -27,14 +27,14 @@ bool Paint(const Card& card) {
         GdiplusStartupInput input;
         if(GdiplusStartup(&token, &input, nullptr) != Ok) return false;
     }
-    Bitmap bitmap(Width, card.height, Width*4, PixelFormat32bppPARGB, picture.pixels);
+    Bitmap bitmap(card.width, card.height, TextureWidth*4, PixelFormat32bppPARGB, picture.pixels);
     Graphics g(&bitmap);
     if(g.GetLastStatus() != Ok) return false;
     g.Clear(Color(245, 15, 23, 35));
     g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
     SolidBrush accent(Color(55, 180, 255)), text(Color(247, 251, 255)), muted(Color(164, 199, 222));
     SolidBrush normal(Color(36, 51, 70)), active(Color(12, 107, 179)), hover(Color(41, 131, 197));
-    g.FillRectangle(&accent, 0, 0, Width, 3);
+    g.FillRectangle(&accent, 0, 0, card.width, 3);
     Font regular(L"Segoe UI", 16.f, FontStyleRegular, UnitPixel);
     Font bold(L"Segoe UI", 16.f, FontStyleBold, UnitPixel);
     Font hintFont(L"Segoe UI", 14.f, FontStyleRegular, UnitPixel);
@@ -44,6 +44,14 @@ bool Paint(const Card& card) {
     format.SetTrimming(StringTrimmingEllipsisCharacter);
     for(const auto& item : card.items) {
         const bool button = item.style >= Style::Button;
+        if(item.style == Style::BarGraph || item.style == Style::Rail) {
+            g.FillRectangle(item.style == Style::Rail ? &hover : &accent,item.x,item.y,item.width,item.height);
+            continue;
+        }
+        if(item.style == Style::Thumb) {
+            g.FillEllipse(&text,item.x,item.y,item.width,item.height);
+            continue;
+        }
         const bool hint = item.style == Style::Caption;
         if(button) g.FillRectangle(item.style == Style::Hover ? &hover : item.style == Style::Active ? &active : &normal,
                                    item.x, item.y, item.width, item.height);
@@ -51,7 +59,9 @@ bool Paint(const Card& card) {
         const RectF r(float(item.x+4), float(item.y), float(item.width-8), float(item.height));
         g.DrawString(item.label.c_str(), -1, hint ? &hintFont : button ? &bold : &regular, r, &format, hint ? &muted : &text);
     }
-    if(card.mouseX == 0 || card.mouseX == Width-5 || card.mouseY == 0 || card.mouseY == card.height-5) {
+    // Windows supplies the desktop pointer. The OpenXR panel needs its own.
+    if(!GetConfig().vr) return true;
+    if(card.mouseX == 0 || card.mouseX == card.width-5 || card.mouseY == 0 || card.mouseY == card.height-5) {
         g.FillEllipse(&accent,card.mouseX-3,card.mouseY-3,11,11);
     } else {
         const int x = card.mouseX, y = card.mouseY;
@@ -81,6 +91,7 @@ void Update(Card&& card, RECT destination) {
     position = destination;
     if(picture.height && previous == card) return;
     if(!Paint(card)) { Hide(); return; }
+    picture.width = card.width;
     picture.height = card.height;
     ++picture.version;
     previous = std::move(card);
@@ -132,18 +143,18 @@ void Draw(IDirect3DDevice9* device) noexcept {
         }
     }
     if(!Current()) return;
-    if(!texture && FAILED(device->CreateTexture(Width,Height,1,D3DUSAGE_DYNAMIC,D3DFMT_A8R8G8B8,
+    if(!texture && FAILED(device->CreateTexture(TextureWidth,Height,1,D3DUSAGE_DYNAMIC,D3DFMT_A8R8G8B8,
                                                  D3DPOOL_DEFAULT,&texture,nullptr))) return;
     if(uploaded != picture.version) {
         D3DLOCKED_RECT lock{};
         if(FAILED(texture->LockRect(0,&lock,nullptr,D3DLOCK_DISCARD))) return;
         for(int y = 0; y < picture.height; ++y)
-            memcpy(static_cast<BYTE*>(lock.pBits)+y*lock.Pitch,picture.pixels+y*Width*4,Width*4);
+            memcpy(static_cast<BYTE*>(lock.pBits)+y*lock.Pitch,picture.pixels+y*TextureWidth*4,picture.width*4);
         texture->UnlockRect(0);
         uploaded = picture.version;
     }
-    const RECT source{0,0,Width,picture.height};
-    vr::DrawDesktopMirror(device,back.Get(),d,texture.Get(),Width,Height,source,state,&position);
+    const RECT source{0,0,picture.width,picture.height};
+    vr::DrawDesktopMirror(device,back.Get(),d,texture.Get(),TextureWidth,Height,source,state,&position);
 }
 
 void OnReset() noexcept {

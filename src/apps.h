@@ -13,8 +13,8 @@ void Draw(IDirect3DDevice9* device) noexcept;
 void OnReset() noexcept;
 
 // The same premultiplied picture is used by the game window and the OpenXR panel.
-constexpr int Width = 460, Height = 438, Bar = 62;
-enum class Style { Caption, Text, Button, Active, Hover };
+constexpr int Width = 460, Height = 438, Bar = 62, Side = 128, TextureWidth = Width + Side;
+enum class Style { Caption, Text, BarGraph, Rail, Thumb, Button, Active, Hover };
 struct Item {
     int x, y, width, height;
     std::wstring label;
@@ -22,14 +22,14 @@ struct Item {
     bool operator==(const Item&) const = default;
 };
 struct Card {
-    int height{}, mouseX{}, mouseY{};
+    int width{}, height{}, mouseX{}, mouseY{};
     std::vector<Item> items;
     bool operator==(const Card&) const = default;
 };
 struct Picture {
     unsigned version{};
-    int height{};
-    BYTE pixels[Width * Height * 4]{};
+    int width{}, height{};
+    BYTE pixels[TextureWidth * Height * 4]{};
 };
 const Picture* Current() noexcept;
 void Update(Card&& card, RECT destination);

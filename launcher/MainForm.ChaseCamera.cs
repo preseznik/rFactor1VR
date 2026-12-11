@@ -2,7 +2,6 @@ namespace RFactor1VR;
 
 internal sealed partial class MainForm
 {
-    private readonly ComboBox chaseMouseMode = Combo("ChaseMouseMode");
     private readonly NumericUpDown chaseMouseSensitivity = Number("ChaseMouseSensitivity", ChaseCameraSettings.MinSensitivity, ChaseCameraSettings.MaxSensitivity);
     private readonly NumericUpDown chaseStickSensitivity = Number("ChaseStickSensitivity", ChaseCameraSettings.MinSensitivity, ChaseCameraSettings.MaxSensitivity);
     private readonly CheckBox chaseInvertVertical = Check("ChaseInvertVertical", "Invert vertical for mouse and right stick");
@@ -12,8 +11,7 @@ internal sealed partial class MainForm
     private void BuildChaseCameraControls(Control page)
     {
         Section(page, "Chase camera");
-        chaseMouseMode.Items.AddRange([new Option("right", "Hold right mouse button"), new Option("left", "Hold left mouse button"), new Option("always", "Always on")]);
-        Field(page, "Mouse look", chaseMouseMode);
+        page.Controls.Add(Hint("Hold the right mouse button to orbit or scroll to zoom. Release it to show the pointer."));
         Field(page, "Mouse sensitivity (%)", chaseMouseSensitivity);
         Field(page, "Right-stick sensitivity (%)", chaseStickSensitivity);
         Field(page, "Maximum zoom out (m)", chaseMaxDistance);
@@ -26,7 +24,6 @@ internal sealed partial class MainForm
     private void LoadChaseCameraControls()
     {
         var camera = (choices.ChaseCamera ?? new ChaseCameraSettings()).Normalized();
-        SelectValue(chaseMouseMode, camera.MouseMode);
         chaseMouseSensitivity.Value = camera.MouseSensitivity;
         chaseStickSensitivity.Value = camera.StickSensitivity;
         chaseInvertVertical.Checked = camera.InvertVertical;
@@ -34,6 +31,6 @@ internal sealed partial class MainForm
         chaseMaxDistance.Value = camera.MaxDistance;
     }
 
-    private ChaseCameraSettings ChaseCameraChoice => new(Selected(chaseMouseMode) ?? "right", (int)chaseMouseSensitivity.Value,
+    private ChaseCameraSettings ChaseCameraChoice => new((int)chaseMouseSensitivity.Value,
         (int)chaseStickSensitivity.Value, chaseInvertVertical.Checked, chaseHorizontalOnly.Checked, (int)chaseMaxDistance.Value);
 }

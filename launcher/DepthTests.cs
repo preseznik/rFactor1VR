@@ -68,18 +68,25 @@ internal static class DepthTests
             "Enhanced materials take priority over soft lighting and allow desktop HDR");
         env.Clear();
         DepthSettings.Apply(enhanced, true, env);
-        check(env.Count == 1 && env["RF1VR_MATERIALS"] == "20,45,70,100", "VR never enables desktop HDR");
+        check(env.Count == 2 && env["RF1VR_MATERIALS"] == "20,45,70,100" && env["RF1VR_SCENE_HDR"] == "1",
+            "VR enables scene HDR with its own materials");
         env.Clear();
         DepthSettings.Apply(enhanced with { Samples = 4 }, false, env);
-        check(env.Count == 1 && env.ContainsKey("RF1VR_MATERIALS") &&
-            DepthSettings.Summary(material, material, true).Contains("HDR paused") &&
-            DepthSettings.Summary(material, material, false).EndsWith("VR — materials"),
-            "MSAA keeps enhanced materials and pauses desktop HDR");
+        check(env.Count == 2 && env.ContainsKey("RF1VR_MATERIALS") && env["RF1VR_SCENE_HDR"] == "1" &&
+            DepthSettings.Summary(material, material) == "Desktop — materials + HDR      VR — materials + HDR",
+            "MSAA preserves HDR and both modes report their own HDR setting");
+        env.Clear();
+        DepthSettings.Apply(new(DesktopDepth: material with { SceneHdr = false, Emissive = 70, HdrBloom = 45 }), false, env);
+        check(env.Count == 1 && env.ContainsKey("RF1VR_MATERIALS"), "HDR controls stay inactive in SDR");
+        env.Clear();
+        DepthSettings.Apply(new(VrDepth: material with { Emissive = 112 }), true, env);
+        check(env["RF1VR_EMISSIVE"] == "100" && (material with { Emissive = -10 }).Normalized().Emissive == 0,
+            "Emissive lighting stays within its slider bounds");
         env.Clear();
         DepthSettings.Apply(new(DesktopDepth: material with { Asphalt = -1, Paint = 101, Reflections = -5, Sunlight = 999 }), false, env);
         check(env["RF1VR_MATERIALS"] == "0,100,0,100", "Renderer gets bounded material values");
         var rain = material with { WetRoad = 72, SceneReflections = 81, Headlights = 45, NightLighting = 23, FollowHeadlights = true };
-        var roadVideo = new VideoSettings(DesktopDepth: rain, VrDepth: rain with { WetRoad = 34, Headlights = 0 });
+        var roadVideo = new VideoSettings(DesktopDepth: rain, VrDepth: rain with { WetRoad = 34, Headlights = 0, SceneHdr = false });
         check(JsonSerializer.Deserialize<VideoSettings>(JsonSerializer.Serialize(roadVideo)) == roadVideo,
             "Reflection, road and night settings round-trip separately for desktop and VR");
         env.Clear();
@@ -107,9 +114,9 @@ internal static class DepthTests
             DepthSettings.Apply(roadVideo,false,env);
             check(env.Count == 1, "Driving effects bypass " + key);
         }
-        var sky = material with { Weather = 4, Scattering = 65, DetailedShadows = true, ShadowSoftness = 60, HdrBloom = 45,
+        var sky = material with { Weather = 4, Scattering = 65, DetailedShadows = true, ShadowSoftness = 60, HdrBloom = 45, Emissive = 73,
             LayeredSky = true, CloudShadows = 80, SkyReflections = 70, RoadGrain = 55, MetallicPaint = 40 };
-        var skyVideo = new VideoSettings(DesktopDepth: sky, VrDepth: sky with { Weather = 2, SkyReflections = 35 });
+        var skyVideo = new VideoSettings(DesktopDepth: sky, VrDepth: sky with { Weather = 2, SkyReflections = 35, Emissive = 21, HdrBloom = 16 });
         check(JsonSerializer.Deserialize<VideoSettings>(JsonSerializer.Serialize(skyVideo)) == skyVideo,
             "Sky, scattering, shadow softness and bloom round-trip per mode");
         env.Clear();
@@ -123,8 +130,8 @@ internal static class DepthTests
         env.Clear();
         DepthSettings.Apply(skyVideo, true, env);
         check(env["RF1VR_WEATHER"] == "2" && env["RF1VR_SKY_REFLECTIONS"] == "35" &&
-            !env.ContainsKey("RF1VR_HDR_BLOOM") && !env.ContainsKey("RF1VR_SCENE_HDR"),
-            "Stereo uses its own sky without desktop bloom");
+            env["RF1VR_HDR_BLOOM"] == "16" && env["RF1VR_SCENE_HDR"] == "1" && env["RF1VR_EMISSIVE"] == "21",
+            "Stereo uses its own sky, bloom and emissive settings");
         env.Clear();
         env["RF1VR_SKY_REFLECTIONS"] = "12";
         DepthSettings.Apply(new(DesktopDepth: sky with { Weather = 1 }), false, env);
@@ -143,13 +150,27 @@ internal static class DepthTests
             "Moving shadows can run alone and inactive material options are omitted");
         env.Clear();
         DepthSettings.Apply(skyVideo with { Samples = 4 }, false, env);
-        check(!env.ContainsKey("RF1VR_HDR_BLOOM") && env["RF1VR_SHADOW_SOFTNESS"] == "60",
-            "MSAA pauses HDR bloom independently of softened shadows");
+        check(env["RF1VR_HDR_BLOOM"] == "45" && env["RF1VR_SHADOW_SOFTNESS"] == "60" && env["RF1VR_EMISSIVE"] == "73",
+            "MSAA keeps bloom, emissive materials and softened shadows");
         env.Clear();
         DepthSettings.Apply(new(DesktopDepth: new(Weather: 99, Scattering: 45, HdrBloom: 80, ShadowSoftness: 56)), false, env);
         check(env.Count == 0 && (sky with { Weather = -2, Scattering = -1, HdrBloom = -1, ShadowSoftness = 112 }).Normalized()
             == (sky with { Weather = 0, Scattering = 0, HdrBloom = 0, ShadowSoftness = 100 }),
             "Unknown weather is off, strengths are bounded and inactive sliders stay dormant");
+        var timed = skyVideo with { DesktopDepth = sky with { VisualTime = 0 }, VrDepth = vr with { Weather = 2, VisualTime = 1439 } };
+        env.Clear();
+        DepthSettings.Apply(timed,false,env);
+        check(env["RF1VR_VISUAL_TIME"] == "0", "Midnight is a valid visual time");
+        env.Clear();
+        DepthSettings.Apply(timed,true,env);
+        check(env["RF1VR_VISUAL_TIME"] == "1439", "VR has a separate visual time");
+        foreach (var inactive in new[] { sky, sky with { VisualTime = 1440 }, sky with { Weather = 0, VisualTime = 60 } })
+        {
+            env.Clear();
+            DepthSettings.Apply(new(DesktopDepth: inactive),false,env);
+            check(!env.ContainsKey("RF1VR_VISUAL_TIME"), "Original, automatic and invalid times follow the race");
+        }
+        TestGraphicsProfiles(timed,output,check);
         using var desktopEditor = new MainForm.DepthEditor(false, sky)
         {
             ShowInactive = true, StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000)
@@ -166,6 +187,16 @@ internal static class DepthTests
             desktopEditor.DrawToBitmap(screenshot, new Rectangle(Point.Empty, desktopEditor.Size));
             screenshot.Save(Path.Combine(output, "materials.png"), System.Drawing.Imaging.ImageFormat.Png);
         }
+        var time = Desktop<ValueSlider>("VisualTime");
+        var follow = Desktop<CheckBox>("FollowRaceTime");
+        check(time.Enabled && follow.Checked, "Visual time follows the race by default");
+        time.Track.Value = 1439;
+        check(!follow.Checked && desktopEditor.Settings.VisualTime == 1439 && Desktop<Label>("VisualTimeValue").Text == "23:59",
+            "Moving the time slider displays hours and minutes and overrides the race");
+        time.Track.Value = 0;
+        check(desktopEditor.Settings.VisualTime == 0, "The slider reaches midnight");
+        follow.Checked = true;
+        check(desktopEditor.Settings.VisualTime == -1, "Follow race time removes the fixed time");
         Desktop<ComboBox>("VisualWeather").SelectedIndex = 1;
         check(Desktop<CheckBox>("LayeredSky").Enabled && !Desktop<ValueSlider>("CloudShadows").Enabled &&
             Desktop<ValueSlider>("SkyReflections").Enabled && Desktop<ValueSlider>("CloudShadows").Value == 80,
@@ -174,7 +205,7 @@ internal static class DepthTests
         check(Desktop<ValueSlider>("WetRoad").Enabled && Desktop<ValueSlider>("SceneReflections").Enabled,
             "Scene reflections and wet roads work with the original sky");
         Desktop<CheckBox>("DetailedShadows").Checked = false;
-        check(!Desktop<ValueSlider>("Scattering").Enabled && !Desktop<ValueSlider>("ShadowSoftness").Enabled &&
+        check(!time.Enabled && !follow.Enabled && !Desktop<ValueSlider>("Scattering").Enabled && !Desktop<ValueSlider>("ShadowSoftness").Enabled &&
             !Desktop<CheckBox>("LayeredSky").Enabled && !Desktop<ValueSlider>("SkyReflections").Enabled &&
             Desktop<ValueSlider>("RoadGrain").Enabled && Desktop<ValueSlider>("MetallicPaint").Enabled,
             "Weather and shadow controls follow their parent settings");
@@ -186,7 +217,7 @@ internal static class DepthTests
         env.Clear();
         DepthSettings.Apply(new(DesktopDepth: desktopEditor.Settings), false, env);
         check(desktopEditor.Settings == (sky with { Paint = 80, EnhancedMaterials = false, Weather = 0, DetailedShadows = false }) &&
-            !Desktop<ValueSlider>("HdrBloom").Enabled &&
+            !Desktop<ValueSlider>("HdrBloom").Enabled && !Desktop<ValueSlider>("Emissive").Enabled &&
             !Desktop<CheckBox>("SceneHdr").Enabled && !Desktop<ValueSlider>("Paint").Enabled &&
             env.Count == 1 && env["RF1VR_SOFT_LIGHTING"] == "1", "Turning materials off restores soft lighting and retains slider values");
         desktopEditor.Close();
@@ -230,11 +261,83 @@ internal static class DepthTests
         check(editor.Settings is { LayeredSky: true, CloudShadows: 48, SkyReflections: 64, RoadGrain: 59, MetallicPaint: 73 },
             "VR editor saves weather and material changes independently");
         check(Find<ValueSlider>("Asphalt").Enabled && Find<ValueSlider>("Scattering").Enabled &&
-            editor.Controls.Find("SceneHdr", true).Length == 0 && editor.Controls.Find("HdrBloom", true).Length == 0,
-            "VR offers the material controls without desktop HDR");
+            Find<CheckBox>("SceneHdr").Enabled && !Find<ValueSlider>("HdrBloom").Enabled && !Find<ValueSlider>("Emissive").Enabled,
+            "VR keeps bloom and emissive lighting off until HDR is checked");
+        Find<CheckBox>("SceneHdr").Checked = true;
+        Find<ValueSlider>("Emissive").Value = 82;
+        check(Find<ValueSlider>("HdrBloom").Enabled && Find<ValueSlider>("Emissive").Enabled &&
+            editor.Settings is { SceneHdr: true, Emissive: 82 }, "VR saves its own HDR settings");
         check(!Find<ValueSlider>("HazeStart").Enabled && editor.Settings.Density == 65,
             "Disabling haze retains the chosen amount");
         Find<Button>("ResetDepth").PerformClick();
         check(editor.Settings == new DepthSettings(), "Reset turns all scene effects off");
+    }
+
+    private static void TestGraphicsProfiles(VideoSettings timed, string output, Action<bool, string> check)
+    {
+        var look = Filters.Import(Filters.Load("natural") with { Twilight = 27 });
+        var source = timed with { Width = 1920, Height = 1080, Samples = 4, DesktopFilter = look.Id, VrFilter = "vivid",
+            LiveFilters = true, Neural = new("source-runtime","source-hash",true,true,Strength: 87) };
+        var settings = new Choices(Apps: true, AppsEdge: 2, VrResolutionPercent: 115, CockpitNearCm: 3, Mirrors: 2);
+        using var dialog = new MainForm.GraphicsProfiles(source,settings)
+        {
+            ShowInactive = true, StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000)
+        };
+        dialog.Show();
+        dialog.SaveProfile("Night race");
+        Application.DoEvents();
+        using (var shot = new Bitmap(dialog.Width, dialog.Height))
+        {
+            dialog.DrawToBitmap(shot, new Rectangle(Point.Empty, dialog.Size));
+            shot.Save(Path.Combine(output, "graphics-profiles.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        ((Button)dialog.Controls.Find("LoadGraphicsProfile",true).Single()).PerformClick();
+        var saved = dialog.Selected;
+        check(dialog.DialogResult == DialogResult.OK && dialog.Restored == source &&
+            saved is { EyeScale: 115, NearCm: 3, Mirrors: 2, Apps: true, AppsEdge: 2 } &&
+            saved.Video.Neural is { Folder: null, Sha256: null, AllowUnverified: false },
+            "The graphics profile dialog restores both modes, VR and Apps without storing DLL approval");
+        dialog.Close();
+        var current = new VideoSettings(Neural: new("local","local-hash"), Language: "LOCAL.DIC");
+        var restored = saved.Restore(current);
+        check(restored.Neural is { Folder: "local", Sha256: "local-hash", AllowUnverified: false, Strength: 87, Live: true }
+            && restored.Language == current.Language, "Loading keeps local DLSS trust and language");
+        bool blocked = false;
+        try { saved.Restore(new()); } catch (IOException) { blocked = true; }
+        check(blocked, "A live profile needs a configured local runtime");
+        Filters.Save(look with { Twilight = 35 });
+        var recovered = saved.Restore(current);
+        check(recovered.DesktopFilter != look.Id && Filters.Load(look.Id).Twilight == 35 &&
+            Filters.Load(recovered.DesktopFilter).Twilight == 27 && saved.Restore(current) == recovered,
+            "An edited custom filter is recovered once without overwriting newer edits");
+        Filters.Delete(look.Id);
+        Filters.Delete(recovered.DesktopFilter);
+        var fresh = saved.Restore(current);
+        check(Filters.Load(fresh.DesktopFilter).Twilight == 27, "Deleted custom filters are recoverable");
+        Filters.Delete(fresh.DesktopFilter);
+        GraphicsProfile.Capture("NIGHT RACE",timed,settings).Save();
+        var bad = Path.Combine(LauncherSettings.DataDirectory,"graphics-profiles","bad.json");
+        File.WriteAllText(bad,"{");
+        var library = GraphicsProfile.Library(out int skipped);
+        check(skipped == 1 && library.Single().Video == timed, "Updating ignores case and malformed profiles are skipped");
+        File.Delete(bad);
+        saved.Delete();
+        check(!GraphicsProfile.Exists(saved.Name), "Deleting removes only the selected graphics profile");
+    }
+
+    internal static void CheckProfileUi(string game, Func<Choices> read, Action<GraphicsProfile, VideoSettings> apply,
+        Action<bool, string> check)
+    {
+        var original = read();
+        var video = original.For(game).Video!;
+        var profile = GraphicsProfile.Capture("Morning", video with { DesktopDepth = new(Weather: 2, VisualTime: 375),
+            VrDepth = new(EnhancedMaterials: true, Paint: 55), VrFilter = "original" },
+            original with { Apps = true, AppsEdge = 3, VrResolutionPercent = 90, Mirrors = 3, CockpitNearCm = 4 });
+        apply(profile,profile.Restore(video));
+        var loaded = read();
+        check(loaded is { Apps: true, AppsEdge: 3, VrResolutionPercent: 90, Mirrors: 3, CockpitNearCm: 4 } &&
+            loaded.For(game).Video == profile.Video && loaded.Start == original.Start,
+            "Loading graphics updates the Video, VR and Apps controls independently of the drive setup");
+        apply(GraphicsProfile.Capture("Before",video,original),video);
     }
 }

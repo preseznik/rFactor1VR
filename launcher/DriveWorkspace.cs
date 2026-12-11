@@ -153,15 +153,22 @@ internal sealed class DriveContentPicker : LauncherForm
     private readonly ListBox results = new() { Name = "ContentResults", Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true };
     private readonly Button select = new() { Text = "Select", Name = "SelectContent", DialogResult = DialogResult.OK, AutoSize = true };
     private readonly Option[] items;
+    private readonly bool isTrack;
+    private readonly ComboBox rating = new() { Name = "ContentRatingFilter", AccessibleName = "Filter by exact rating", DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly TextBox tags = new() { Name = "ContentTags", AccessibleName = "Your tags", PlaceholderText = "Your #tags", Dock = DockStyle.Fill, MaxLength = 1600 };
+    private readonly Label builtIn = new() { AutoSize = true, UseMnemonic = false };
     private readonly Func<string, string>? searchText;
 
     // searchText: more words to find an item by (DriveContent.SearchText), besides its name and value.
-    public DriveContentPicker(string title, Option[] items, string? current, Func<string, string>? searchText = null)
+    public DriveContentPicker(string title, Option[] items, string? current, Func<string, string>? searchText = null, bool isTrack = false)
     {
         this.items = items;
+        this.isTrack = isTrack;
+        rating.Items.AddRange(Ratings.Filters);
+        rating.SelectedIndex = 0;
         this.searchText = searchText;
         Text = "Browse " + title;
-        search.PlaceholderText = "Search " + title;
+        search.PlaceholderText = "Search " + title + " or #tags";
         results.AccessibleName = title;
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -173,21 +180,48 @@ internal sealed class DriveContentPicker : LauncherForm
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
         actions.Controls.AddRange([select, cancel]);
-        var layout = new TableLayoutPanel { ColumnCount = 1, RowCount = 3, Dock = DockStyle.Fill, Padding = new Padding(14) };
+        var layout = new TableLayoutPanel { ColumnCount = 2, RowCount = 5, Dock = DockStyle.Fill, Padding = new Padding(14) };
+        layout.ColumnStyles.Add(new(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Percent, 100));
+        layout.RowStyles.Add(new(SizeType.AutoSize));
+        layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.AutoSize));
         search.Margin = new Padding(0, 0, 0, 9);
         results.Margin = new Padding(0, 0, 0, 10);
         layout.Controls.Add(search, 0, 0);
+        layout.Controls.Add(rating, 1, 0);
         layout.Controls.Add(results, 0, 1);
-        layout.Controls.Add(actions, 0, 2);
+        layout.SetColumnSpan(results, 2);
+        layout.Controls.Add(builtIn, 0, 2);
+        layout.SetColumnSpan(builtIn, 2);
+        layout.Controls.Add(tags, 0, 3);
+        var save = new Button { Name = "SaveTags", Text = "Save tags", AutoSize = true };
+        layout.Controls.Add(save, 1, 3);
+        layout.Controls.Add(actions, 0, 4);
+        layout.SetColumnSpan(actions, 2);
+        rating.SelectedIndexChanged += (_, _) => Filter(Selection);
+        save.Click += (_, _) =>
+        {
+            if (Selection is not { } path) return;
+            try { ContentTags.Save(path, tags.Text); Filter(path); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
+            {
+                MessageBox.Show(this, error.Message, "Could not save tags", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
         Controls.Add(layout);
         AcceptButton = select;
         CancelButton = cancel;
         search.TextChanged += (_, _) => Filter(Selection);
         results.DoubleClick += (_, _) => { if (Selection is not null) DialogResult = DialogResult.OK; };
-        results.SelectedIndexChanged += (_, _) => select.Enabled = Selection is not null;
+        results.SelectedIndexChanged += (_, _) =>
+        {
+            select.Enabled = save.Enabled = tags.Enabled = Selection is not null;
+            builtIn.Text = Selection is { } path ? ContentTags.BuiltIn(path) : "";
+            tags.Text = Selection is { } value ? ContentTags.Personal(value) : "";
+        };
         Filter(current);
         ActiveControl = search;
     }
@@ -202,7 +236,8 @@ internal sealed class DriveContentPicker : LauncherForm
         try
         {
             results.Items.Clear();
-            results.Items.AddRange(items.Where(item => Matches(item, search.Text, searchText?.Invoke(item.Value) ?? "")).ToArray());
+            var include = Ratings.Filter(rating.SelectedIndex, isTrack);
+            results.Items.AddRange(items.Where(item => include(item.Value) && Matches(item, search.Text, searchText?.Invoke(item.Value) ?? "")).ToArray());
             var selected = items.FirstOrDefault(item => item.Value.Equals(current, StringComparison.OrdinalIgnoreCase));
             if (selected is not null) results.SelectedItem = selected;
             if (results.SelectedIndex < 0 && results.Items.Count > 0) results.SelectedIndex = 0;

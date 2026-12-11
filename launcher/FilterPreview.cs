@@ -51,6 +51,34 @@ internal sealed class FilterPreview : IDisposable
         float cx = .5f + Math.Clamp(v.MeterX/100f,(w-1)*.5f,(1-w)*.5f);
         float cy = .5f + Math.Clamp(v.MeterY/100f,(h-1)*.5f,(1-h)*.5f);
         float meanLog = 0, highlights = 0;
+        // Stills retain the exposure window and percentile trims but have no near/sky mask.
+        if (v.Histogram != 0)
+        {
+            Span<float> bins = stackalloc float[256];
+            bins.Clear();
+            float total = 0;
+            for (int y=0; y<32; y++)
+                for (int x=0; x<64; x++)
+                {
+                    float u=(x+.5f)/64, t=(y+.5f)/32;
+                    float dx=Math.Abs((u-cx)/w), dy=Math.Abs((t-cy)/h);
+                    if (dx>.5f || dy>.5f) continue;
+                    float weight = 1+v.Centre/100f*(dx<.25f && dy<.25f ? 2.4f : -.8f);
+                    int bin = (int)Math.Clamp(Vector3.Dot(source[(int)(t*height)*width+(int)(u*width)],Luma)*255+.5f,0,255);
+                    bins[bin]+=weight;
+                    total+=weight;
+                }
+            float first=total*v.TrimLow/100, last=total*(1-v.TrimHigh/100f), n=0;
+            for (int i=0; i<256; i++)
+            {
+                float end=n+bins[i];
+                float weight=Math.Max(0,Math.Min(last,end)-Math.Max(first,n))/(last-first);
+                n=end;
+                meanLog+=MathF.Log2(Math.Max(.0625f,i/255f))*weight;
+                highlights+=Math.Clamp((i/255f-.72f)*4,0,1)*weight;
+            }
+        }
+        else
         for (int y = 0; y < 16; ++y)
             for (int x = 0; x < 16; ++x)
             {
@@ -97,7 +125,7 @@ internal sealed class FilterPreview : IDisposable
         }
         Pass(bright, blur, v.Spread / 100f, 0);
         Pass(blur, bright, 0, v.Spread / 100f);
-        if (v.Halo > 0)
+        if (v.Halo + v.Diffusion + v.Halation > 0)
         {
             Pass(bright, blur, v.Spread * .03f, 0);
             Pass(blur, wide, 0, v.Spread * .03f);
@@ -112,7 +140,7 @@ internal sealed class FilterPreview : IDisposable
         var taps = new Vector3[v.Star == 0 ? 0 : v.StarBlades*5];
         for (int i=0; i<taps.Length; ++i)
         {
-            var (sin,cos) = MathF.SinCos(MathF.Tau*(i/5)/v.StarBlades);
+            var (sin,cos) = MathF.SinCos(v.Rotation*MathF.PI/180+MathF.Tau*(i/5)/v.StarBlades);
             int k = i%5+1;
             float step = (.005f+.047f*v.StarLength/100)*k*.2f;
             taps[i] = new(cos*step*smallWidth/aspect,sin*step*smallHeight,(6-k)/15f*v.Star*.018f/v.StarBlades);
@@ -129,7 +157,18 @@ internal sealed class FilterPreview : IDisposable
                 float dx = u-.5f, dy = t-.5f;
                 Vector3 Tap(float px, float py) => Sample(bright,smallWidth,smallHeight,px,py);
                 Vector3 flare = default;
-                foreach (var tap in taps) flare += Tap(x+tap.X,y+tap.Y)*tap.Z;
+                foreach (var tap in taps)
+                {
+                    float a=x+tap.X, b=y+tap.Y, soft=.0009f*v.Softness, spread=.001f*v.Dispersion;
+                    var star=Tap(a,b);
+                    if (soft>0) star=star*.5f+(Tap(a-soft*tap.Y,b+soft*tap.X)+Tap(a+soft*tap.Y,b-soft*tap.X))*.25f;
+                    if (spread>0)
+                    {
+                        star.X=Tap(a+spread*tap.X,b+spread*tap.Y).X;
+                        star.Z=Tap(a-spread*tap.X,b-spread*tap.Y).Z;
+                    }
+                    flare+=star*tap.Z;
+                }
                 if (v.Ghost > 0)
                 {
                     Vector3 Ghost(float scale) => Tap((.5f-dx*scale)*smallWidth-.5f,(.5f-dy*scale)*smallHeight-.5f);
@@ -145,11 +184,12 @@ internal sealed class FilterPreview : IDisposable
                 }
                 if (dirt != null) flare += bright[i] * (dirt[(int)(t*128)*128+(int)(u*128)]*v.Dirt/25500f);
                 var light = Vector3.Min(Vector3.One,flare) + bright[i]*(v.Bloom/100f);
-                if (v.Halo > 0) light += wide[i]*(v.Halo/100f);
+                if (v.Halo+v.Diffusion>0) light += wide[i]*((v.Halo+.55f*v.Diffusion)/100);
+                if (v.Halation>0) light += Vector3.Max(Vector3.Zero,wide[i]-reduced[i])*new Vector3(1,.21f,.045f)*(v.Halation/100f);
                 if (v.Glare > 0)
                 {
                     Vector3 Pair(float n) => Tap(x-n*glareStep,y)+Tap(x+n*glareStep,y);
-                    light += v.Glare/100f * (.32f*Pair(1)+.13f*Pair(2)+.05f*Pair(4));
+                    light += Vector3.Lerp(Vector3.One,new(.45f,.76f,1.55f),v.Anamorphic/100f)*v.Glare/100f * (.32f*Pair(1)+.13f*Pair(2)+.05f*Pair(4));
                 }
                 blur[i] = light * warmth;
             }
@@ -209,7 +249,7 @@ internal sealed class FilterPreview : IDisposable
         v.Validate();
         float adjustment = v.Auto ? Meter(v) : 0;
         float ev = v.Bias/100f + adjustment;
-        bool glow = v.Bloom + v.Glare + v.Halo + v.Star + v.Ghost + v.Ring + v.Dirt > 0;
+        bool glow = v.Bloom + v.Glare + v.Halo + v.Star + v.Ghost + v.Ring + v.Dirt + v.Diffusion + v.Halation > 0;
         if (glow) { Bloom(v,ev); Lens(v,dirtMap); }
         var grade = v.NeedsGrade || lut != null ? new FilterGrade(v, lut) : null;
         float Adapt(int factor) => Math.Clamp(1+factor*adjustment/100,.5f,1.5f);
@@ -226,6 +266,15 @@ internal sealed class FilterPreview : IDisposable
             {
                 var i = y*width+x;
                 var c = source[i];
+                float rx = (x+.5f)/width-.5f, ry = (y+.5f)/height-.5f;
+                float radius = rx*rx+ry*ry, warp=radius*v.Distortion*.0014f;
+                if (v.Distortion!=0 || v.Aberration!=0)
+                {
+                    Vector3 Tap(float d) => Sample(source,width,height,x+rx*width*d,y+ry*height*d);
+                    c = Tap(warp);
+                    float shift=radius*v.Aberration*.00015f;
+                    if (shift>0) { c.X=Tap(warp+shift).X; c.Z=Tap(warp-shift).Z; }
+                }
                 if (v.Sharpness > 0)
                 {
                     var n = (source[x > 0 ? i-1 : i] + source[x+1 < width ? i+1 : i] +
@@ -242,6 +291,11 @@ internal sealed class FilterPreview : IDisposable
                 c = Vector3.Lerp(new Vector3(Vector3.Dot(c,Luma)),c,saturation);
                 c = (c - new Vector3(.5f))*contrast + new Vector3(.5f + v.Brightness/500f);
                 c = Tone((c-new Vector3(v.Black/100f))*(100f/(v.White-v.Black)),v,midpoint);
+                if (v.FilmicContrast > 0)
+                {
+                    var t=Vector3.Clamp(c,Vector3.Zero,Vector3.One);
+                    c=Vector3.Lerp(c,t*t*(new Vector3(3)-2*t),v.FilmicContrast*.0045f);
+                }
                 if (v.Bleach > 0)
                 {
                     var level = Vector3.Dot(c,Luma);
@@ -254,6 +308,11 @@ internal sealed class FilterPreview : IDisposable
                 {
                     float u = (x+.5f)*2/width-1, t = (y+.5f)*2/height-1;
                     c *= 1 - v.Vignette/100f * Smooth(.18f,1.8f,u*u+t*t);
+                }
+                if (v.Grain>0)
+                {
+                    float noise=52.9829189f*((x*.06711056f+y*.00583715f)%1);
+                    c+=new Vector3((noise%1-.5f)*v.Grain*.0009f);
                 }
                 pixels[i] = Channel(c.X) << 16 | Channel(c.Y) << 8 | Channel(c.Z);
             }

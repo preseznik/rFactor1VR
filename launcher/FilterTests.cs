@@ -69,7 +69,7 @@ internal static class FilterTests
         Filters.Apply(original, false, env);
         Filters.Apply(original, true, env);
         check(original is { DesktopFilter: "original", VrFilter: "original" } && env.Count == 0, "Existing settings bypass filters");
-        check(Filters.BuiltIns.Length == 14 && Filters.BuiltIns.All(p => p.RendererValue().Split(',').Length == 128),
+        check(Filters.BuiltIns.Length == 19 && Filters.BuiltIns.All(p => p.RendererValue().Split(',').Length == 224),
             "All built-ins validate and provide two complete looks");
         var cinematic = Filters.Load("cinematic");
         check(Refused(() => Filters.Save(cinematic)) && Refused(() => Filters.Delete("original")) &&
@@ -90,7 +90,7 @@ internal static class FilterTests
         var restored = JsonSerializer.Deserialize<Choices>(JsonSerializer.Serialize(choices))!;
         check(restored.For("first").Video == video && restored.For("second").Video == original, "Filter selections belong to each game folder");
         Filters.Apply(video, false, env);
-        check(env["RF1VR_FILTER"] == edited.RendererValue() && env["RF1VR_FILTER"].StartsWith("3,2,0,0,"), "Desktop uses the custom night lock");
+        check(env["RF1VR_FILTER"] == edited.RendererValue() && env["RF1VR_FILTER"].StartsWith("4,2,0,0,"), "Desktop uses the custom night lock");
         env.Clear();
         Filters.Apply(video, true, env);
         check(env["RF1VR_FILTER"] == Filters.Load("natural").RendererValue(), "VR has its own selection");
@@ -103,13 +103,13 @@ internal static class FilterTests
         var json = File.ReadAllText(file);
         File.WriteAllText(file, """{"Format":"rFactor1VR.Filter","Version":1,"Id":"natural","Name":"Old","Day":{"Speed":95},"Night":{}}""");
         var legacy = Filters.Read(file);
-        check(legacy.Version == 3 && !legacy.NeedsAtlas && legacy.Day == new FilterLook(Speed:95) &&
+        check(legacy.Version == 4 && !legacy.NeedsAtlas && legacy.Day == new FilterLook(Speed:95) &&
             legacy.Day.RendererValues[19] == 95 && legacy.Night == new FilterLook(), "Version 1 retains its original exposure speed and neutral grade");
         File.WriteAllText(file, """{"Format":"rFactor1VR.Filter","Version":2,"Id":"endurance","Name":"Old","Day":{"Halo":8},"Night":{}}""");
-        check(Filters.Read(file) is { Version: 3, Day: { Halo: 8, Operator: 0, MeterWidth: 100 }, NeedsDepth: false },
+        check(Filters.Read(file) is { Version: 4, Day: { Halo: 8, Operator: 0, MeterWidth: 100 }, NeedsDepth: false },
             "A version 2 preset keeps its glow with a full meter and the original tone curve");
-        foreach (var bad in new[] { "{}", json.Replace("\"Version\": 3", "\"Version\": 4"),
-            json.Insert(1, "\"Shader\":\"foo\","), json.Replace("\"Contrast\": 108", "\"Contrast\": 500"), new string('x', 65537) })
+        foreach (var bad in new[] { "{}", json.Replace("\"Version\": 4", "\"Version\": 5"),
+            json.Insert(1, "\"Shader\":\"foo\","), json.Replace("\"Contrast\": 108", "\"Contrast\": 500"), new string('x', Filters.MaxBytes+1) })
         {
             File.WriteAllText(file, bad);
             check(Refused(() => Filters.Import(file)), "Malformed, unsupported and oversized imports are refused");
@@ -136,6 +136,12 @@ internal static class FilterTests
         const string cube = "TITLE \"Swap red and blue\"\nLUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n" +
             "0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n";
         File.WriteAllText(file, cube);
+        var high = FilterGrade.ImportCube(file,64);
+        var highLook = new FilterPreset(edited.Id,"Large",new(),new(),Lut:high);
+        Filters.Export(file,highLook);
+        check(Filters.Read(file) == highLook && FilterGrade.Atlas(highLook).Length == 4096*128*4 &&
+            highLook.RendererValue().StartsWith("4,0,2,0,"), "64³ tables survive export and select the large atlas");
+        File.WriteAllText(file,cube);
         var table = new FilterPreset(edited.Id,"Swap",new(),new(LutMix:0),Lut:FilterGrade.ImportCube(file));
         Filters.Export(file, table);
         var atlas = FilterGrade.Atlas(Filters.Read(file));
@@ -161,17 +167,55 @@ internal static class FilterTests
         Filters.Export(file,dirt);
         check(Filters.Read(file) == dirt && FilterGrade.Atlas(dirt)[3] == 255 &&
             Refused(() => (dirt with { DirtMap = "bogus" }).Validate()), "Mask and LUT round-trip together with fixed mask dimensions");
-        foreach (string id in new[] { "pure-natural", "photographic", "golden-sunset", "endurance-pro", "crystal-vr" })
+        foreach (string id in new[] { "pure-natural", "photographic", "golden-sunset", "endurance-pro", "crystal-vr",
+            "pure-dynamic", "nordschleife", "motorsport-tv", "midnight-racing", "crystal-vr-plus" })
         {
             var example = Filters.Load(id);
             Filters.Export(file,example);
             var scene = new Dictionary<string,string>();
             Filters.Apply(new(DesktopFilter:id),false,scene);
             check(Filters.Read(file) == example && scene["RF1VR_D3D9ON12"] == "1" &&
-                scene["RF1VR_FILTER"].Length < 1024, example.Name + " loads its scene effects with a bounded v3 payload");
+                scene["RF1VR_FILTER"].Length < 1024, example.Name + " loads its scene effects with a bounded v4 payload");
         }
         check(Refused(() => new FilterLook(Operator:6).Validate()) && Refused(() => new FilterLook(MeterWidth:0).Validate())
             && Refused(() => new FilterLook(Rays:101).Validate()), "Unknown curves and out-of-range effects are refused");
+        check(Refused(() => new FilterLook { TrimLow=46 }.Validate()) &&
+            Refused(() => new FilterLook { DuskWarmth=-101 }.Validate()),"Filter curve and trim limits");
+        using (var png = new Bitmap(4,2))
+        {
+            png.SetPixel(1,0,Color.Blue);
+            using var encoded = new MemoryStream();
+            png.Save(encoded,System.Drawing.Imaging.ImageFormat.Png);
+            File.WriteAllText(file,"[AUTO_EXPOSURE]\nENABLED=1\n[EXT_AUTO_EXPOSURE]\nMETERING_AREA_SIZE=0.8,0.65\n" +
+                "METERING_AREA_OFFSET=0,0.11\n[EXT_HDR]\nFILMIC_CONTRAST=0.64\n[EXT_COLOR_GRADING]\nENABLED=1\n" +
+                "STRENGTH=.75\nFILE=data:image/png;base64,"+Convert.ToBase64String(encoded.ToArray()));
+            var ac = AcFilter.Read(file).Preset;
+            check(ac.Day is { MeterWidth:80, MeterHeight:65, MeterY:11, FilmicContrast:64, Histogram:1, LutMix:75, Bias:-30 } &&
+                FilterGrade.Dimension(ac.Lut)==32 && FilterGrade.Decode(ac.Lut!)[31].Z == 1, "AC extended settings and inline PNG");
+            File.WriteAllText(file,"[AUTO_EXPOSURE]\nENABLED=1\nMIN=0\nMAX=2\nTARGET=1\n[EXT_AUTO_EXPOSURE]\nMETERING_AREA_SIZE=1,1");
+            var (hdr, hdrReport) = AcFilter.Read(file);
+            check(hdr.Day is { Target:35, MinEV:-60, MaxEV:45 } && hdrReport.Contains("Adapted HDR metering"),
+                "Scripted HDR exposure targets stay within a usable display range");
+            File.WriteAllText(file,"[COLOR]\nHUE=1\n[EXT_COLOR_GRADING]\nENABLED=1\nFILE=..\\outside.cube");
+            check(AcFilter.Read(file).Preset.Lut==null, "INI outside the AC installation cannot select external files");
+        }
+        var pin = new SessionRequest(output,"Tester",false,new() { ["Scene File"]="a.scn" });
+        using (var saves = new FilterSaves(pin,Path.Combine(output,"app-test"),[table],_ => {}))
+        {
+            const string look = " 10 100 100 0 0 100 1 1 40 5 5 20 8 80 0 15 0 0 1 -15 0 10 2 3";
+            saves.Save("2 1"+look+look);
+            var track = FilterSaves.ForTrack(original,output,pin.Selection,false);
+            var copy = Filters.Load(track.DesktopFilter);
+            check(copy.Id != table.Id && copy.Lut == table.Lut && copy.Day is { Bias:10, Histogram:1, Adaptive:1, Diffusion:15 } &&
+                copy.Night.SunEV == -15 && FilterSaves.ForTrack(original,output,pin.Selection,true) == original &&
+                FilterSaves.ForTrack(original,output,new() { ["Scene File"]="b.scn" },false) == original,
+                "Live copies preserve LUTs and bind only the current track and mode");
+            check(Refused(() => saves.Save("2 1"+look.Replace(" 10 "," 999 ")+look)) &&
+                Refused(() => saves.Save("1 2"+look+look)), "Invalid live values and unknown slots are rejected");
+            saves.Save("3 0"+look+look);
+            check(FilterSaves.ForTrack(original,output,pin.Selection,false) == original,"Unpin restores the installation look");
+            Filters.Delete(copy.Id);
+        }
         Live(output, check);
         File.Delete(file);
 
@@ -202,7 +246,7 @@ internal static class FilterTests
             Application.DoEvents();
             T Find<T>(string name) where T : Control => (T)editor.Controls.Find(name, true).Single();
             var brightness = Find<NumericUpDown>("FilterBrightness");
-            check(Find<TabControl>("FilterTabs").TabCount == 9 && Find<NumericUpDown>("FilterKelvin").Value == 6500 &&
+            check(Find<TabControl>("FilterTabs").TabCount == 12 && Find<NumericUpDown>("FilterKelvin").Value == 6500 &&
                 Find<Button>("ImportAcFilter").Enabled && !Find<Button>("ClearFilterLut").Enabled,
                 "Grade editor exposes AC import and disables removal when no table is loaded");
             var period = Find<ComboBox>("FilterPeriod");
@@ -229,7 +273,7 @@ internal static class FilterTests
             check(Find<ComboBox>("FilterOperator").SelectedIndex == 4 && Find<NumericUpDown>("FilterRays").Value == 55,
                 "Golden Sunset opens on Hable with its sun settings");
             var tabs = Find<TabControl>("FilterTabs");
-            foreach (int tab in new[] { 1, 5, 6, 7, 8 })
+            foreach (int tab in new[] { 1, 5, 6, 7, 8, 9, 10, 11 })
             {
                 tabs.SelectedIndex = tab;
                 Application.DoEvents();

@@ -246,13 +246,14 @@ internal sealed partial class MainForm : LauncherForm
         page.Controls.Add(appsEnabled);
         for (var i = 0; i < Choices.Edges.Length; i++) appsEdge.Items.Add(new Option(i.ToString(), Choices.Edges[i]));
         Field(page, "Reveal edge", appsEdge);
-        page.Controls.Add(Hint("Move the pointer to this edge of the game window and pause briefly. Click an app to open it. Press Esc or click outside to close. In VR, use the mouse in the game window."));
+        page.Controls.Add(Hint("Pause the pointer at the selected edge. The app bar runs vertically on the sides and horizontally at the top or bottom. Click an app to open it. Press Esc or click outside to close. In VR, use the mouse in the game window."));
         Section(page, "Available apps");
         page.Controls.Add(Hint("Filters    Browse your library and compare a look with Original."));
         page.Controls.Add(Hint("Seat & HUD    Adjust your view and instruments. Save to the active car or mod preset, or cancel to undo."));
         page.Controls.Add(Hint("Graphics    Tune materials, wetness and lights. To adjust DLSS 5, enable live rendering in Video before starting a desktop drive."));
+        page.Controls.Add(Hint("Weather    Change the sky, cloud shadows and visual time for this drive. The race clock and grip stay unchanged."));
         page.Controls.Add(Hint("Controls    Reassign a keyboard control to a free key. Use the launcher for wheel, controller and permanent bindings."));
-        page.Controls.Add(Hint("Apps use D3D9On12. Filter, graphics and keyboard changes last until the game closes."));
+        page.Controls.Add(Hint("Apps use D3D9On12. Use Save as or Use on track to keep filter edits. Graphics and keyboard changes last for one drive."));
     }
 
     private void BuildAdvancedPage()
@@ -719,7 +720,7 @@ internal sealed partial class MainForm : LauncherForm
             sessionGame = null;
             ShowLastLog();
             if (roundSession is not null) roundSessionEnded = true; // its results come with LoadTimes
-            if (game == SelectedInstall())
+            if (previewBatch is null && game == SelectedInstall())
             {
                 LoadTimes(game); // the session's results
                 LoadSetups(); // setups saved in the garage
@@ -743,9 +744,10 @@ internal sealed partial class MainForm : LauncherForm
         launchDesktop.Enabled = ready;
         launchVr.Enabled = ready;
         if (driveCarCard is not null) driveCarCard.CaptureButton.Enabled = ready;
-        generatePreviews.Enabled = ready;
+        generatePreviews.Text = GenerationLabel;
+        generatePreviews.Enabled = ready || previewBatch is { Stop: false } || previewScan is { IsCancellationRequested: false };
         restore.Enabled = !running && game is not null;
-        var endText = previewBatch is null ? "End session" : "Stop after this car";
+        var endText = previewBatch is null ? "End session" : "Cancel generation";
         if (endSession.Text != endText)
         {
             endSession.Text = endText;

@@ -10,7 +10,7 @@ internal sealed partial class MainForm
             delete = Button("Delete", "DeleteFilter"), tint = Button("Tint colour", "FilterColour");
         private readonly Label status = Hint(""), filename = Hint(""), usage = TextLabel("");
         private readonly PictureBox canvas = new() { Dock = DockStyle.Fill, Tag = "preview-canvas", Name = "FilterPreview" };
-        private readonly TrackBar split = new() { Minimum = 0, Maximum = 100, Value = 50, TickStyle = TickStyle.None,
+        private readonly ToolTrackBar split = new() { Minimum = 0, Maximum = 100, Value = 50, TickStyle = TickStyle.None,
             Dock = DockStyle.Fill, AccessibleName = "Before and after split", Name = "FilterSplit", AutoSize = false, Height = 30 };
         private readonly System.Windows.Forms.Timer refresh = new() { Interval = 45 };
         private readonly ToolTip help = new() { InitialDelay = 350, AutoPopDelay = 12000, ShowAlways = true };
@@ -19,6 +19,7 @@ internal sealed partial class MainForm
         private FilterPreview? preview;
         private FilterPreset saved = Filters.BuiltIns[0], draft = Filters.BuiltIns[0];
         private bool filling;
+        private readonly CheckBox highQuality = Check("FilterHighQuality", "Import tables at 64³ (default 32³)");
         private string warning = "";
         internal string Desktop { get; private set; }
         internal string Vr { get; private set; }
@@ -181,7 +182,7 @@ internal sealed partial class MainForm
             void Slider(TableLayoutPanel grid, string caption, string field, int min, int max,
                 Func<FilterLook, int> get, Func<FilterLook, int, FilterLook> set, int scale = 1, string? tip = null)
             {
-                var bar = new TrackBar { Dock = DockStyle.Fill, Minimum = min, Maximum = max, AccessibleName = caption,
+                var bar = new ToolTrackBar { Dock = DockStyle.Fill, Minimum = min, Maximum = max, AccessibleName = caption,
                     AutoSize = false, Height = 30, TickStyle = TickStyle.None, SmallChange = 1, LargeChange = 10 };
                 var number = Number("Filter" + field, min, max);
                 number.Width = 74;
@@ -270,15 +271,19 @@ internal sealed partial class MainForm
             var table = Group("Grade");
             Slider(table, "Hue (°)", "Hue", -180, 180, v => v.Hue, (v,x) => v with { Hue = x });
             Slider(table, "Sepia", "Sepia", 0, 100, v => v.Sepia, (v,x) => v with { Sepia = x });
-            var importLut = Button("Load .cube…", "LoadFilterLut");
+            var importLut = Button("Load table…", "LoadFilterLut");
             var clearLut = Button("Remove table", "ClearFilterLut");
             Across(table, Row(importLut,clearLut));
+            Across(table, highQuality);
+            var tableInfo = Hint("");
+            Across(table,tableInfo);
+            load.Add(_ => tableInfo.Text = draft.Lut == null ? "No colour table" : $"{FilterGrade.Dimension(draft.Lut)}³ colour table embedded");
             load.Add(_ => clearLut.Enabled = draft.Lut != null);
             importLut.Click += (_, _) => Try(() =>
             {
-                using var dialog = new OpenFileDialog { Filter = "3D colour tables (*.cube)|*.cube" };
+                using var dialog = new OpenFileDialog { Filter = "3D colour tables (*.cube, *.png)|*.cube;*.png" };
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                draft = draft with { Lut = FilterGrade.ImportCube(dialog.FileName) };
+                draft = draft with { Lut = FilterGrade.ImportTable(dialog.FileName,highQuality.Checked ? 64 : 32) };
                 LoadLook();
             });
             clearLut.Click += (_, _) => { draft = draft with { Lut = null }; LoadLook(); };
@@ -384,6 +389,82 @@ internal sealed partial class MainForm
             Slider(air, "Desaturation", "Desaturate", 0, 100, v => v.Desaturate, (v,x) => v with { Desaturate = x },
                 tip: "Reduces the colour of distant scenery.");
             Slider(air, "Height fog", "HeightFog", 0, 100, v => v.HeightFog, (v,x) => v with { HeightFog = x });
+            void Toggle(TableLayoutPanel grid,string title,string name,Func<FilterLook,int> get,Func<FilterLook,int,FilterLook> set)
+            {
+                var box = Check("Filter"+name,title);
+                Across(grid,box);
+                load.Add(v => box.Checked = get(v) != 0);
+                box.CheckedChanged += (_,_) => Adjust(set(Look,box.Checked ? 1 : 0));
+            }
+            var histogram = Group("Histogram");
+            Toggle(histogram,"Depth-weighted histogram","Histogram",v => v.Histogram,(v,x) => v with { Histogram = x });
+            Note(histogram,"Enable adaptive exposure first. Uses D3D9On12 and falls back to standard metering without depth. Zero tunnel speed uses normal adaptation.");
+            Slider(histogram, "Reject dark (%)", "TrimLow", 0, 45, v => v.TrimLow, (v,x) => v with { TrimLow = x });
+            Slider(histogram, "Reject bright (%)", "TrimHigh", 0, 45, v => v.TrimHigh, (v,x) => v with { TrimHigh = x });
+            Slider(histogram, "Ignore cockpit (%)", "Cockpit", 0, 100, v => v.Cockpit, (v,x) => v with { Cockpit = x });
+            Slider(histogram, "Ignore sky (%)", "ExcludeSky", 0, 100, v => v.ExcludeSky, (v,x) => v with { ExcludeSky = x });
+            Slider(histogram, "Stability", "Stability", 0, 100, v => v.Stability, (v,x) => v with { Stability = x });
+            Slider(histogram, "Tunnel entry speed", "TunnelIn", 0, 500, v => v.TunnelIn, (v,x) => v with { TunnelIn = x }, 100);
+            Slider(histogram, "Tunnel exit speed", "TunnelOut", 0, 500, v => v.TunnelOut, (v,x) => v with { TunnelOut = x }, 100);
+            Slider(histogram, "Protect night exposure", "NightGuard", 0, 100, v => v.NightGuard, (v,x) => v with { NightGuard = x });
+            var adaptive = Group("Adaptive");
+            Toggle(adaptive,"Respond to environment","Adaptive",v => v.Adaptive,(v,x) => v with { Adaptive = x });
+            Note(adaptive,"Automatic lighting only. Adjustments below are added to this look. Weather, wet roads and headlights use the active scene settings.");
+            Slider(adaptive, "Facing sun (EV)", "SunEV", -200, 200, v => v.SunEV, (v,x) => v with { SunEV = x }, 100);
+            Slider(adaptive, "Overcast (EV)", "CloudEV", -200, 200, v => v.CloudEV, (v,x) => v with { CloudEV = x }, 100);
+            Slider(adaptive, "Cloud shadow (EV)", "ShadeEV", -200, 200, v => v.ShadeEV, (v,x) => v with { ShadeEV = x }, 100);
+            Slider(adaptive, "Overcast warmth", "CloudWarmth", -100, 100, v => v.CloudWarmth, (v,x) => v with { CloudWarmth = x });
+            Slider(adaptive, "Wet contrast", "WetContrast", -100, 100, v => v.WetContrast, (v,x) => v with { WetContrast = x });
+            Slider(adaptive, "Headlight bloom", "LampBloom", -100, 100, v => v.LampBloom, (v,x) => v with { LampBloom = x });
+            Slider(adaptive, "Sun highlight fade", "SunBleach", -100, 100, v => v.SunBleach, (v,x) => v with { SunBleach = x });
+            Note(adaptive,"Solar curves • offsets at dawn, noon, dusk and night. Values blend smoothly between the four points.");
+            var curves = new TableLayoutPanel { ColumnCount = 5, RowCount = 6, AutoSize = true, Dock = DockStyle.Top };
+            Across(adaptive, curves);
+            string[] periods = ["Dawn","Noon","Dusk","Night"];
+            for (int i=0; i<4; ++i) curves.Controls.Add(TextLabel(periods[i]),i+1,0);
+            void Knot(int row,int col,string name,Func<FilterLook,int> get,Func<FilterLook,int,FilterLook> set)
+            {
+                if (col==0) curves.Controls.Add(TextLabel(name),0,row);
+                var value = Number("Filter"+periods[col]+name,-100,100);
+                value.AccessibleName = periods[col]+" "+name;
+                value.Width = 64;
+                curves.Controls.Add(value,col+1,row);
+                load.Add(v => value.Value = get(v));
+                value.ValueChanged += (_,_) => Adjust(set(Look,(int)value.Value));
+            }
+            Knot(1,0,"Warmth",v => v.DawnWarmth,(v,x) => v with { DawnWarmth = x });
+            Knot(1,1,"Warmth",v => v.NoonWarmth,(v,x) => v with { NoonWarmth = x });
+            Knot(1,2,"Warmth",v => v.DuskWarmth,(v,x) => v with { DuskWarmth = x });
+            Knot(1,3,"Warmth",v => v.NightWarmth,(v,x) => v with { NightWarmth = x });
+            Knot(2,0,"Saturation",v => v.DawnSaturation,(v,x) => v with { DawnSaturation = x });
+            Knot(2,1,"Saturation",v => v.NoonSaturation,(v,x) => v with { NoonSaturation = x });
+            Knot(2,2,"Saturation",v => v.DuskSaturation,(v,x) => v with { DuskSaturation = x });
+            Knot(2,3,"Saturation",v => v.NightSaturation,(v,x) => v with { NightSaturation = x });
+            Knot(3,0,"Contrast",v => v.DawnContrast,(v,x) => v with { DawnContrast = x });
+            Knot(3,1,"Contrast",v => v.NoonContrast,(v,x) => v with { NoonContrast = x });
+            Knot(3,2,"Contrast",v => v.DuskContrast,(v,x) => v with { DuskContrast = x });
+            Knot(3,3,"Contrast",v => v.NightContrast,(v,x) => v with { NightContrast = x });
+            Knot(4,0,"Bloom",v => v.DawnBloom,(v,x) => v with { DawnBloom = x });
+            Knot(4,1,"Bloom",v => v.NoonBloom,(v,x) => v with { NoonBloom = x });
+            Knot(4,2,"Bloom",v => v.DuskBloom,(v,x) => v with { DuskBloom = x });
+            Knot(4,3,"Bloom",v => v.NightBloom,(v,x) => v with { NightBloom = x });
+            Knot(5,0,"Haze",v => v.DawnHaze,(v,x) => v with { DawnHaze = x });
+            Knot(5,1,"Haze",v => v.NoonHaze,(v,x) => v with { NoonHaze = x });
+            Knot(5,2,"Haze",v => v.DuskHaze,(v,x) => v with { DuskHaze = x });
+            Knot(5,3,"Haze",v => v.NightHaze,(v,x) => v with { NightHaze = x });
+            var camera = Group("Camera");
+            Slider(camera, "Aperture angle (°)", "Rotation", -180, 180, v => v.Rotation, (v,x) => v with { Rotation = x });
+            Slider(camera, "Star softness", "Softness", 0, 100, v => v.Softness, (v,x) => v with { Softness = x });
+            Slider(camera, "Star dispersion", "Dispersion", 0, 100, v => v.Dispersion, (v,x) => v with { Dispersion = x });
+            Slider(camera, "Streak colour", "Anamorphic", 0, 100, v => v.Anamorphic, (v,x) => v with { Anamorphic = x });
+            Slider(camera, "Bloom diffusion", "Diffusion", 0, 100, v => v.Diffusion, (v,x) => v with { Diffusion = x });
+            Slider(camera, "Red halation", "Halation", 0, 100, v => v.Halation, (v,x) => v with { Halation = x });
+            Note(camera,"The following four effects apply only on desktop. Solar flare needs visible sunlight and scene depth.");
+            Slider(camera, "Sun flare", "SunFlare", 0, 100, v => v.SunFlare, (v,x) => v with { SunFlare = x });
+            Slider(camera, "Film grain", "Grain", 0, 100, v => v.Grain, (v,x) => v with { Grain = x });
+            Slider(camera, "Colour fringing", "Aberration", 0, 100, v => v.Aberration, (v,x) => v with { Aberration = x });
+            Slider(camera, "Lens distortion", "Distortion", -100, 100, v => v.Distortion, (v,x) => v with { Distortion = x });
+            Slider(tone, "Filmic contrast", "FilmicContrast", 0, 100, v => v.FilmicContrast, (v,x) => v with { FilmicContrast = x });
             return tabs;
         }
 
@@ -503,7 +584,7 @@ internal sealed partial class MainForm
             if (!FinishEdit()) return;
             using var dialog = new OpenFileDialog { Filter = "Assetto Corsa PP filters (*.ini)|*.ini" };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            var (preset, report) = AcFilter.Read(dialog.FileName);
+            var (preset, report) = AcFilter.Read(dialog.FileName,highQuality.Checked ? 64 : 32);
             var work = Screen.FromControl(this).WorkingArea;
             using var review = new LauncherForm
             {

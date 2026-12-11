@@ -132,7 +132,7 @@ internal sealed partial class ModernWindow : Window
         if (SynchronizationContext.Current is not DispatcherSynchronizationContext)
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher));
         Resources.MergedDictionaries.Add(new Theme());
-        LauncherAppearance.Modern = true; // the Windows Forms dialogs it opens, in the dark blue style
+        LauncherAppearance.Modern = true; // use the current theme in Windows Forms tools too
         Title = Branding.Title + " — " + BuildInfo.Channel;
         Icon = Pictures.Icon();
         FontFamily = new FontFamily("Segoe UI");
@@ -502,13 +502,14 @@ internal sealed partial class ModernWindow : Window
         page.Add(appsEnabled);
         for (var i = 0; i < Choices.Edges.Length; i++) appsEdge.Items.Add(new Option(i.ToString(), Choices.Edges[i]));
         Field(page, "Reveal edge", appsEdge);
-        page.Add(Ui.Hint("Move the pointer to this edge of the game window and pause briefly. Click an app to open it. Press Esc or click outside to close. In VR, use the mouse in the game window."));
+        page.Add(Ui.Hint("Pause the pointer at the selected edge. The app bar runs vertically on the sides and horizontally at the top or bottom. Click an app to open it. Press Esc or click outside to close. In VR, use the mouse in the game window."));
         Section(page, "Available apps");
         page.Add(Ui.Hint("Filters    Browse your library and compare a look with Original."));
         page.Add(Ui.Hint("Seat & HUD    Adjust your view and instruments. Save to the active car or mod preset, or cancel to undo."));
         page.Add(Ui.Hint("Graphics    Tune materials, wetness and lights. To adjust DLSS 5, enable live rendering in Video before starting a desktop drive."));
+        page.Add(Ui.Hint("Weather    Change the sky, cloud shadows and visual time for this drive. The race clock and grip stay unchanged."));
         page.Add(Ui.Hint("Controls    Reassign a keyboard control to a free key. Use the launcher for wheel, controller and permanent bindings."));
-        page.Add(Ui.Hint("Apps use D3D9On12. Filter, graphics and keyboard changes last until the game closes."));
+        page.Add(Ui.Hint("Apps use D3D9On12. Use Save as or Use on track to keep filter edits. Graphics and keyboard changes last for one drive."));
     }
 
     private void BuildAdvancedPage()
@@ -1009,7 +1010,7 @@ internal sealed partial class ModernWindow : Window
             sessionGame = null;
             ShowLastLog();
             if (roundSession is not null) roundSessionEnded = true; // its results come with LoadTimes
-            if (game == SelectedInstall())
+            if (previewBatch is null && game == SelectedInstall())
             {
                 LoadTimes(game); // the session's results
                 LoadSetups(); // setups saved in the garage
@@ -1033,9 +1034,10 @@ internal sealed partial class ModernWindow : Window
         launchDesktop.IsEnabled = ready;
         launchVr.IsEnabled = ready;
         captureCar.IsEnabled = ready;
-        generatePreviews.IsEnabled = ready;
+        generatePreviews.Text = GenerationLabel;
+        generatePreviews.IsEnabled = ready || previewBatch is { Stop: false } || previewScan is { IsCancellationRequested: false };
         restore.IsEnabled = !running && game is not null;
-        endSession.Text = previewBatch is null ? "End session" : "Stop after this car";
+        endSession.Text = previewBatch is null ? "End session" : "Cancel generation";
         endSession.Visibility = supervisor is not null || previewBatch is not null ? Visibility.Visible : Visibility.Collapsed;
         endSession.IsEnabled = previewBatch is { Stop: false } ||
             (previewBatch is null && supervisor is not null && GameSession.ReadStatus(sessionGame ?? "") is { State: SessionStatus.Running });

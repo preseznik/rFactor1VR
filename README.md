@@ -38,13 +38,18 @@ The portable ZIP works the same way: extract it into your rFactor folder and run
 
 Use **Browse** on either preview card to search by name or filename. The cards use artwork from
 your installed content when available. Use the card’s **⋯** menu to import a local image or restore
-the installed artwork. **Capture car preview** briefly opens rFactor’s showroom, saves an image of
-the selected car, and closes the game. Your imported and captured previews stay in the launcher’s
-local settings.
+the installed artwork. Use **Capture car preview** on Quick drive or **Generate preview** in a
+selected car’s details under **Content → Cars**. The launcher runs rFactor’s showroom in the
+background, saves the preview locally and closes the game.
 
-**Generate missing car previews** checks the selected installation across all series and opens the
-showroom for each drivable car still missing artwork. Existing previews are kept. Use **Stop after
-this car** to pause, then run the same action again to pick up the remaining cars.
+**Generate missing car previews** on either page checks all series in the selected installation and
+keeps existing artwork. **Cancel generation** stops the scan or closes the current showroom.
+Completed previews stay saved. Run the same action again to resume.
+
+On **Quick drive**, choose Practice or Race and drag **Time of day** to set a start time to the
+minute. **Time mode** also offers the mod’s default, random daylight or a random time. Practice
+and race keep separate times in the driver profile and in saved drive presets. This sets the
+game clock independently of the filter’s visual sky override.
 
 Use the **Video** tab to pick a display adapter, resolution, windowed or fullscreen mode, shader
 level, desktop anti-aliasing, VSync, widescreen UI, multiview and game language. The launcher
@@ -57,12 +62,21 @@ a window and reports the fallback.
 In **Settings → Apps** (Classic has an **Apps** tab), turn on **Show in-game apps
 while driving**. Pick Top, Bottom, Left or Right. The default is Top. Start a drive
 and pause the pointer at that edge of the focused game window. Click an app in the
-bar. In VR the same menu appears in front of you, independently of the HUD. Use the
+bar. The top and bottom bars run horizontally. The left and right bars run vertically
+and open the app beside them. In VR the menu appears in front of you, independently of the HUD. Use the
 mouse in the game window. Press **Esc**, click **×** or click outside to close.
 The game continues to run while you adjust settings.
 
 - **Filters** lists the looks available at launch, including custom filters.
   Compare with Original and restore the last look. Filter hotkeys are optional.
+  Choose **Tune** to change Day or Night settings while driving. Use **Basic**,
+  **Exposure**, **Lens** and **Adaptive** to adjust the look. **Undo** reverses the
+  last edit and **Reset** restores the launch values. The histogram and exposure
+  readout appear when the depth meter has a reading. Click the EV value to hide them.
+  **Save as** adds a copy to the library with “· Drive” in its name. Rename it in
+  **Manage filters…**. **Use on track** remembers the current look for this layout,
+  game folder and display mode. It saves a copy if needed. **Unpin** restores the
+  normal desktop or VR choice on the next launch.
 - **Seat & HUD** moves the camera and instruments in centimetres. On desktop,
   increasing HUD distance or reducing width makes the HUD smaller. Use the wheel
   over a value or click **−** and **+**. **Reset** returns to launch values.
@@ -72,12 +86,34 @@ The game continues to run while you adjust settings.
   For **DLSS 5**, first configure and enable live rendering in Video for a desktop
   drive. You can then bypass it or adjust strength, local tone, detail and blend.
   The app cannot select or authorize a runtime.
+- **Weather** changes the visual sky and time for this drive. Use the arrows to
+  cycle skies. Drag the time slider from 00:00 to 23:59, use **−** or **+** for
+  one-minute adjustments, or scroll over it for five-minute steps. **Dawn**,
+  **Noon**, **Dusk** and **Night** are shortcuts. Setting a time on Original enables Clear.
+  **Follow race time** keeps the chosen weather and follows the game clock again.
+  **Restore launch weather and time** also resets sky layers, scattering and cloud
+  shadows. Race timing, grip, native shadows and headlight rules stay unchanged.
 - **Controls** lists actions that already have a unique keyboard key. Click a key,
   then press a free key. **Esc** cancels capture. Reset one binding or all of them.
   Use the launcher for permanent assignments, unbound actions, wheels and controllers.
 
-Apps use D3D9On12 and are off by default. Filter, graphics and key changes last
-until the game closes. Only an explicit **Seat & HUD → Save** writes presets.
+Apps use D3D9On12 and are off by default. Unsaved adjustments, graphics changes
+and key assignments last until the game closes.
+
+### Graphics profiles
+
+Open **Video → Graphics profiles…** in either launcher. **Save as…** stores your
+current display settings, desktop and VR filters, materials, weather, lighting,
+DLSS 5 tuning, VR graphics and Apps settings together. **Update** replaces the
+selected profile with the current choices. **Load** applies it to the launcher.
+Choose **Save settings** or start a drive to keep those choices.
+
+Profiles are shared across game folders on this PC. They keep a copy of each
+selected custom filter. Loading an older profile recovers an edited or deleted
+look as a separate copy. Existing track-specific filter assignments still take
+priority. Your drive preset, controls, language and DLSS runtime approval stay
+local. Configure the runtime before loading a profile with live DLSS 5 enabled.
+In-game changes only last for the drive unless the app offers a save action.
 
 ### Post-processing filters
 
@@ -88,7 +124,7 @@ stronger colours, **Muted** for softer contrast, **Cinematic** for adaptive expo
 sunlight and **Endurance** balances bright skies with darker interiors. Changes apply on the next launch. The HUD,
 menus and showroom previews stay unchanged.
 
-Five more presets are tuned for different conditions.
+Try these presets for different conditions.
 
 | Preset | Where to start |
 |---|---|
@@ -97,6 +133,11 @@ Five more presets are tuned for different conditions.
 | **Golden Sunset** | Warm late-afternoon light, low haze and pronounced sun shafts |
 | **Endurance Pro** | Metering around the road, quick adjustment to bright exits and slower shadow recovery |
 | **Crystal VR** | Cockpit clarity with a custom tone curve and restrained bloom |
+| **Pure Dynamic** | Balanced daylight with exposure that follows sunlight and cloud shadows |
+| **Nordschleife** | Cooler forest shade, distance haze and extra near-road detail |
+| **Motorsport TV** | Crisp, saturated race coverage with a mild camera effect on desktop |
+| **Midnight Racing** | Warm lights, softer glow and a stable view under headlights |
+| **Crystal VR+** | Restrained glare and steadier exposure across both eyes |
 
 These are native rFactor presets. They require no Assetto Corsa installation. Golden Sunset
 changes the lighting treatment and leaves the session clock alone.
@@ -128,8 +169,10 @@ Choose **Use on desktop** or **Use in VR**, then **Done** and **Save settings**.
   for stronger contrast, AgX-inspired for softer colour near white, or Hable for a film-like
   response. Custom exposes toe, midpoint and shoulder. The game supplies a display-encoded
   scene. Detail already clipped to white cannot be recovered.
-- **Grade** imports a 3D `.cube` file with 2 to 65 samples per axis. The preset embeds a
-  resampled 16³ table. Day and Night have separate strengths. Twilight day bias changes
+- **Grade** accepts a 3D `.cube` or a horizontal PNG colour strip with 2 to 65 samples per axis.
+  Imports embed a 32³ table. Choose **Import tables at 64³** before importing for higher
+  precision and a larger preset file. Older 16³ tables still work. Day and Night have
+  separate strengths. Twilight day bias changes
   how long the Day look lasts around sunrise and sunset in Automatic mode.
 - **Bloom** separates the tight glow, wide halo and horizontal glare streaks.
   A larger soft knee makes the threshold more gradual.
@@ -144,19 +187,33 @@ Choose **Use on desktop** or **Use in VR**, then **Done** and **Save settings**.
 - **Lens** controls star streaks and how exposure affects bloom. On desktop, add ghosts,
   diffraction rings or lens dirt. The preset embeds a 128 × 128 greyscale mask from your
   image. White admits the most glare. Removing the image restores the built-in pattern.
+- **Histogram** works with adaptive exposure. Trim the darkest and brightest samples,
+  reduce the influence of the sky and nearby cockpit, and set stability, tunnel speeds
+  and night protection. Tunnel response estimates changes from brightness and visible
+  sky. Without usable depth the filter falls back to standard metering.
+- **Adaptive** responds to visible sunlight, cloud cover, cloud shadows, wet roads and
+  headlights in **Automatic** mode. Adjust warmth, saturation, contrast, bloom and haze
+  at dawn, noon, dusk and night. Weather and wet-road effects use your scene settings.
+- **Camera** adjusts star rotation, softness and dispersion, streak colour, diffuse
+  bloom and red halation. Sun flare, grain, colour fringing and lens distortion apply
+  only on desktop. Use **Tone** to adjust filmic contrast.
 - **Atmosphere** adds distance haze that changes colour with the sun, horizon scattering,
   distant desaturation and low fog relative to the camera. Check it and the sun controls
   in the cockpit. Still previews have no scene depth, camera orientation or time of day.
 
 Custom presets are shared across game folders in `%LOCALAPPDATA%\rFactor1VR\filters`.
 **Export…** and **Import…** share `.rf1vrfilter.json` files. Import creates a new copy.
-Versions 1 and 2 still open. New saves use version 3.
+Versions 1 through 3 still open. New saves use version 4.
 
 **Import AC…** reads an Assetto Corsa post-processing INI. Review the conversion before
 saving. The report lists mapped, estimated and skipped settings. Exposure bounds and delay,
 metering, gamma, white balance, tone mapping, bloom, star streaks and sun shafts use the
-closest supported controls. The launcher skips scripts, external assets, weather logic and
-CSP or Pure extensions. Both times of day start with the same imported look.
+closest supported controls. Supported extensions include metering areas, adaptation
+speeds, filmic contrast and colour grading. To load a referenced table, select the INI
+in AC's `system/cfg/ppfilters`. The launcher looks for the table by filename in that
+installation's `extension/textures/color_grading` folder. It also accepts embedded PNG
+tables. Scripts, weather logic and unsupported settings are skipped. HDR exposure is
+estimated for rFactor's display range. Both times of day start with the same imported look.
 
 ### Materials, lighting and shadows
 
@@ -170,6 +227,11 @@ All effects start off. Each game folder remembers separate desktop and VR choice
   Start at 55%. Select **Original** to leave the track's sky alone. These visual
   settings use D3D9On12 and leave race weather and grip unchanged. Enable enhanced
   materials as well to see sunlight on supported surfaces change with the clouds.
+- **Visual time of day** follows the race by default. With a custom sky you can
+  drag the slider to set the visual sun and automatic filter lighting to a fixed time.
+  Check **Follow race time** to return to the game's clock.
+  The race clock and moving clouds continue normally. The game still draws its
+  own shadows and lights according to race time, so they can differ from the sky.
 - **Layered sky** adds streaks of high cloud above a lower deck with sunlit edges.
   **Cloud shadows** projects the moving lower deck onto the track and cars. Try
   **Broken cloud** with 65% shadows. Shadows fade out near the cockpit and stop
@@ -204,16 +266,22 @@ All effects start off. Each game folder remembers separate desktop and VR choice
 - **Night lighting** lifts dim surfaces and adds a halo to visible lights. Try 35%,
   especially if the selected filter also has bloom. Both controls work without
   enhanced materials or sky replacement. For a night race,
-  set the time of day in the Drive tab’s race settings.
-- **Scene-linear HDR** is a desktop experiment. Enable **Enhanced materials** and set
-  **Desktop anti-aliasing** to **None**. Supported opaque surfaces use a floating-point
-  buffer that retains highlights above white before tone mapping. Other draws and
-  display output stay SDR. This can reduce frame rate, especially at high resolutions.
-  MSAA pauses HDR without changing your saved choices. If the buffer is unavailable,
-  the renderer keeps enhanced materials in SDR.
-  **HDR bloom** spreads light from values above white in that buffer before the
-  selected post-processing filter runs. Try 40% with the Original filter. If your
-  filter also adds bloom, reduce one of the two amounts.
+  set **Time of day** on Quick drive.
+- **Scene-linear HDR** is experimental. Enable **Enhanced materials**, then turn on
+  HDR separately for Desktop or VR. The world, including sky, fog and transparent
+  effects, keeps bright highlights in a floating-point buffer until one tone map
+  per view. The selected filter runs afterwards. The HUD and menus stay separate.
+  Output is SDR. No HDR monitor is required. Older game shaders can still clip
+  highlights internally. MSAA and high eye resolutions increase GPU memory use.
+  Unsupported targets or draw states fall back to SDR.
+- **Emissive materials** increases the brightness of recognised track lamps,
+  race signals and vehicle lights before tone mapping. Try 40% at Mills after
+  dark. The game still controls which lights are on. Other textures, including
+  custom lights the renderer does not recognise, keep their original appearance.
+  Adjust the strength during a drive under **Road & light** in the graphics app.
+- **HDR bloom** spreads light from highlights above white before tone mapping.
+  Try 40% with the Original filter. If your filter also adds bloom, reduce one
+  of the two amounts. Both HDR sliders require **Scene-linear HDR**.
 
 - **Soft diffuse lighting** rolls off bright sunlight on supported opaque surfaces before
   the game's normal colour limit. Try it on a sunlit road or car. It works independently
@@ -223,7 +291,7 @@ All effects start off. Each game folder remembers separate desktop and VR choice
   edges on a race grid. This adds draw calls and may reduce frame rate.
   **Shadow softness** smooths these edges. Try 60%, or keep 0% for sharp silhouettes.
 
-Road and paint finishes, vehicle shadows and desktop HDR work with native D3D9 and D3D9On12.
+Road and paint finishes, vehicle shadows and scene-linear HDR work with native D3D9 and D3D9On12.
 Sky effects, scene reflections, wet roads and both night controls use D3D9On12.
 These effects can reduce frame rate, particularly at high eye resolutions. They leave game files
 and shader archives alone. The renderer keeps the game's lighting on unrecognised materials,
@@ -279,19 +347,25 @@ The launcher opens in the **Modern** interface: pages grouped under **Drive**, *
 installed car and track as a picture, with a filter, a series list, the details of the selected one
 and your best laps with it. **Select for Quick drive** (or a double-click) puts it on Quick drive;
 **Change…** on Quick drive's car and track cards opens these pages. To pick by name without leaving
-Quick drive, type in **Find a car…** or **Find a track…** beside the list: what matches drops down
-(by name, and for cars also team, driver, number or class; for tracks venue or location), and Enter
-or a click picks it. The Classic interface's **Browse** finds by the same words.
+Quick drive, type in the find box below the list. Search by name, team, driver, number, class,
+venue or location. Press Enter or click a result to pick it. Classic’s **Browse** uses the same search.
+
+Use **Save tags** in a car or track’s details to add your own tags. Separate them with spaces or
+commas. Clear the field and save to remove your tags. Built-in tags such as `#open-wheel` and
+`#oval` stay available. Combine words and whole tags in a search, for example `#weekend Toban`.
+Your tags are stored in `%LOCALAPPDATA%\rFactor1VR\tags.json` and follow matching content across installs.
 
 To rate a car or a track from 1 to 5, click the circles beside its name on Quick drive's cards or in
 its details on **Content → Cars** and **Tracks**: 1 shows red, 2 orange, 3 yellow, 4 light green and
-5 green. Clicking the rating already set clears it. The Cars and Tracks pictures show the ratings,
+5 green. Clicking the rating already set clears it. Use **All ratings** to filter Quick drive,
+Content or Classic’s Browse by an exact rating or by **Unrated**. The Cars and Tracks pictures show the ratings,
 which count for every rFactor install (they are kept in `%LOCALAPPDATA%\rFactor1VR\ratings.json`).
 
 **Settings → Advanced → Appearance → Theme** changes the Modern interface's look: **Dark blue** (the
 default), **rFactor** (black, white and the logo's orange-red, with square corners and capitals) or
 **Bohloney** (black, red and orange, with slanted buttons, cut card corners and italic capitals). It
-changes at once and is remembered.
+changes at once and is remembered. Help, driving bindings, filter, depth and DLSS tools use
+the same palette.
 
 Press **F12** in rFactor, flat or in VR, to take a screenshot (F12 is rFactor's Screenshot control;
 rebind it on the **Controls** page if you like). **Media → Screenshots** shows them, newest first,
@@ -363,11 +437,12 @@ Set up your wheel, pedals and buttons on the **Controls** tab before you put the
   reads at most six controllers.
 - **Chase camera**: use **Driving Cameras** to cycle through Swingman, or press **Page Up**
   to open it directly. Both bindings are under **Views**.
-  Orbit with the right stick on an Xbox-compatible controller or by dragging with the right
-  mouse button by default. Scroll to zoom. **Numpad 5** resets the view. Under **Controls → Chase
-  camera**, set vertical inversion, horizontal-only orbit, mouse activation, mouse and stick
-  sensitivity, and the maximum zoom-out distance in metres. A distance of 0 uses the car’s built-in limit.
-- **Steering and force feedback → Use these steering and force-feedback settings** sets the wheel
+  Hold the **right mouse button** and drag to orbit or scroll to zoom. Release the button to
+  bring back the cursor and use the in-game apps. You can also orbit with the right stick on an
+  Xbox-compatible controller. **Numpad 5** resets the view. Under **Controls → Chase camera**,
+  set vertical inversion, horizontal-only orbit, mouse and stick sensitivity, and the maximum
+  zoom-out distance in metres. A distance of 0 uses the car’s built-in limit.
+- **Steering and force feedback → Use these steering and force-feedback settings** sets the
   physical wheel rotation, the range needed to reach full lock, speed-sensitive steering, and force feedback.
   Set the physical range to your wheel driver's value. A smaller full-lock range uses less wheel or stick
   travel on a paired analogue steering axis. Speed-sensitive steering defaults to 0% in launcher overrides.

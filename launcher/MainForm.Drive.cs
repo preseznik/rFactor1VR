@@ -12,22 +12,9 @@ internal sealed partial class MainForm
     private bool closeAfterPreview;
     private PreviewBatch? previewBatch;
 
-    private sealed record PreviewCar(string Path, string Label, PreviewSource Source);
-
-    private sealed class PreviewBatch(string game, string profile, string track, DriveContent content, Choices choices, PreviewCar[] cars, bool missingOnly)
-    {
-        public readonly string Game = game, Profile = profile, Track = track;
-        public readonly DriveContent Content = content;
-        public readonly Choices Choices = choices;
-        public readonly PreviewCar[] Cars = cars;
-        public readonly bool MissingOnly = missingOnly;
-        public readonly List<string> Failures = [];
-        public int Index, Saved, Skipped;
-        public bool Stop;
-        public DateTime Started;
-        public string Progress => (Stop ? "Stopping after" : "Capturing") +
-            $" car {Index + 1} of {Cars.Length} · {Cars[Index].Label}";
-    }
+    private CancellationTokenSource? previewScan;
+    private string GenerationLabel => previewBatch is { Stop: true } || previewScan?.IsCancellationRequested == true
+        ? "Cancelling…" : previewBatch is not null || findingPreviews ? "Cancel generation" : "Generate missing car previews…";
 
     private void BuildDrivePage()
     {
@@ -67,9 +54,12 @@ internal sealed partial class MainForm
         }
         var session = new VerticalStack { Tag = "drive-surface" };
         Field(session, "Session", modes);
+        BindStartTime();
+        Field(session, "Time of day", startClock);
         Field(session, "Preset", BuildPresetRow());
         var series = new VerticalStack { Tag = "drive-surface" };
         Field(series, "Series", mod);
+        Field(series, "Time mode", timeMode);
         page.Controls.Add(new DriveColumns(session, series, 680) { Tag = "drive-surface", Padding = new Padding(11, 6, 11, 6) });
         start.Visible = false; // The radio buttons share the same saved startup choice.
         session.Controls[0].Controls.Add(start);
@@ -120,7 +110,7 @@ internal sealed partial class MainForm
         card.Browse.Click += (_, _) =>
         {
             using var picker = new DriveContentPicker(isTrack ? "tracks" : "cars", box.Items.OfType<Option>().ToArray(), Selected(box),
-                value => content?.SearchText(value, isTrack) ?? "");
+                value => content?.SearchText(value, isTrack) ?? "", isTrack);
             if (picker.ShowDialog(this) == DialogResult.OK && picker.Selection is { } path) SelectValue(box, path);
         };
         card.Rating.Rated += (_, _) =>
@@ -170,18 +160,19 @@ internal sealed partial class MainForm
 
     private async Task GenerateMissingPreviews()
     {
+        if (previewBatch is not null || findingPreviews) { StopPreviewBatch(); return; }
         if (!generatePreviews.Enabled || SelectedInstall() is not { } game || content is not { } catalog) return;
+        using var scan = previewScan = new CancellationTokenSource();
         findingPreviews = true;
         EnableActions();
         notice.Text = "Checking installed car previews…";
         PreviewCar[] missing;
         try
         {
-            missing = await Task.Run(() => catalog.Cars(DriveContent.QuickDrive)
-                .Select(x => (Car: x, Source: catalog.Preview(x.Path, false)))
-                .Where(x => x.Source is not null && !x.Source.HasPreview(game))
-                .Select(x => new PreviewCar(x.Car.Path, x.Car.Label, x.Source!)).ToArray());
+            missing = await Task.Run(() => PreviewBatch.Missing(catalog, game, scan.Token));
+            scan.Token.ThrowIfCancellationRequested();
         }
+        catch (OperationCanceledException) when (scan.IsCancellationRequested) { return; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
             if (!IsDisposed) notice.Text = "Could not check installed previews. " + error.Message;
@@ -189,13 +180,14 @@ internal sealed partial class MainForm
         }
         finally
         {
+            previewScan = null;
             findingPreviews = false;
             if (!IsDisposed) EnableActions();
         }
         if (IsDisposed || SelectedInstall() != game) return;
         if (missing.Length == 0) { notice.Text = "Every drivable car in this installation has a preview."; return; }
-        if (MessageBox.Show(this, $"Generate previews for {missing.Length} cars? rFactor opens once per car. " +
-            "You can stop after the current car and resume later.", "Generate missing car previews",
+        if (MessageBox.Show(this, $"Generate previews for {missing.Length} cars? rFactor runs in the background once per car. " +
+            "You can cancel at any time and resume later.", "Generate missing car previews",
             MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
             BeginPreviewBatch(missing, true);
         else notice.Text = $"{missing.Length} cars are missing previews.";
@@ -229,7 +221,7 @@ internal sealed partial class MainForm
                     entry.Path, batch.Track, batch.Choices, [], new Dictionary<string, string> { ["RF1VR_SHOWROOM_PREVIEW"] = "1" }, controls)
                     with { Driving = null, PadRumble = 0 };
                 batch.Started = DateTime.UtcNow;
-                StartSession(request);
+                StartSession(batch.Prepare(request));
                 notice.Text = batch.Progress;
                 EnableActions();
                 return;
@@ -251,6 +243,7 @@ internal sealed partial class MainForm
                 ? status.Message : "The showroom session ended before reporting its result.");
             return;
         }
+        if (batch.Stop) { FinishPreviewBatch(); return; }
         var entry = batch.Cars[batch.Index];
         var frame = Path.Combine(log, GameSession.ShowroomFrame);
         try
@@ -274,8 +267,15 @@ internal sealed partial class MainForm
 
     private void StopPreviewBatch()
     {
+        if (previewScan is not null)
+        {
+            previewScan.Cancel();
+            notice.Text = "Preview scan cancelled.";
+            EnableActions();
+            return;
+        }
         if (previewBatch is not { } batch) return;
-        batch.Stop = true;
+        batch.Cancel();
         notice.Text = batch.Progress;
         EnableActions();
     }
@@ -284,7 +284,10 @@ internal sealed partial class MainForm
     {
         var batch = previewBatch!;
         previewBatch = null;
-        if (!batch.MissingOnly)
+        var cancelled = batch.Stop;
+        batch.Dispose();
+        if (cancelled && error is null) notice.Text = $"Generation cancelled. Saved {batch.Saved} preview(s).";
+        else if (!batch.MissingOnly)
             notice.Text = error ?? (batch.Saved > 0 ? "Car preview saved." :
                 batch.Failures.FirstOrDefault() ?? "No showroom preview was captured.");
         else
@@ -292,7 +295,7 @@ internal sealed partial class MainForm
             var result = $"Saved {batch.Saved} of {batch.Cars.Length} missing car previews.";
             if (batch.Skipped > 0) result += $" {batch.Skipped} already had artwork.";
             if (batch.Failures.Count > 0) result += $" {batch.Failures.Count} failed. First failure: {batch.Failures[0]}";
-            notice.Text = error is not null ? result + " " + error : batch.Stop ? result + " Stopped." : result;
+            notice.Text = error is not null ? result + " " + error : result;
         }
         EnableActions();
         if (closeAfterPreview) BeginInvoke(Close);

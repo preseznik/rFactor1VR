@@ -52,7 +52,8 @@ internal sealed record SessionRequest(
     bool FullDump = false,
     bool FileOpens = false,
     Dictionary<string, string>? RaceKeys = null,
-    FilterPreset? Filter = null)
+    FilterPreset? Filter = null,
+    string? PreviewId = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Showroom => ProxyEnvironment?.GetValueOrDefault("RF1VR_SHOWROOM_PREVIEW") == "1";
@@ -240,6 +241,9 @@ internal static class GameSession
                 Note("Restored the files of an earlier session first.");
                 foreach (var line in leftovers) Note("  " + line);
             }
+            using var cancel = request.Showroom && request.PreviewId is { } id
+                ? new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\" + id) : null;
+            if (cancel?.WaitOne(0) == true) { Report(game, SessionStatus.Finished, "Preview cancelled.", 0, logFolder); return 0; }
             var proxy = ProxySource();
             if (Problem(request, proxy) is { } problem) throw new IOException(problem);
             if (request.Vr && !request.Showroom && SteamVrStart.Ensure(request.Runtime, Note, message => Report(game, SessionStatus.Preparing, message, 0, logFolder)))
@@ -249,7 +253,10 @@ internal static class GameSession
                 SessionJournal.Staging, 0, logFolder, [], [], []);
             journal.Save();
             var warnings = new List<string>();
-            var start = Stage(request, ref journal, proxy, logFolder, Note, warnings);
+            var sessionFilters = new List<FilterPreset>();
+            var start = Stage(request, ref journal, proxy, logFolder, Note, warnings, sessionFilters);
+            using var filterSaves = sessionFilters.Count > 0
+                ? new FilterSaves(request,logFolder,sessionFilters,Note) : null;
             // A controller button that recentres: watched here, signalled to the renderer (RF1VR_RECENTER_EVENT).
             using var recenterRequest = request.Vr && request.RecenterButton is not null
                 ? new EventWaitHandle(false, EventResetMode.AutoReset, DeviceRecenter.EventName(Environment.ProcessId)) : null;
@@ -267,23 +274,28 @@ internal static class GameSession
             journal.Save();
             Note($"Started {start.FileName} {string.Join(' ', start.ArgumentList)} as process {process.Id}.");
             Report(game, SessionStatus.Running, runningMessage, process.Id, logFolder);
-            if (request.Showroom) WaitForShowroom(process, logFolder, Note);
-            else process.WaitForExit();
+            var stoppedShowroom = request.Showroom && WaitForShowroom(process, logFolder, Note, cancel);
+            if (!request.Showroom) process.WaitForExit();
             Note($"rFactor exited with code {process.ExitCode}.");
             CheckVideoStartup(logFolder);
             if (request.Showroom) CheckShowroomVideoSetup(game, journal.StartedUtc, Note);
-            if (steamBuild && running.Elapsed < HandOffWindow && !(request.Showroom && File.Exists(Path.Combine(logFolder, ShowroomFrame))))
+            if (steamBuild && !stoppedShowroom && running.Elapsed < HandOffWindow && !(request.Showroom && File.Exists(Path.Combine(logFolder, ShowroomFrame))))
             {
                 // SteamStub could not verify the direct start and had Steam start the game instead (steam -applaunch,
                 // exit code 53). That copy finds this session's files still in place, and the VR settings in
                 // RF1VR_Session.env: follow it as the session's game.
                 Note($"rFactor closed at once, as when SteamStub hands the start to Steam; waiting up to {SteamStartWait.TotalSeconds:0} s for the rFactor Steam starts.");
                 Report(game, SessionStatus.Preparing, "Steam is starting rFactor…", 0, logFolder);
-                using var steamStarted = WaitForSteamStart(game, process.Id, SteamStartWait, journal.StartedUtc, logFolder, request.Showroom ? Note : null);
+                using var steamStarted = WaitForSteamStart(game, process.Id, SteamStartWait, journal.StartedUtc, logFolder, request.Showroom ? Note : null, cancel);
                 if (steamStarted is null)
                 {
-                    Note("Steam did not start rFactor.");
                     var restored = RestoreAfter(game, journal, Note);
+                    if (cancel?.WaitOne(0) == true)
+                    {
+                        Report(game, SessionStatus.Finished, "Preview cancelled. " + string.Join(" ", restored), 0, logFolder);
+                        return 0;
+                    }
+                    Note("Steam did not start rFactor.");
                     var failed = $"rFactor closed at once (exit code {process.ExitCode}) and Steam did not start it again. Launch again; if it keeps happening, report it with the session log (Open logs)." +
                                  (restored.Count > 0 ? " " + string.Join(" ", restored) : "");
                     Report(game, SessionStatus.Failed, failed, 0, logFolder);
@@ -295,7 +307,7 @@ internal static class GameSession
                 Report(game, SessionStatus.Running, request.Vr ? "rFactor is running in VR (started by Steam)." : "rFactor is running (started by Steam).", steamStarted.Id, logFolder);
                 if (request.Showroom)
                 {
-                    WaitForShowroom(steamStarted, logFolder, Note);
+                    WaitForShowroom(steamStarted, logFolder, Note, cancel);
                     CheckShowroomVideoSetup(game, journal.StartedUtc, Note);
                 }
                 else steamStarted.WaitForExit();
@@ -304,6 +316,7 @@ internal static class GameSession
             }
             if (request.TraceGame) CopyGameTrace(game, logFolder, journal.StartedUtc, Note);
             panelWheel?.Dispose();
+            filterSaves?.Dispose();
             panelSaves?.Dispose(); // its last look at seat-panel.txt
             Report(game, SessionStatus.Restoring, "Restoring the original files…", 0, logFolder);
             var kept = RestoreAfter(game, journal, Note);
@@ -446,7 +459,7 @@ internal static class GameSession
     }
 
     // The rFactor that Steam starts from this folder after a hand-off (any but the one that handed off), or null.
-    private static Process? WaitForSteamStart(string game, int handedOff, TimeSpan wait, DateTime started, string logFolder, Action<string>? showroomNote)
+    private static Process? WaitForSteamStart(string game, int handedOff, TimeSpan wait, DateTime started, string logFolder, Action<string>? showroomNote, EventWaitHandle? cancel)
     {
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < wait)
@@ -455,6 +468,7 @@ internal static class GameSession
             var found = running.FirstOrDefault(p => p.Id != handedOff);
             foreach (var other in running) if (!ReferenceEquals(other, found)) other.Dispose();
             if (found is not null) return found;
+            if (cancel?.WaitOne(0) == true) return null;
             CheckVideoStartup(logFolder);
             if (showroomNote is not null) CheckShowroomVideoSetup(game, started, showroomNote);
             Thread.Sleep(250);
@@ -462,18 +476,21 @@ internal static class GameSession
         return null;
     }
 
-    private static void WaitForShowroom(Process process, string logFolder, Action<string> note)
+    private static bool WaitForShowroom(Process process, string logFolder, Action<string> note, EventWaitHandle? cancel)
     {
         var frame = Path.Combine(logFolder, ShowroomFrame);
         var elapsed = Stopwatch.StartNew();
         while (!process.WaitForExit(200))
         {
-            if (!File.Exists(frame) && elapsed.Elapsed < TimeSpan.FromSeconds(35)) continue;
-            if (!File.Exists(frame)) note("Timed out waiting for a showroom frame.");
+            var cancelled = cancel?.WaitOne(0) == true;
+            if (!cancelled && !File.Exists(frame) && elapsed.Elapsed < TimeSpan.FromSeconds(35)) continue;
+            if (cancelled) note("Preview cancelled. Closing the showroom.");
+            else if (!File.Exists(frame)) note("Timed out waiting for a showroom frame.");
             CloseGameProcess(process, TimeSpan.FromSeconds(5));
             process.WaitForExit();
-            return;
+            return true;
         }
+        return false;
     }
 
     private static void CheckShowroomVideoSetup(string game, DateTime started, Action<string> note)
@@ -506,7 +523,7 @@ internal static class GameSession
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return ""; }
     }
 
-    private static ProcessStartInfo Stage(SessionRequest request, ref SessionJournal journal, string? proxy, string logFolder, Action<string> note, List<string> warnings)
+    private static ProcessStartInfo Stage(SessionRequest request, ref SessionJournal journal, string? proxy, string logFolder, Action<string> note, List<string> warnings, List<FilterPreset> sessionFilters)
     {
         var game = request.Game;
         var playerRelative = Path.Combine("UserData", request.Profile, request.Profile + ".PLR");
@@ -674,7 +691,7 @@ internal static class GameSession
             if (request.FileOpens) start.Environment["RF1VR_FILE_OPENS"] = "1";
             foreach (var (name, value) in request.ProxyEnvironment ?? [])
                 if (name.StartsWith("RF1VR_", StringComparison.Ordinal) && name != "RF1VR_LOG_DIR") start.Environment[name] = value;
-            LiveFilters.Stage(request, logFolder, start.Environment, note, warnings);
+            LiveFilters.Stage(request, logFolder, start.Environment, note, warnings, sessionFilters);
             LiveBindings.Stage(request, logFolder, start.Environment, note, warnings);
             if (request.Vr) OpenXrRuntimes.Apply(start, request.Runtime);
 

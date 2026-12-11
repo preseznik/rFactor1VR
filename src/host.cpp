@@ -117,7 +117,7 @@ Config LoadConfig() {
             if(value < 0 || value > 100) c.materials = false;
             value *= .01f;
         }
-        c.sceneHdr = c.materials && !c.vr && EnvFlag(L"RF1VR_SCENE_HDR");
+        c.sceneHdr = c.materials && EnvFlag(L"RF1VR_SCENE_HDR");
     }
     if(c.vr) c.on12 = true;
     const auto percent = [](const wchar_t* name) {
@@ -127,6 +127,8 @@ Config LoadConfig() {
     const auto weatherMode = EnvNumber(L"RF1VR_WEATHER",0);
     if(c.on12 && weatherMode && weatherMode <= 4) {
         c.weather = weatherMode;
+        const unsigned minutes = EnvNumber(L"RF1VR_VISUAL_TIME",1440);
+        if(minutes < 1440) c.visualTime = int(minutes);
         c.scattering = percent(L"RF1VR_SCATTERING");
         c.layeredSky = EnvFlag(L"RF1VR_LAYERED_SKY");
         if(weatherMode != 1) c.cloudShadows = percent(L"RF1VR_CLOUD_SHADOWS");
@@ -145,7 +147,10 @@ Config LoadConfig() {
         }
     }
     if(c.detailedShadows) c.shadowSoftness = percent(L"RF1VR_SHADOW_SOFTNESS");
-    if(c.sceneHdr) c.hdrBloom = percent(L"RF1VR_HDR_BLOOM");
+    if(c.sceneHdr) {
+        c.hdrBloom = percent(L"RF1VR_HDR_BLOOM");
+        c.emissive = percent(L"RF1VR_EMISSIVE");
+    }
     c.dumpImage = EnvFlag(L"RF1VR_DUMP_IMAGE");
     c.traceFrame = EnvNumber(L"RF1VR_TRACE_FRAME", 0);
     c.traceFrames = EnvNumber(L"RF1VR_TRACE_COUNT", 1);
@@ -191,12 +196,10 @@ Config LoadConfig() {
     c.fullDump = EnvFlag(L"RF1VR_FULL_DUMP");
     c.fileOpens = EnvFlag(L"RF1VR_FILE_OPENS");
     c.crashTest = EnvNumber(L"RF1VR_CRASH_TEST", 0);
-    c.keepActive = EnvNumber(L"RF1VR_KEEP_ACTIVE", c.vr ? 1 : 0) != 0;
+    c.keepActive = c.showroomPreview || EnvNumber(L"RF1VR_KEEP_ACTIVE", c.vr ? 1 : 0) != 0;
     c.shadowsOnce = EnvNumber(L"RF1VR_SHADOWS_ONCE", 1) != 0;
     c.rearviewOnce = EnvNumber(L"RF1VR_REARVIEW_ONCE", 1) != 0;
     c.mirror = EnvNumber(L"RF1VR_MIRROR", 1) != 0;
-    const unsigned chaseMouse = EnvNumber(L"RF1VR_CHASE_MOUSE", 0);
-    if(chaseMouse <= unsigned(ChaseMouse::Always)) c.chaseMouse = static_cast<ChaseMouse>(chaseMouse);
     c.chaseMouseSensitivity = std::clamp(EnvNumber(L"RF1VR_CHASE_MOUSE_SENS", 100), 25u, 300u) / 100.f;
     c.chaseStickSensitivity = std::clamp(EnvNumber(L"RF1VR_CHASE_STICK_SENS", 100), 25u, 300u) / 100.f;
     c.chaseInvertVertical = EnvFlag(L"RF1VR_CHASE_INVERT_Y");
@@ -254,6 +257,7 @@ Config LoadConfig() {
     if(c.on12 && !c.showroomPreview && !c.stereoTest) {
         c.appsEdge = EnvNumber(L"RF1VR_APPS",0);
         if(c.appsEdge > 4) c.appsEdge = 0;
+        if(c.appsEdge && !c.weather) c.scattering = .55f;
         if(c.appsEdge && !c.materials)
             for(auto& strength : c.materialStrength) strength = .65f;
         c.followHeadlights = EnvFlag(L"RF1VR_FOLLOW_HEADLIGHTS");

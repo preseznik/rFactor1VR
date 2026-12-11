@@ -19,7 +19,7 @@ float4 Hemisphere(float2 uv : TEXCOORD0) : COLOR0 {
     float r2 = dot(p,p);
     float3 ray = float3(2*p.x,1-r2,2*p.y)/(1+r2);
     SkyLight s = SkyLighting(ray.y,clamp(dot(ray,sunWorld.xyz),-1,1),sunWorld.y,viewpoint.w);
-    return SkyColour(s,ray,viewpoint.xyz,sunWorld,climate);
+    return SkyColour(s,ray,viewpoint.xyz,sunWorld,climate,false);
 }
 
 // Filter the projected alpha silhouette once, before either eye samples it.
@@ -35,10 +35,7 @@ float4 Shadow(float2 uv : TEXCOORD0) : COLOR0 {
 float3 Bright(float2 uv) {
     float3 rgb = tex2D(source,uv).rgb;
     float peak = max(rgb.r,max(rgb.g,rgb.b));
-    // Suppress highlights covered by subsequent legacy geometry or transparency.
-    float3 sdr = tex2D(visible,uv).rgb;
-    float seen = smoothstep(.58,.84,max(sdr.r,max(sdr.g,sdr.b)));
-    return rgb * (seen * min(2,max(peak-1,0)) / max(.001,peak));
+    return rgb * (min(3,max(peak-1,0)) / max(.001,peak));
 }
 float4 BloomExtract(float2 uv : TEXCOORD0) : COLOR0 {
     float3 glow = 0;
@@ -54,10 +51,20 @@ float4 BloomBlur(float2 uv : TEXCOORD0) : COLOR0 {
     rgb += (tex2D(source,uv+d*3.230769).rgb+tex2D(source,uv-d*3.230769).rgb)*.070270;
     return float4(rgb,1);
 }
-float4 BloomCombine(float2 uv : TEXCOORD0) : COLOR0 {
-    float3 glow = tex2D(source,uv).rgb * stepSize.z;
-    clip(max(glow.r,max(glow.g,glow.b))-.00005);
-    float4 scene = tex2D(visible,uv);
-    float3 energy = scene.rgb * scene.rgb;
-    return float4(sqrt(energy+(1-energy)*(1-exp2(-2.2*glow))),scene.a);
+// The world is still linear here, including transparent draws and bloom.
+// Apply one hue-preserving shoulder, then encode for the existing SDR filters.
+float4 WorldResolve(float2 uv : TEXCOORD0) : COLOR0 {
+    float4 original = tex2D(source,uv);
+    float3 c = max(0,original.rgb);
+    if(stepSize.z > 0) c += tex2D(visible,uv).rgb * stepSize.z;
+    float peak = max(c.r,max(c.g,c.b));
+    float x = max(peak-.56,0);
+    float mapped = min(peak,.56)+.44*x/(.44+x);
+    return float4(sqrt(c * (mapped / max(.00001,peak))),original.a);
+}
+
+// The fixed-function particles and labels multiply texture and vertex colour.
+float4 WorldModulate(float2 uv : TEXCOORD0, float4 diffuse : COLOR0) : COLOR0 {
+    float4 c = tex2D(source,uv)*diffuse;
+    return float4(c.rgb*c.rgb,c.a);
 }

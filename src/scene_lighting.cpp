@@ -1,4 +1,5 @@
 #include "scene_lighting.h"
+#include "emissive.h"
 #include "filters.h"
 #include "scene_pass.h"
 #include "scene_Shadow.h"
@@ -20,7 +21,7 @@ namespace {
 
 // Each variant is a full GetFunction SHA-256 on both supported builds. The size
 // check only limits hashing. Cached interfaces are held until eviction or Reset.
-enum class Kind { Other, Caster, Receiver, Diffuse, Specular, Layered, Bump,
+enum class Kind { Other, Caster, Receiver, Unlit, Diffuse, Specular, Layered, Bump,
                   Coat, CoatMap, Reflect, BumpCoat, BumpReflect, AddCoat };
 constexpr unsigned materialCount = unsigned(Kind::AddCoat) - unsigned(Kind::Diffuse) + 1;
 static_assert(std::size(kEnhanced) == materialCount && std::size(kLinear) == materialCount);
@@ -28,6 +29,7 @@ constexpr unsigned firstCoat = unsigned(Kind::Coat) - unsigned(Kind::Diffuse);
 static_assert(std::size(kReflectSky) == materialCount-firstCoat && std::size(kLinearSky) == std::size(kReflectSky));
 struct Signature { UINT bytes; Kind kind; const char* digest; };
 constexpr Signature pixels[] = {
+    {32, Kind::Unlit, "3b9ec4e357dc46e371938759e09b122ae61d9e4002a162d58de106e7ae7e331d"},
     {832, Kind::Coat, "deec531d82dc034fd9333eebdb95c3fed78fca12bca6f82c573f1b6e462ecbf7"},
     {928, Kind::CoatMap, "3befdd37f6857a452d934730d56249aa583b890360f0fa992e490299ae3353b9"},
     {640, Kind::Reflect, "b36cda36c8d70cb64c65b27bf589fdc42ceaa8044f69b99c0440643c9ef2016a"},
@@ -42,6 +44,7 @@ constexpr Signature pixels[] = {
     {104, Kind::Receiver, "263f526b4d23847b76f89a4c59f8e1d62ea419c041dc83bd908ca1d34908767e"},
 };
 constexpr Signature vertices[] = {
+    {548, Kind::Unlit, "b32d6df61ccc959ce1a03562e3f9fd7dce1be88f2c1a414fee09d2f098c3d6ae"},
     {1124, Kind::Coat, "4c4e366f4eacf5e1b37a4db294d34da4121b84d07a2e14cf49224c697b5e1e7e"},
     {1148, Kind::CoatMap, "b2dc5e70121f4baacd5d2864c72ecff44c65959c40654b2489f3b4f6de0324ac"},
     {1108, Kind::Reflect, "ee7423f7b9e85ff2f62a2175c46276c137d16fc0ade98a428555f017746dfd36"},
@@ -113,7 +116,7 @@ struct Shadow {
         valid = sampled = filtered = false;
     }
 };
-struct Counts { unsigned candidates{}, lit{}, road{}, reflected{}, live{}, maps{}, casters{}, receivers{}, skipped{}; };
+struct Counts { unsigned glow[3]{}, candidates{}, lit{}, road{}, reflected{}, live{}, maps{}, casters{}, receivers{}, skipped{}; };
 struct Hemisphere {
     scene_pass::Target map;
     ComPtr<IDirect3DPixelShader9> shader;
@@ -132,7 +135,7 @@ struct State {
     IDirect3DDevice9* owner{};
     ShaderCache<IDirect3DPixelShader9> ps;
     ShaderCache<IDirect3DVertexShader9> vs;
-    ComPtr<IDirect3DPixelShader9> programs[9][materialCount], saved;
+    ComPtr<IDirect3DPixelShader9> programs[9][materialCount], glow[2], saved;
     float savedStrength[12]{};
     bool failed{}, noLight[9][materialCount]{}, internal{};
     Hemisphere sky;
@@ -172,7 +175,7 @@ bool UpdateHemisphere(IDirect3DDevice9* d) {
     h.frame = s.frames;
     h.valid = false;
     const auto a = filters::Sky();
-    const auto& cfg = GetConfig();
+    const auto& cfg = Effects();
     if(!(a.x || a.y || a.z)) return false;
     float params[] = {a.x,a.y,a.z,cfg.layeredSky ? 1.f : 0.f,
         a.windX,a.windZ,a.clouds,cfg.scattering,0.f,0.f,0.f,a.obscured};
@@ -181,7 +184,6 @@ bool UpdateHemisphere(IDirect3DDevice9* d) {
     for(unsigned i=0; i<std::size(params); ++i)
         if(std::abs(params[i]-h.params[i]) > (i>=8 && i<11 ? 1.f : .0015f)) update = true;
     if(update) {
-        if(hdr::pending == d) hdr::Flush(d);
         scene_pass::Saved saved;
         bool ok = (h.shader || SUCCEEDED(d->CreatePixelShader(reinterpret_cast<const DWORD*>(sceneHemisphere),&h.shader))) &&
             (h.map.surface || h.map.Create(d,256,256,D3DFMT_A8R8G8B8)) && saved.Capture(d,s.shadowState);
@@ -476,7 +478,6 @@ bool Soften(IDirect3DDevice9* device, Shadow& map) {
     const unsigned side = map.size*2;
     if(!s.soften && FAILED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(sceneShadow),&s.soften))) return false;
     if(!map.soft.surface && !map.soft.Create(device,side,side,D3DFMT_A8R8G8B8)) return false;
-    if(hdr::pending == device) hdr::Flush(device);
     scene_pass::Saved saved;
     if(!saved.Capture(device,s.shadowState)) return false;
     const float radius = 2.f*GetConfig().shadowSoftness/side;
@@ -569,11 +570,12 @@ void Recording(IDirect3DDevice9* device, bool active) noexcept {
     if(active) recording = device;
     else if(recording == device) recording = nullptr;
 }
-void Begin(IDirect3DDevice9* device, int eye) noexcept {
+void Begin(IDirect3DDevice9* device, int eye, IDirect3DSurface9* output) noexcept {
     if(!ready || (!Effects().materials && !Effects().softLighting && !Effects().detailedShadows)) return;
     if(s.owner && s.owner != device) OnReset();
     if(s.failed) return;
     s.owner = activeDevice = device;
+    hdr::Begin(eye,output);
     s.eye = eye;
     s.count = {};
     if(eye != 1) ++s.frames;
@@ -586,9 +588,8 @@ void Begin(IDirect3DDevice9* device, int eye) noexcept {
         for(auto& map : s.maps) map.sampled = false;
 }
 void End() noexcept {
-    if(hdr::pending) hdr::Flush(hdr::pending);
+    hdr::End(activeDevice ? activeDevice : hdr::pending);
     if(!activeDevice) return;
-    if(GetConfig().sceneHdr) hdr::End(activeDevice);
     auto& missed = s.unlit[s.eye == 1];
     if(s.count.candidates && !s.count.lit) ++missed;
     if(s.frames == 1 || s.frames == 120 || s.frames % 600 == 0 || FrameTracing()) {
@@ -596,6 +597,9 @@ void End() noexcept {
         Log("lighting: frame %u eye %d candidates %u lit %u maps %u casters %u receivers %u skipped %u stock-only frames %u",
             s.frames,s.eye,c.candidates,c.lit,c.maps,c.casters,c.receivers,c.skipped,missed);
         if(Effects().materials) Log("materials: frame %u eye %d static %u reflective %u", s.frames, s.eye, c.road,c.reflected);
+        if(Effects().sceneHdr && Effects().emissive)
+            Log("emissive: frame %u eye %d bulbs %u signals %u vehicle %u strength %.2f",
+                s.frames,s.eye,c.glow[0],c.glow[1],c.glow[2],Effects().emissive);
         if(GetConfig().skyReflections) Log("reflections: frame %u eye %d updates %u draws %u",
             s.frames,s.eye,s.sky.updates,c.live);
         const auto& m = s.surfaces[s.eye == 1];
@@ -684,6 +688,29 @@ Change Prepare(IDirect3DDevice9* device, bool buffered) noexcept {
         return Change::None;
     }
     const auto& config = Effects();
+    // Validate the complete shader pair, texture upload and draw state. Never
+    // infer a lamp from brightness, texture dimensions or clock time.
+    if(config.emissive && device==hdr::pending && (kind==Kind::Unlit || kind==Kind::Diffuse)) {
+        const auto light = emissive::Bound(device);
+        if(light!=emissive::Light::None && SUCCEEDED(device->GetVertexShader(&vs)) &&
+           s.vs.Lookup(vs.Get(),vertices)==kind && hdr::Bound(device) && stereo::WorldTarget(device)) {
+            const bool unlit = kind==Kind::Unlit;
+            auto& program = s.glow[unlit];
+            const BYTE* code = unlit ? kUnlitGlow[0] : kDiffuseGlow[0];
+            const float gain[] = {config.emissive*6.f,0,0,0};
+            if((program || SUCCEEDED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(code),&program))) &&
+               SUCCEEDED(device->GetPixelShaderConstantF(29,s.savedStrength,3)) &&
+               SUCCEEDED(device->SetPixelShaderConstantF(29,gain,1))) {
+                if(SUCCEEDED(device->SetPixelShader(program.Get()))) {
+                    s.saved = std::move(ps);
+                    ++s.count.glow[unsigned(light)-1];
+                    return Change::Linear;
+                }
+                if(FAILED(device->SetPixelShaderConstantF(29,s.savedStrength,1))) Disable("restore lamp controls");
+            }
+            return Change::None;
+        }
+    }
     const bool diffuse = kind >= Kind::Diffuse && (config.materials || (kind <= Kind::Bump && config.softLighting));
     if(!diffuse && !(kind == Kind::Receiver && GetConfig().detailedShadows)) return Change::None;
     if(FAILED(device->GetVertexShader(&vs)) || s.vs.Lookup(vs.Get(), vertices) != (kind == Kind::AddCoat ? Kind::Coat : kind)) return Change::None;
@@ -692,37 +719,33 @@ Change Prepare(IDirect3DDevice9* device, bool buffered) noexcept {
     if(kind == Kind::Receiver) return Receive(device);
     if(!Opaque(device, kind)) return Change::None;
     const bool road = config.materials && (kind == Kind::Layered || kind == Kind::Bump) && StaticSurface(device);
-    const bool live = kind >= Kind::Coat && config.skyReflections && UpdateHemisphere(device);
+    const bool live = kind >= Kind::Coat && config.weather && config.skyReflections && UpdateHemisphere(device);
     if(!activeDevice) return Change::None;
     bool masked = ((kind >= Kind::Coat && config.sceneReflections) || (road && config.wetRoad)) && MaskReady(device);
-    auto* shader = config.materials && config.sceneHdr ? Replacement(device, kind, true, live, masked) : nullptr;
-    const bool linear = shader && hdr::Start(device);
-    if(!linear) shader = Replacement(device, kind, false, live, masked);
+    const bool linear = config.materials && hdr::Bound(device);
+    auto* shader = Replacement(device,kind,linear,live,masked);
     if(masked && (!shader || !SetMask(device,true))) {
         masked = false;
         shader = Replacement(device,kind,linear,live,false);
     }
     if(!shader) {
-        if(linear) hdr::AfterDraw(device);
         return Change::None;
     }
     if(config.materials) {
         const float* sun = filters::Sunlight();
         float controls[12] = {road ? config.roadGrain : 0.f,config.metallicPaint,config.skyReflections,road ? 1.f : 0.f,
-            0,0,0,0,sun[0],sun[1],sun[2],linear ? hdr::Marker() : 1.f};
+            0,0,0,0,sun[0],sun[1],sun[2],1.f};
         memcpy(controls+4,config.materialStrength,sizeof config.materialStrength);
         if(!road) controls[4] = 0;
         if((live && !BindSky(device)) || FAILED(device->GetPixelShaderConstantF(29,s.savedStrength,3)) ||
            FAILED(device->SetPixelShaderConstantF(29,controls,3))) {
             if(masked) SetMask(device,false);
             RestoreSky(device);
-            if(linear) hdr::AfterDraw(device);
             return Change::None;
         }
     }
     if(FAILED(device->SetPixelShader(shader))) {
         if(masked) SetMask(device,false);
-        if(linear) hdr::AfterDraw(device);
         RestoreSky(device);
         if(config.materials && FAILED(device->SetPixelShaderConstantF(29,s.savedStrength,3))) Disable("restore material controls");
         return Change::None;
@@ -754,7 +777,6 @@ bool Restore(IDirect3DDevice9* device, Change change, HRESULT result) noexcept {
                 Log("surfaces: masked draw failed, error %08lx",result);
             }
         }
-        if(change == Change::Linear) hdr::AfterDraw(device);
         RestoreSky(device);
         if(Effects().materials && FAILED(device->SetPixelShaderConstantF(29,s.savedStrength,3))) Disable("restore material controls");
         if(FAILED(device->SetPixelShader(s.saved.Get()))) Disable("restore diffuse shader");

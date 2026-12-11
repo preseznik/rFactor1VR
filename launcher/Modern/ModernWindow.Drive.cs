@@ -24,22 +24,9 @@ internal sealed partial class ModernWindow
     private bool closeAfterPreview;
     private PreviewBatch? previewBatch;
 
-    private sealed record PreviewCar(string Path, string Label, PreviewSource Source);
-
-    private sealed class PreviewBatch(string game, string profile, string track, DriveContent content, Choices choices, PreviewCar[] cars, bool missingOnly)
-    {
-        public readonly string Game = game, Profile = profile, Track = track;
-        public readonly DriveContent Content = content;
-        public readonly Choices Choices = choices;
-        public readonly PreviewCar[] Cars = cars;
-        public readonly bool MissingOnly = missingOnly;
-        public readonly List<string> Failures = [];
-        public int Index, Saved, Skipped;
-        public bool Stop;
-        public DateTime Started;
-        public string Progress => (Stop ? "Stopping after" : "Capturing") +
-            $" car {Index + 1} of {Cars.Length} · {Cars[Index].Label}";
-    }
+    private CancellationTokenSource? previewScan;
+    private string GenerationLabel => previewBatch is { Stop: true } || previewScan?.IsCancellationRequested == true
+        ? "Cancelling…" : previewBatch is not null || findingPreviews ? "Cancel generation" : "Generate missing car previews…";
 
     private void BuildDrivePage()
     {
@@ -66,9 +53,12 @@ internal sealed partial class ModernWindow
         Ui.Tip(modes, "Practice starts alone on track. Race uses the profile’s quick-race opponents and laps.");
         var session = new PageStack();
         Field(session, "Session", modes);
+        BindStartTime();
+        Field(session, "Time of day", startClock);
         Field(session, "Preset", BuildPresetRow());
         var series = new PageStack();
         Field(series, "Series", mod);
+        Field(series, "Time mode", timeMode);
         series.Add(Ui.Row(generatePreviews));
         page.Add(Ui.Card(new Columns(session, series, 980, 0.52, 26), new Thickness(16, 10, 16, 6)));
         generatePreviews.Click += async (_, _) => await GenerateMissingPreviews();
@@ -146,18 +136,19 @@ internal sealed partial class ModernWindow
 
     private async Task GenerateMissingPreviews()
     {
+        if (previewBatch is not null || findingPreviews) { StopPreviewBatch(); return; }
         if (!generatePreviews.IsEnabled || SelectedInstall() is not { } game || content is not { } catalog) return;
+        using var scan = previewScan = new CancellationTokenSource();
         findingPreviews = true;
         EnableActions();
         notice.Text = "Checking installed car previews…";
         PreviewCar[] missing;
         try
         {
-            missing = await Task.Run(() => catalog.Cars(DriveContent.QuickDrive)
-                .Select(x => (Car: x, Source: catalog.Preview(x.Path, false)))
-                .Where(x => x.Source is not null && !x.Source.HasPreview(game))
-                .Select(x => new PreviewCar(x.Car.Path, x.Car.Label, x.Source!)).ToArray());
+            missing = await Task.Run(() => PreviewBatch.Missing(catalog, game, scan.Token));
+            scan.Token.ThrowIfCancellationRequested();
         }
+        catch (OperationCanceledException) when (scan.IsCancellationRequested) { return; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
             if (!closed) notice.Text = "Could not check installed previews. " + error.Message;
@@ -165,13 +156,14 @@ internal sealed partial class ModernWindow
         }
         finally
         {
+            previewScan = null;
             findingPreviews = false;
             if (!closed) EnableActions();
         }
         if (closed || SelectedInstall() != game) return;
         if (missing.Length == 0) { notice.Text = "Every drivable car in this installation has a preview."; return; }
-        if (ModernDialog.Confirm(this, $"Generate previews for {missing.Length} cars? rFactor opens once per car. " +
-            "You can stop after the current car and resume later.", "Generate missing car previews"))
+        if (ModernDialog.Confirm(this, $"Generate previews for {missing.Length} cars? rFactor runs in the background once per car. " +
+            "You can cancel at any time and resume later.", "Generate missing car previews"))
             BeginPreviewBatch(missing, true);
         else notice.Text = $"{missing.Length} cars are missing previews.";
     }
@@ -204,7 +196,7 @@ internal sealed partial class ModernWindow
                     entry.Path, batch.Track, batch.Choices, [], new Dictionary<string, string> { ["RF1VR_SHOWROOM_PREVIEW"] = "1" }, controls)
                     with { Driving = null, PadRumble = 0 };
                 batch.Started = DateTime.UtcNow;
-                StartSession(request);
+                StartSession(batch.Prepare(request));
                 notice.Text = batch.Progress;
                 EnableActions();
                 return;
@@ -226,6 +218,7 @@ internal sealed partial class ModernWindow
                 ? status.Message : "The showroom session ended before reporting its result.");
             return;
         }
+        if (batch.Stop) { FinishPreviewBatch(); return; }
         var entry = batch.Cars[batch.Index];
         var frame = Path.Combine(log, GameSession.ShowroomFrame);
         try
@@ -250,8 +243,15 @@ internal sealed partial class ModernWindow
 
     private void StopPreviewBatch()
     {
+        if (previewScan is not null)
+        {
+            previewScan.Cancel();
+            notice.Text = "Preview scan cancelled.";
+            EnableActions();
+            return;
+        }
         if (previewBatch is not { } batch) return;
-        batch.Stop = true;
+        batch.Cancel();
         notice.Text = batch.Progress;
         EnableActions();
     }
@@ -260,7 +260,10 @@ internal sealed partial class ModernWindow
     {
         var batch = previewBatch!;
         previewBatch = null;
-        if (!batch.MissingOnly)
+        var cancelled = batch.Stop;
+        batch.Dispose();
+        if (cancelled && error is null) notice.Text = $"Generation cancelled. Saved {batch.Saved} preview(s).";
+        else if (!batch.MissingOnly)
             notice.Text = error ?? (batch.Saved > 0 ? "Car preview saved." :
                 batch.Failures.FirstOrDefault() ?? "No showroom preview was captured.");
         else
@@ -268,7 +271,7 @@ internal sealed partial class ModernWindow
             var result = $"Saved {batch.Saved} of {batch.Cars.Length} missing car previews.";
             if (batch.Skipped > 0) result += $" {batch.Skipped} already had artwork.";
             if (batch.Failures.Count > 0) result += $" {batch.Failures.Count} failed. First failure: {batch.Failures[0]}";
-            notice.Text = error is not null ? result + " " + error : batch.Stop ? result + " Stopped." : result;
+            notice.Text = error is not null ? result + " " + error : result;
         }
         EnableActions();
         if (closeAfterPreview) Dispatcher.BeginInvoke(Close);
@@ -326,7 +329,11 @@ internal sealed class DriveCard : Border
     private readonly TextBlock name = new();
     private readonly Grid frame = new() { ClipToBounds = true };
     private readonly ComboBox selector;
-    private readonly TextBox find = new() { Width = 210 };
+    private readonly TextBox find = new();
+    private readonly ComboBox ratingFilter = new() { Width = 128, ItemsSource = Ratings.Filters, SelectedIndex = 0 };
+    private readonly ComboBox ratedOptions = new();
+    private readonly TextBlock ratingHint = new() { IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(22, 10, 40, 0), TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly ListBox matches = new() { MaxHeight = 340, Focusable = false };
     private readonly Popup results = new() { StaysOpen = false, Placement = PlacementMode.Bottom, AllowsTransparency = true };
     private readonly DockPanel bottom = new();
@@ -403,7 +410,7 @@ internal sealed class DriveCard : Border
         frame.SizeChanged += (_, e) => { if (e.WidthChanged) frame.Height = Math.Clamp(e.NewSize.Width * 0.5, 150, 390); };
         frame.Height = 260;
 
-        selector.Margin = new Thickness(12, 10, 8, 12);
+        ratedOptions.Margin = selector.Margin = new Thickness(12, 10, 12, 0);
         System.Windows.Automation.AutomationProperties.SetName(selector, title);
         BuildFind(title.ToLowerInvariant());
         selector.SelectionChanged += (_, _) => ShowRating();
@@ -421,18 +428,42 @@ internal sealed class DriveCard : Border
     private void BuildFind(string noun)
     {
         find.Named(Ui.Id(selector) + "Find");
-        find.Tag = $"Find a {noun}…";
-        find.Margin = new Thickness(0, 10, 12, 12);
+        find.Tag = $"Find a {noun} or #tag…";
+        find.Margin = new Thickness(12, 8, 8, 12);
+        ratingFilter.Margin = new Thickness(0, 8, 12, 12);
+        ratingFilter.Named(Ui.Id(selector) + "RatingFilter");
+        ratedOptions.Named(Ui.Id(selector) + "RatedOptions");
+        System.Windows.Automation.AutomationProperties.SetName(ratingFilter, $"Filter by exact {noun} rating");
+        System.Windows.Automation.AutomationProperties.SetName(ratedOptions, $"Matching {noun}s");
+        ratingFilter.SelectionChanged += (_, _) =>
+        {
+            FilterRatings();
+            if (find.Text.Length > 0) ShowMatches();
+        };
+        ratedOptions.SelectionChanged += (_, _) =>
+        {
+            if (ratedOptions.SelectedItem is Option item && !ReferenceEquals(selector.SelectedItem, item)) Pick(item);
+        };
+        FilterRatings();
         System.Windows.Automation.AutomationProperties.SetName(find, $"Find a {noun}");
         Ui.Tip(find, noun == "car" ? "Type part of a car's name, team, driver, number or class." : "Type part of a track's name, venue, location or layout.");
         matches.Named(Ui.Id(selector) + "Matches");
         matches.SetResourceReference(BackgroundProperty, "PanelHigh");
         results.Child = matches;
         results.PlacementTarget = bottom;
-        DockPanel.SetDock(find, Dock.Right);
-        bottom.Children.Add(find);
+        var search = new DockPanel();
+        DockPanel.SetDock(ratingFilter, Dock.Right);
+        search.Children.Add(ratingFilter);
+        search.Children.Add(find);
+        DockPanel.SetDock(search, Dock.Bottom);
+        bottom.Children.Add(search);
         bottom.Children.Add(results); // in the card's tree: the window's styles reach the list
-        bottom.Children.Add(selector);
+        var choices = new Grid();
+        choices.Children.Add(selector);
+        choices.Children.Add(ratedOptions);
+        ratingHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        choices.Children.Add(ratingHint);
+        bottom.Children.Add(choices);
         find.TextChanged += (_, _) => ShowMatches();
         find.PreviewKeyDown += (_, e) =>
         {
@@ -452,9 +483,28 @@ internal sealed class DriveCard : Border
         };
     }
 
+    // Filtering must not change the active car/track, its dependent lists or the saved drive.
+    // Show a filtered list until the user picks an entry, keeping the source selection intact.
+    private void FilterRatings()
+    {
+        var filtering = ratingFilter.SelectedIndex > 0;
+        Ui.Shown(selector, !filtering);
+        Ui.Shown(ratedOptions, filtering);
+        Ui.Shown(ratingHint, false);
+        if (!filtering) { ratedOptions.ItemsSource = null; return; }
+        var include = Ratings.Filter(ratingFilter.SelectedIndex, isTrack);
+        var items = selector.Items.OfType<Option>().Where(o => include(o.Value)).ToList();
+        ratedOptions.ItemsSource = items;
+        ratedOptions.SelectedItem = items.FirstOrDefault(o => ReferenceEquals(o, selector.SelectedItem));
+        ratedOptions.IsEnabled = items.Count > 0;
+        ratingHint.Text = items.Count == 0 ? "Nothing matches this rating" : $"Choose from {items.Count} matches";
+        Ui.Shown(ratingHint, ratedOptions.SelectedItem is null);
+    }
+
     private void ShowMatches()
     {
-        var found = DriveSearch.Find(selector.Items.OfType<Option>(), find.Text, SearchText);
+        var options = ratingFilter.SelectedIndex > 0 ? ratedOptions : selector;
+        var found = DriveSearch.Find(options.Items.OfType<Option>(), find.Text, SearchText);
         matches.Items.Clear();
         if (DriveSearch.Words(find.Text).Length == 0) { results.IsOpen = false; return; }
         foreach (var option in found) matches.Items.Add(option);
@@ -484,6 +534,7 @@ internal sealed class DriveCard : Border
     // The selected car's or track's rating (none shown without a selection).
     public void ShowRating()
     {
+        if (ratingFilter.SelectedIndex > 0) FilterRatings();
         var value = (selector.SelectedItem as Option)?.Value;
         Rating.Value = Ratings.Get(value, isTrack);
         Rating.Visibility = value is null ? Visibility.Collapsed : Visibility.Visible;

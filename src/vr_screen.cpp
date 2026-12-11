@@ -1,6 +1,7 @@
 #include "vr_screen.h"
 #include "depth_probe.h"
 #include "depth_effects.h"
+#include "scene_hdr.h"
 #include "stereo.h"
 #include "desktop_mirror.h"
 #include "filters.h"
@@ -918,9 +919,9 @@ bool UpdatePanel(const panel::View& view) {
     wait.timeout = 100'000'000;
     bool written = false;
     if(Check(xrWaitSwapchainImage(s.panelChain, &wait), "wait seat panel image") && index < s.panelImages.size()) {
-        const D3D11_BOX box{0,0,0,apps::Width,app ? UINT(app->height) : 0,1};
+        const D3D11_BOX box{0,0,0,app ? UINT(app->width) : 0,app ? UINT(app->height) : 0,1};
         s.context->UpdateSubresource(s.panelImages[index].texture, 0, app ? &box : nullptr,
-                                    app ? app->pixels : pixels.data(), (app ? apps::Width : kPanelWidth) * 4, 0);
+                                    app ? app->pixels : pixels.data(), (app ? apps::TextureWidth : kPanelWidth) * 4, 0);
         written = true;
     }
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -957,8 +958,8 @@ bool PanelLayer(XrCompositionLayerQuad& quad) {
     quad.pose = s.panelAnchor;
     quad.size = {0.6f, 0.8f};
     if(app) {
-        quad.subImage.imageRect.extent = {apps::Width, app->height};
-        quad.size = {0.64f, 0.64f * app->height / apps::Width};
+        quad.subImage.imageRect.extent = {app->width, app->height};
+        quad.size = {0.64f * app->width / apps::Width, 0.64f * app->height / apps::Width};
     }
     if(view.hudPage) {
         const float yaw = 2 * std::atan2(s.panelAnchor.orientation.y, s.panelAnchor.orientation.w);
@@ -989,8 +990,10 @@ void EndFrame(IDirect3DDevice9* device) {
         Lap(HudStage, start);
         depth_probe::Capture(s.on12.Get(), s.d3d12.Get(), s.queue.Get(), s.eyes[0].depth.Get(), s.eyes[1].depth.Get());
         if(depth_effects::Enabled())
-            depth_effects::Stereo(device, s.eyes[0].texture.Get(), s.eyes[0].depth.Get(), stereo::EyeProjection(0),
-                                  s.eyes[1].texture.Get(), s.eyes[1].depth.Get(), stereo::EyeProjection(1));
+            depth_effects::Stereo(device, hdr::EyeInput(0,s.eyes[0].texture.Get()), s.eyes[0].depth.Get(), stereo::EyeProjection(0),
+                                  hdr::EyeInput(1,s.eyes[1].texture.Get()), s.eyes[1].depth.Get(), stereo::EyeProjection(1));
+        hdr::Resolve(device,0);
+        hdr::Resolve(device,1);
         // Both eyes are complete. Filter before unwrapping so the mirror samples the same result.
         if(filters::Enabled())
             filters::Stereo(device, s.eyes[0].texture, s.eyes[0].surface, s.eyes[1].texture, s.eyes[1].surface);

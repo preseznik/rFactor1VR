@@ -3,11 +3,15 @@ using System.Numerics;
 
 namespace RFactor1VR;
 
-// Display-referred RGB. The preset carries a 16³ RGB cube, never an external filename.
-// Bake both looks once per session into two stacked 32³ BGRA strips for shader model 3.
+// Display-referred RGB. The preset carries a 16³ (legacy), 32³ or 64³ RGB cube, never an external filename.
+// Bake both looks once per session into two stacked BGRA strips for shader model 3.
 internal sealed class FilterGrade
 {
-    private const int Size = 16, BakeSize = 32;
+    private readonly int size;
+    internal static int Dimension(string? lut) => lut?.Length switch
+    {
+        16*16*16*4 => 16, 32*32*32*4 => 32, 64*64*64*4 => 64, _ => 0
+    };
     private readonly FilterLook look;
     private readonly Vector3[]? cube;
     private readonly Vector3 balance;
@@ -18,6 +22,7 @@ internal sealed class FilterGrade
     internal FilterGrade(FilterLook look, string? lut)
     {
         this.look = look;
+        size = Dimension(lut);
         if (lut != null) cube = Decode(lut);
         (sin, cos) = MathF.SinCos(look.Hue * MathF.PI / 180);
         // Relative black-body radiance at representative red, green and blue
@@ -43,13 +48,13 @@ internal sealed class FilterGrade
         if (look.Sepia != 0)
             c = Vector3.Lerp(c, new Vector3(1.2f,1.04f,.81f)*Vector3.Dot(c,Luma), look.Sepia/100f);
         c = Vector3.Clamp(c, Vector3.Zero, Vector3.One);
-        return cube == null ? c : Vector3.Lerp(c, Sample(cube, Size, c), look.LutMix/100f);
+        return cube == null ? c : Vector3.Lerp(c, Sample(cube, size, c), look.LutMix/100f);
     }
 
     internal static byte[] Atlas(FilterPreset preset)
     {
         preset.Validate();
-        const int n = BakeSize;
+        int n = Dimension(preset.Lut) == 64 ? 64 : 32;
         var pixels = new byte[2*n*n*n*4];
         int index = 0;
         foreach (var look in new[] {preset.Day, preset.Night})
@@ -66,7 +71,7 @@ internal sealed class FilterGrade
                         pixels[index++] = 255;
                     }
         }
-        // Alpha is unused by the RGB lookup. Pack the 128x128 mask into the first 16 rows.
+        // Alpha is unused by the RGB lookup. Pack the 128x128 mask at the start of the atlas.
         if (preset.Day.Dirt > 0 || preset.Night.Dirt > 0)
         {
             var dirt = DecodeDirt(preset.DirtMap);
@@ -123,8 +128,9 @@ internal sealed class FilterGrade
 
     internal static Vector3[] Decode(string encoded)
     {
-        var bytes = new byte[Size*Size*Size*3];
-        if (encoded.Length != bytes.Length/3*4 || !Convert.TryFromBase64String(encoded, bytes, out int used) || used != bytes.Length)
+        var n = Dimension(encoded);
+        var bytes = new byte[n*n*n*3];
+        if (n == 0 || encoded.Length != bytes.Length/3*4 || !Convert.TryFromBase64String(encoded, bytes, out int used) || used != bytes.Length)
             throw new IOException("Invalid embedded colour table. Import a new 3D .cube file.");
         var result = new Vector3[bytes.Length/3];
         for (int i = 0; i < result.Length; ++i)
@@ -145,7 +151,43 @@ internal sealed class FilterGrade
         return Vector3.Lerp(Slice(offset),Slice(offset+n*n),pos.Z-b);
     }
 
-    internal static string ImportCube(string file)
+    internal static string ImportTable(string file, int quality = 32)
+    {
+        if (Path.GetExtension(file).Equals(".cube", StringComparison.OrdinalIgnoreCase)) return ImportCube(file,quality);
+        using var stream = File.OpenRead(file);
+        return ImportPng(stream,quality);
+    }
+
+    // AC strip layout is R across, G down and B in successive square tiles.
+    internal static string ImportPng(Stream stream, int quality)
+    {
+        Span<byte> header = stackalloc byte[24];
+        if (stream.Length > 4*1024*1024 || stream.Read(header) != 24 ||
+            !header[..8].SequenceEqual(new byte[] { 137,80,78,71,13,10,26,10 }) ||
+            !header[12..16].SequenceEqual("IHDR"u8)) throw new IOException("Invalid PNG colour table.");
+        int n = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[20..]);
+        if (n is < 2 or > 65 || System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[16..]) != n*n)
+            throw new IOException("Choose a horizontal PNG colour strip with 2 to 65 square tiles.");
+        stream.Position = 0;
+        try
+        {
+            using var image = new Bitmap(stream);
+            if (image.Width != n*n || image.Height != n) throw new IOException("Inconsistent PNG dimensions.");
+            var data = new Vector3[n*n*n];
+            for (int b = 0; b < n; b++)
+                for (int g = 0; g < n; g++)
+                    for (int r = 0; r < n; r++)
+                    {
+                        var c = image.GetPixel(b*n+r,g);
+                        data[r+n*(g+n*b)] = new Vector3(c.R,c.G,c.B)/255;
+                    }
+            return Encode(data,n,Vector3.Zero,Vector3.One,quality);
+        }
+        catch (Exception e) when (e is ArgumentException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException)
+        { throw new IOException("Unreadable PNG colour table.", e); }
+    }
+
+    internal static string ImportCube(string file, int quality = 32)
     {
         using var input = File.OpenRead(file);
         if (input.Length > 16*1024*1024) throw new IOException("Colour tables can be at most 16 MB.");
@@ -182,13 +224,19 @@ internal sealed class FilterGrade
             else throw Invalid();
         }
         if (size == 0 || count != data.Length || high.X <= low.X || high.Y <= low.Y || high.Z <= low.Z) throw Invalid();
-        var bytes = new byte[Size*Size*Size*3];
+        return Encode(data,size,low,high,quality);
+    }
+
+    private static string Encode(Vector3[] data, int size, Vector3 low, Vector3 high, int quality)
+    {
+        if (quality is not (32 or 64)) throw new IOException("Choose 32 or 64 samples.");
+        var bytes = new byte[quality*quality*quality*3];
         int index = 0;
-        for (int b = 0; b < Size; ++b)
-            for (int g = 0; g < Size; ++g)
-                for (int r = 0; r < Size; ++r)
+        for (int b = 0; b < quality; ++b)
+            for (int g = 0; g < quality; ++g)
+                for (int r = 0; r < quality; ++r)
                 {
-                    var c = Sample(data, size, (new Vector3(r,g,b)/(Size-1)-low)/(high-low));
+                    var c = Sample(data, size, (new Vector3(r,g,b)/(quality-1)-low)/(high-low));
                     bytes[index++] = Byte(c.X);
                     bytes[index++] = Byte(c.Y);
                     bytes[index++] = Byte(c.Z);

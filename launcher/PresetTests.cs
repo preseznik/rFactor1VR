@@ -8,6 +8,7 @@ internal static class PresetTests
         "QUICK Failure Rate=\"2\" // Mechanical failure rate (0-none, 1-normal, 2-timescaled, disabled: 3-season)\r\n" +
         "QUICK Formation Lap=\"3\" // 0=standing start, 1=formation lap & standing start\r\n" +
         "QUICK Flag Rules=\"2\"\r\n" +
+        "Practice1StartingTime=\"-2\"\r\n" +
         "QUICK RaceStartingTime=\"845\" // -3=random, -2=random daytime, -1=default RFM\r\n" +
         "QUICK Damage Multiplier=\"500\" // out of range: left alone\r\n" +
         "QUICK AI Driver Strength=\"95\" // 100 should approximate real life\r\n" +
@@ -28,9 +29,12 @@ internal static class PresetTests
         var path = Path.Combine(data, "Race.PLR");
         File.WriteAllBytes(path, CodePages.Windows1252.GetBytes(Player));
         var profile = RaceSettings.FromPlayer(path);
-        check(profile == new RaceSettings(Opponents: 9, RaceEnd: 1, Laps: 5, AiStrength: 95, StartTime: 845, Formation: 3, Flags: 2, Failures: 2, Fuel: 1),
+        check(profile == new RaceSettings(Opponents: 9, RaceEnd: 1, Laps: 5, AiStrength: 95, StartTime: 845, Formation: 3, Flags: 2, Failures: 2, Fuel: 1, PracticeStartTime: -2),
             "the profile's race settings are read; a missing, out-of-range or unreadable key is left out");
         check(RaceSettings.FromPlayer(Path.Combine(data, "missing.PLR")) == new RaceSettings(), "no profile: no race settings");
+        check((profile with { PracticeStartTime = 1439 }).Changes(profile).Single() is { Key: "Practice1StartingTime", Value: "1439" }
+              && (profile with { StartTime = 0 }).Changes(profile).Single() is { Key: "QUICK RaceStartingTime", Value: "0" }
+              && !new RaceSettings(PracticeStartTime: 1440).Valid, "practice and race start times change independently, including midnight");
         var edited = profile with { Opponents = 15, Laps = 5, Minutes = 30 };
         var changes = edited.Changes(profile);
         check(changes.Count == 2 && changes["QUICK Opponents"] == "15" && changes["QUICK Race Time"] == "30",
@@ -53,7 +57,7 @@ internal static class PresetTests
     private static void Presets(Action<bool, string> check)
     {
         check(DrivePresets.Load().Count == 0, "no presets file: no presets");
-        var race = new RaceSettings(Opponents: 12, Laps: 10);
+        var race = new RaceSettings(Opponents: 12, Laps: 10, PracticeStartTime: 865, StartTime: -3);
         var first = new DrivePreset("Toban sprint", "WRC_SUBARU.rfm", @"GAMEDATA\VEHICLES\A.VEH", @"GAMEDATA\LOCATIONS\T\T.SCN", StartModes.Race, race);
         var list = DrivePresets.Replace([], first);
         list = DrivePresets.Replace(list, new DrivePreset("Alpha", Start: StartModes.Practice));

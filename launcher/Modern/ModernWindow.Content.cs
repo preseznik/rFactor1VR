@@ -160,6 +160,7 @@ internal sealed partial class ModernWindow
     // The detail lines of a car or track, as the browser shows them.
     private IEnumerable<(string Caption, string Value)> BrowserFacts(BrowserEntry entry, string? game)
     {
+        if (ContentTags.BuiltIn(entry.Path) is { Length: > 0 } builtIn) yield return ("Tags", builtIn);
         string Relative(string path) => game is not null ? Path.GetRelativePath(game, path) : path;
         var series = entry.Series.Count == 0 ? "None: in no series, so it is driven with Series: None (any car on any track)."
             : string.Join(", ", entry.Series.Select(s => s.Label));
@@ -348,7 +349,9 @@ internal sealed partial class ModernWindow
         private readonly bool isTrack;
         private readonly string key;
         private readonly TextBox filter;
-        private readonly ComboBox series;
+        private readonly ComboBox series, ratingFilter;
+        private readonly TextBox tags = new() { Tag = "Your #tags", Width = 200, MaxLength = 1600 };
+        private string? editingPath;
         private readonly TextBlock count;
         private readonly ListBox tiles;
         private readonly Image picture = new() { Stretch = Stretch.Uniform, MaxHeight = 260 };
@@ -360,6 +363,7 @@ internal sealed partial class ModernWindow
         private readonly TextBlock bestsText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
         private readonly RatingDots rating = new(17, editable: true) { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 2) };
         private readonly TextButton select, show, setPicture, removePicture;
+        private readonly TextButton? generate, capture;
         private readonly FrameworkElement details, empty;
         private List<BrowserTile> all = [];
         private string? game;
@@ -376,9 +380,11 @@ internal sealed partial class ModernWindow
             this.isTrack = isTrack;
             key = isTrack ? "Tracks" : "Cars";
             var noun = isTrack ? "track" : "car";
-            filter = new TextBox { Tag = isTrack ? "Filter by name, venue, location or series" : "Filter by name, team, driver, class or series", Width = 340 }.Named(key + "Filter");
+            filter = new TextBox { Tag = isTrack ? "Name, venue, series or #tag" : "Name, team, driver, class or #tag", Width = 275 }.Named(key + "Filter");
             System.Windows.Automation.AutomationProperties.SetName(filter, "Filter " + key.ToLowerInvariant());
-            series = new ComboBox { Width = 260 }.Named(key + "Series");
+            ratingFilter = new ComboBox { Width = 130, ItemsSource = Ratings.Filters, SelectedIndex = 0 }.Named(key + "RatingFilter");
+            System.Windows.Automation.AutomationProperties.SetName(ratingFilter, "Filter " + key.ToLowerInvariant() + " by exact rating");
+            series = new ComboBox { Width = 210 }.Named(key + "Series");
             System.Windows.Automation.AutomationProperties.SetName(series, "Series");
             count = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
             count.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
@@ -400,9 +406,15 @@ internal sealed partial class ModernWindow
             // Left: the title, the filters and the tiles.
             var top = new StackPanel { Margin = new Thickness(30, 18, 18, 8) };
             top.Children.Add(Shapes.Title(new TextBlock { Text = key }));
-            var bar = Ui.Row(filter, series, count);
+            var bar = Ui.Row(filter, series, ratingFilter, count);
             bar.Margin = new Thickness(0, 6, 0, 0);
             top.Children.Add(bar);
+            if (!isTrack)
+            {
+                generate = Ui.Button(window.GenerationLabel, "CarsGeneratePreviews");
+                generate.Click += async (_, _) => await window.GenerateMissingPreviews();
+                top.Children.Add(Ui.Row(generate));
+            }
             var left = new DockPanel();
             DockPanel.SetDock(top, Dock.Top);
             left.Children.Add(top);
@@ -428,11 +440,28 @@ internal sealed partial class ModernWindow
             facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(108) });
             facts.ColumnDefinitions.Add(new ColumnDefinition());
             facts.Named(key + "DetailFacts");
-            detailStack.Children.Add(facts);
+            var saveTags = Ui.Button("Save tags", key + "SaveTags");
+            tags.Named(key + "Tags");
+            System.Windows.Automation.AutomationProperties.SetName(tags, "Your tags");
+            Ui.Tip(tags, "Separate tags with spaces or commas. Clear this field and save to remove your tags.");
+            saveTags.Click += (_, _) => SaveTags();
+            tags.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; SaveTags(); } };
+            detailStack.Children.Add(Ui.Row(tags, saveTags));
             var actions = Ui.Row(select, show);
             actions.Margin = new Thickness(0, 10, 0, 2);
             detailStack.Children.Add(actions);
-            detailStack.Children.Add(Ui.Row(setPicture, removePicture));
+            if (!isTrack)
+            {
+                capture = Ui.Button("Generate preview", "CarsCapturePreview");
+                capture.Click += (_, _) =>
+                {
+                    if (SelectedEntry is { Source: { } source } entry)
+                        window.BeginPreviewBatch([new PreviewCar(entry.Path, entry.Label, source)], false);
+                };
+                detailStack.Children.Add(Ui.Row(capture, setPicture, removePicture));
+            }
+            else detailStack.Children.Add(Ui.Row(setPicture, removePicture));
+            detailStack.Children.Add(facts);
             bestsHeading.SetResourceReference(FrameworkElement.StyleProperty, "Overline");
             detailStack.Children.Add(bestsHeading);
             bestsText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
@@ -455,6 +484,7 @@ internal sealed partial class ModernWindow
             Root = root;
 
             filter.TextChanged += (_, _) => Refill();
+            ratingFilter.SelectionChanged += (_, _) => Refill();
             series.SelectionChanged += (_, _) => { if (!filling) Refill(); };
             tiles.SelectionChanged += (_, _) => { if (!filling) ShowDetails(); };
             tiles.MouseDoubleClick += (_, e) =>
@@ -499,22 +529,39 @@ internal sealed partial class ModernWindow
             Refill(keep);
         }
 
-        private bool Matches(BrowserTile tile, string[] words, string? seriesFile)
+        private void SaveTags()
+        {
+            if (SelectedEntry is not { } entry) return;
+            try
+            {
+                ContentTags.Save(entry.Path, tags.Text);
+                tags.Text = ContentTags.Personal(entry.Path);
+                window.notice.Text = "Tags saved for " + entry.Label + ".";
+                Refill();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
+            {
+                window.notice.Text = "Could not save tags. " + error.Message;
+            }
+        }
+
+        private static bool Matches(BrowserTile tile, string[] words, string? seriesFile)
         {
             var entry = tile.Entry;
             if (seriesFile is { Length: > 0 } wanted)
             {
                 if (wanted == "*none" ? entry.Series.Count > 0 : !entry.Series.Any(s => s.File.Equals(wanted, StringComparison.OrdinalIgnoreCase))) return false;
             }
-            return words.All(w => entry.Search.Contains(w, StringComparison.CurrentCultureIgnoreCase));
+            return DriveSearch.Matches(new Option(entry.Path, entry.Label), words, entry.Search);
         }
 
         private void Refill(string? keep = null)
         {
             keep ??= SelectedEntry?.Path;
-            var words = filter.Text.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var words = DriveSearch.Words(filter.Text);
+            var rated = Ratings.Filter(ratingFilter.SelectedIndex, isTrack);
             var seriesFile = Ui.Selected(series);
-            var shown = all.Where(t => Matches(t, words, seriesFile)).ToList();
+            var shown = all.Where(t => rated(t.Entry.Path) && Matches(t, words, seriesFile)).ToList();
             filling = true;
             try
             {
@@ -555,9 +602,15 @@ internal sealed partial class ModernWindow
         {
             var entry = SelectedEntry;
             var running = window.supervisor is not null || window.previewBatch is not null || window.findingPreviews;
+            if (generate is not null)
+            {
+                generate.Text = window.GenerationLabel;
+                generate.IsEnabled = window.generatePreviews.IsEnabled;
+            }
+            if (capture is not null) capture.IsEnabled = entry?.Source is not null && window.launchDesktop.IsEnabled;
             select.IsEnabled = entry is not null && !running && window.content is not null;
             show.IsEnabled = entry is not null;
-            setPicture.IsEnabled = entry?.Source is not null && game is not null;
+            setPicture.IsEnabled = !running && entry?.Source is not null && game is not null;
             removePicture.IsEnabled = entry?.Source is { } source && game is not null && File.Exists(source.OverridePath(game));
             Ui.Shown(removePicture, removePicture.IsEnabled);
             select.Text = entry is not null && SamePath(entry.Path, DrivePath) ? "On Quick drive: open it" : "Select for Quick drive";
@@ -566,6 +619,11 @@ internal sealed partial class ModernWindow
         public async void ShowDetails()
         {
             var entry = SelectedEntry;
+            if (editingPath != entry?.Path)
+            {
+                editingPath = entry?.Path;
+                tags.Text = entry is null ? "" : ContentTags.Personal(entry.Path);
+            }
             var version = ++detailVersion;
             details.Visibility = entry is null ? Visibility.Collapsed : Visibility.Visible;
             empty.Visibility = entry is null ? Visibility.Visible : Visibility.Collapsed;
@@ -595,13 +653,14 @@ internal sealed partial class ModernWindow
             var image = await Task.Run(() => LoadPicture(folder, source, 1280));
             if (version != detailVersion || window.WindowClosing) return;
             picture.Source = image;
-            pictureEmpty.Text = image is null ? (isTrack ? "No preview. Picture… adds one." : "No preview. Picture… adds one, or capture it from Quick drive.") : "";
+            pictureEmpty.Text = image is null ? (isTrack ? "No preview. Picture… adds one." : "No preview. Generate one or choose a picture.") : "";
         }
 
         // The tiles' and the details' ratings, after one changed.
         public void ShowRatings()
         {
             foreach (var tile in all) tile.ShowRating();
+            if (ratingFilter.SelectedIndex > 0) Refill();
             if (SelectedEntry is { } entry) rating.Value = Ratings.Get(entry.Path, isTrack);
         }
 

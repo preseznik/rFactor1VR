@@ -19,7 +19,11 @@ internal sealed partial class ModernWindow
     private readonly NumberBox raceLaps = Ui.Number("RaceLaps", 1, 999);
     private readonly NumberBox raceMinutes = Ui.Number("RaceMinutes", 1, 1440);
     private readonly NumberBox raceStrength = Ui.Number("RaceAiStrength", 50, 120);
-    private readonly ComboBox raceStartTime = Ui.Combo("RaceStartTime");
+    private readonly ValueSlider startClock = new ValueSlider(0, 1439, tickEvery: 180, format: RaceSettings.TimeOfDay)
+        { MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Stretch }.Named("RaceStartTime");
+    private readonly ComboBox timeMode = Ui.Combo("TimeMode");
+    private int? raceTime, practiceTime;
+    private bool showingTime;
     private readonly ComboBox raceFormation = Ui.Combo("RaceFormation");
     private readonly ComboBox raceFlags = Ui.Combo("RaceFlags");
     private readonly NumberBox raceDamage = Ui.Number("RaceDamage", 0, 200);
@@ -52,10 +56,6 @@ internal sealed partial class ModernWindow
         Section(page, "Race settings");
         foreach (var (value, text) in new[] { (1, "Laps"), (2, "Time"), (3, "Laps or time, whichever comes first"), (0, "A share of the real race distance (set in rFactor)") })
             raceEnd.Items.Add(new Option(value.ToString(), text));
-        raceStartTime.Items.Add(new Option("-1", RaceSettings.TimeOfDay(-1)));
-        raceStartTime.Items.Add(new Option("-2", RaceSettings.TimeOfDay(-2)));
-        raceStartTime.Items.Add(new Option("-3", RaceSettings.TimeOfDay(-3)));
-        for (var minutes = 0; minutes < 1440; minutes += 30) raceStartTime.Items.Add(new Option(minutes.ToString(), RaceSettings.TimeOfDay(minutes)));
         foreach (var (value, text) in new[] { (0, "Standing start"), (1, "Formation lap, then a standing start"), (2, "Safety car lap, then a rolling start"),
                      (4, "Fast rolling start"), (3, "The track's default") })
             raceFormation.Items.Add(new Option(value.ToString(), text));
@@ -71,7 +71,6 @@ internal sealed partial class ModernWindow
         Field(first, "Laps", raceLaps);
         Field(first, "Minutes", raceMinutes);
         Field(first, "AI strength (%)", raceStrength);
-        Field(first, "Time of day", raceStartTime);
         Field(second, "Start", raceFormation);
         Field(second, "Flag rules", raceFlags);
         Field(second, "Damage (%)", raceDamage);
@@ -107,20 +106,16 @@ internal sealed partial class ModernWindow
         {
             box.IsEnabled = profile is not null;
             if (profile is null || value is not { } v) { box.SelectedIndex = -1; return; }
-            var text = v.ToString();
-            if (!Ui.SelectValue(box, text))
-            {
-                // A value the list does not offer (a start time off the half hour): shown as it is.
-                box.Items.Add(new Option(text, box == raceStartTime ? RaceSettings.TimeOfDay(v) : text));
-                Ui.SelectValue(box, text);
-            }
+            Ui.SelectValue(box, v.ToString());
         }
         Set(raceOpponents, values.Opponents, p.Opponents);
         Pick(raceEnd, values.RaceEnd, p.RaceEnd);
         Set(raceLaps, values.Laps, p.Laps);
         Set(raceMinutes, values.Minutes, p.Minutes);
         Set(raceStrength, values.AiStrength, p.AiStrength);
-        Pick(raceStartTime, values.StartTime, p.StartTime);
+        raceTime = p.StartTime is null ? null : values.StartTime;
+        practiceTime = p.PracticeStartTime is null ? null : values.PracticeStartTime;
+        ShowStartTime();
         Pick(raceFormation, values.Formation, p.Formation);
         Pick(raceFlags, values.Flags, p.Flags);
         Set(raceDamage, values.Damage, p.Damage);
@@ -128,6 +123,42 @@ internal sealed partial class ModernWindow
         Set(raceFuel, values.Fuel, p.Fuel);
         Set(raceTires, values.Tires, p.Tires);
         EnableRaceLength();
+    }
+
+    private void BindStartTime()
+    {
+        timeMode.Items.Add("Fixed time");
+        for (var i = 1; i <= 3; ++i) timeMode.Items.Add(RaceSettings.TimeOfDay(-i));
+        start.SelectionChanged += (_, _) => ShowStartTime();
+        timeMode.SelectionChanged += (_, _) =>
+        {
+            startClock.ShowValue(timeMode.SelectedIndex == 0);
+            if (showingTime || timeMode.SelectedIndex < 0) return;
+            SetStartTime(timeMode.SelectedIndex == 0 ? startClock.Value : -timeMode.SelectedIndex);
+        };
+        startClock.ValueChanged += (_, _) =>
+        {
+            if (showingTime) return;
+            timeMode.SelectedIndex = 0;
+            SetStartTime(startClock.Value);
+        };
+    }
+
+    private void SetStartTime(int minutes)
+    {
+        if (Ui.Selected(start) == StartModes.Race) raceTime = minutes;
+        if (Ui.Selected(start) == StartModes.Practice) practiceTime = minutes;
+    }
+
+    private void ShowStartTime()
+    {
+        var time = Ui.Selected(start) switch { StartModes.Race => raceTime, StartModes.Practice => practiceTime, _ => null };
+        showingTime = true;
+        startClock.IsEnabled = timeMode.IsEnabled = time.HasValue;
+        timeMode.SelectedIndex = time is { } v ? Math.Max(0, -v) : -1;
+        startClock.Value = time is >= 0 ? time.Value : 720;
+        startClock.ShowValue(time is >= 0);
+        showingTime = false;
     }
 
     private void EnableRaceLength()
@@ -144,8 +175,8 @@ internal sealed partial class ModernWindow
         static int? Choice(ComboBox box, int? profile) => profile is null || !int.TryParse(Ui.Selected(box), out var v) ? null : v;
         var p = raceProfile;
         return new RaceSettings(Number(raceOpponents, p.Opponents), Choice(raceEnd, p.RaceEnd), Number(raceLaps, p.Laps), Number(raceMinutes, p.Minutes),
-            Number(raceStrength, p.AiStrength), Choice(raceStartTime, p.StartTime), Choice(raceFormation, p.Formation), Choice(raceFlags, p.Flags),
-            Number(raceDamage, p.Damage), Choice(raceFailures, p.Failures), Number(raceFuel, p.Fuel), Number(raceTires, p.Tires));
+            Number(raceStrength, p.AiStrength), raceTime, Choice(raceFormation, p.Formation), Choice(raceFlags, p.Flags),
+            Number(raceDamage, p.Damage), Choice(raceFailures, p.Failures), Number(raceFuel, p.Fuel), Number(raceTires, p.Tires), practiceTime);
     }
 
     private Dictionary<string, string> RaceChanges() => CurrentRace().Changes(raceProfile);

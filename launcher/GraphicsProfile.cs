@@ -1,0 +1,121 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace RFactor1VR;
+
+// A portable set of graphics choices, independent of the drive preset and the
+// player's controls. Keep DLL paths, hashes and approvals local to the install.
+internal sealed record GraphicsProfile(string Name, VideoSettings Video, FilterPreset[] CustomFilters,
+    int EyeScale, int NearCm, int Mirrors, bool MirrorsOnce, bool ShadowsOnce, bool DesktopMirror,
+    bool Comfort, bool Apps, int AppsEdge)
+{
+    [JsonRequired] public int Version { get; init; } = 1;
+    public override string ToString() => Name;
+    private static string Folder => Path.Combine(LauncherSettings.DataDirectory, "graphics-profiles");
+    private static readonly JsonSerializerOptions Json = new() { MaxDepth = 12, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
+    private const int MaxBytes = 2 * Filters.MaxBytes + 65536;
+
+    private static string FileFor(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > DrivePreset.NameLimit || name != name.Trim() || name.Any(char.IsControl))
+            throw new IOException("Choose a profile name of 1 to 60 characters.");
+        var file = Path.Combine(Folder, SafeFiles.Sha256(Encoding.UTF8.GetBytes(name.ToUpperInvariant())) + ".json");
+        if (SafeFiles.CrossesReparsePoint(file, LauncherSettings.DataDirectory)) throw new IOException("Graphics profiles cannot use links.");
+        return file;
+    }
+
+    internal static GraphicsProfile Capture(string name, VideoSettings video, Choices settings)
+    {
+        var custom = new[] { video.DesktopFilter, video.VrFilter }.Distinct().Select(Filters.Load).Where(p => !p.BuiltIn).ToArray();
+        var neural = video.Neural is { } n ? n.Normalized() with { Folder = null, Sha256 = null, AllowUnverified = false } : null;
+        return new(name.Trim(), video with { Neural = neural }, custom, settings.VrResolutionPercent,
+            settings.CockpitNearCm, settings.Mirrors, settings.MirrorsOnce, settings.ShadowsOnce,
+            settings.DesktopMirror, settings.VrComfort, settings.Apps, settings.AppsEdge);
+    }
+
+    private void Validate()
+    {
+        if (Version != 1 || Video is not { Valid: true } || CustomFilters is not { Length: <= 2 } ||
+            EyeScale is < Choices.MinVrResolution or > Choices.MaxVrResolution || NearCm is < 1 or > 10 ||
+            Mirrors is < 0 or > 3 || AppsEdge is < 0 or > 3 ||
+            Video.DesktopDepth?.Normalized() != Video.DesktopDepth || Video.VrDepth?.Normalized() != Video.VrDepth ||
+            Video.Neural?.Normalized() != Video.Neural || Video.Neural is { Folder: not null } or { Sha256: not null } or { AllowUnverified: true })
+            throw new IOException("Invalid graphics profile.");
+        foreach (var p in CustomFilters)
+        {
+            if (p is null || !Filters.CustomId(p.Id) || (p.Id != Video.DesktopFilter && p.Id != Video.VrFilter))
+                throw new IOException("Invalid saved filter.");
+            p.Validate();
+        }
+        foreach (var id in new[] { Video.DesktopFilter, Video.VrFilter })
+            if (!Filters.BuiltIns.Any(p => p.Id == id) && CustomFilters.Count(p => p.Id == id) != 1)
+                throw new IOException("A graphics profile is missing a filter.");
+    }
+
+    internal static bool Exists(string name) => File.Exists(FileFor(name));
+    internal void Delete() => File.Delete(FileFor(Name));
+
+    internal void Save()
+    {
+        Validate();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(this, Json);
+        if (bytes.Length > MaxBytes) throw new IOException("The graphics profile is too large.");
+        SafeFiles.WriteAtomically(FileFor(Name), bytes);
+    }
+
+    internal static List<GraphicsProfile> Library(out int skipped)
+    {
+        List<GraphicsProfile> profiles = [];
+        skipped = 0;
+        if (!Directory.Exists(Folder)) return profiles;
+        if (SafeFiles.CrossesReparsePoint(Folder, LauncherSettings.DataDirectory)) throw new IOException("Graphics profiles cannot use links.");
+        foreach (var file in Directory.EnumerateFiles(Folder, "*.json"))
+        {
+            try
+            {
+                if (SafeFiles.CrossesReparsePoint(file, Folder) || new FileInfo(file).Length > MaxBytes) { ++skipped; continue; }
+                using var stream = File.OpenRead(file);
+                var item = JsonSerializer.Deserialize<GraphicsProfile>(stream, Json);
+                if (item is null || !FileFor(item.Name).Equals(file, StringComparison.OrdinalIgnoreCase)) { ++skipped; continue; }
+                item.Validate();
+                profiles.Add(item);
+            }
+            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { ++skipped; }
+        }
+        return [.. profiles.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)];
+    }
+
+    internal VideoSettings Restore(VideoSettings current)
+    {
+        Validate();
+        var runtime = current.Neural;
+        if (Video.Neural is { Live: true } && string.IsNullOrWhiteSpace(runtime?.Folder))
+            throw new IOException("Choose the DLSS 5 runtime for this installation before loading this live profile.");
+        var neural = Video.Neural is { } n
+            ? n with { Folder = runtime?.Folder, Sha256 = runtime?.Sha256, AllowUnverified = runtime?.AllowUnverified ?? false }
+            : runtime is null ? null : runtime with { Live = false };
+
+        // A changed or deleted custom look is recovered as a copy. Never overwrite
+        // a look edited after saving the profile or duplicate an earlier recovery.
+        var ids = new Dictionary<string, string>();
+        foreach (var look in CustomFilters)
+        {
+            var library = Filters.Library(out _);
+            var match = library.Find(p => p == look) ??
+                library.Find(p => !p.BuiltIn && (p with { Name = look.Name, Id = look.Id }) == look);
+            ids[look.Id] = (match ?? Filters.Import(look)).Id;
+        }
+        return Video with { DesktopFilter = ids.GetValueOrDefault(Video.DesktopFilter, Video.DesktopFilter),
+            VrFilter = ids.GetValueOrDefault(Video.VrFilter, Video.VrFilter), Neural = neural, Language = current.Language };
+    }
+
+    internal string Describe()
+    {
+        string Look(string id) => CustomFilters.Concat(Filters.BuiltIns).First(p => p.Id == id).Name;
+        return $"{Video.Width} × {Video.Height}   ·   {(Video.Windowed ? "Windowed" : "Fullscreen")}   ·   " +
+            $"{(Video.Samples > 0 ? Video.Samples + "× MSAA" : "No MSAA")}   ·   VR {EyeScale}%\n" +
+            $"Desktop filter — {Look(Video.DesktopFilter)}     VR filter — {Look(Video.VrFilter)}\n" +
+            DepthSettings.Summary(Video.DesktopDepth, Video.VrDepth) + (Video.Neural?.Live == true ? "\nLive DLSS 5 on desktop" : "");
+    }
+}

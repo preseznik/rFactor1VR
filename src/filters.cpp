@@ -1,4 +1,5 @@
 #include "filters.h"
+#include "exposure_meter.h"
 #include "seat_panel.h"
 #include "live_bindings.h"
 #include <algorithm>
@@ -28,7 +29,13 @@ enum Field { Brightness, Contrast, Saturation, Gamma, Temperature, Red, Green, B
              Operator, Toe, Shoulder, Midpoint, Bleach, MeterWidth, MeterHeight, MeterX,
              MeterY, AdaptGamma, AdaptContrast, AdaptSaturation, DawnEV, NoonEV, DuskEV, NightEV,
              Star, StarLength, Ghost, Ring, Dirt, GlowResponse, StarBlades, Rays,
-             RayLength, RayFalloff, SunGlow, Atmosphere, Horizon, Desaturate, HeightFog, RayWarmth, Count };
+             RayLength, RayFalloff, SunGlow, Atmosphere, Horizon, Desaturate, HeightFog, RayWarmth,
+    Histogram, TrimLow, TrimHigh, Cockpit, ExcludeSky, Stability, TunnelIn, TunnelOut,
+    NightGuard, Adaptive, SunEV, CloudEV, ShadeEV, CloudWarmth, WetContrast, LampBloom,
+    SunBleach, DawnWarmth, NoonWarmth, DuskWarmth, NightWarmth, DawnSaturation, NoonSaturation, DuskSaturation,
+    NightSaturation, DawnContrast, NoonContrast, DuskContrast, NightContrast, DawnBloom, NoonBloom, DuskBloom,
+    NightBloom, DawnHaze, NoonHaze, DuskHaze, NightHaze, Rotation, Softness, Dispersion,
+    Anamorphic, Diffusion, Halation, SunFlare, Grain, Aberration, Distortion, FilmicContrast, Count };
 using Values = std::array<float, Count>;
 struct Settings {
     bool enabled{};
@@ -38,10 +45,12 @@ struct Settings {
 };
 Settings Parse(const wchar_t* text) {
     const int low[] = {-100,0,0,50,-100,0,0,0,0,0,0,0,25,-300,0,10,-300,-300,10, 1,0,0,1,0,0,-100,0,-25,60,0,
-                       0,0,0,0,0,10,10,-50,-50,-50,-50,-50,-200,-200,-200,-200,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,-100};
+                       0,0,0,0,0,10,10,-50,-50,-50,-50,-50,-200,-200,-200,-200,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,-100,
+                       0,0,0,0,0,0,0,0,0,0,-200,-200,-200,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-100,-180,0,0,0,0,0,0,0,0,-100,0};
     const int high[] = {100,200,200,200,100,255,255,255,100,100,100,100,300,300,1,90,300,300,500,
                         500,100,100,50,100,100,100,100,25,150,100,
-                        5,100,100,100,100,100,100,50,50,50,50,50,200,200,200,200,100,100,100,100,100,100,8,100,100,100,100,100,100,100,100,100};
+                        5,100,100,100,100,100,100,50,50,50,50,50,200,200,200,200,100,100,100,100,100,100,8,100,100,100,100,100,100,100,100,100,
+                        1,45,45,100,100,100,500,500,100,1,200,200,200,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,180,100,100,100,100,100,100,100,100,100,100};
     static_assert(std::size(low) == Count && std::size(high) == Count);
     Settings s;
     const wchar_t* cursor = text;
@@ -52,10 +61,10 @@ Settings Parse(const wchar_t* text) {
         cursor = end + (last ? 0 : 1);
         return v;
     };
-    const long version = number(1,3);
+    const long version = number(1,4);
     if(version < 1 || (s.lighting = number(0,2)) < 0) return {};
-    if(version >= 2 && ((s.atlas = number(0,1)) < 0 || (s.twilight = number(-100,100)) == LONG_MIN)) return {};
-    const int count = version == 1 ? Darken : version == 2 ? Operator : Count;
+    if(version >= 2 && ((s.atlas = number(0,version == 4 ? 2 : 1)) < 0 || (s.twilight = number(-100,100)) == LONG_MIN)) return {};
+    const int count = version == 1 ? Darken : version == 2 ? Operator : version == 3 ? Histogram : Count;
     for(Values* set : {&s.day, &s.night}) {
         for(int i = 0; i < count; ++i) {
             long value = number(low[i], high[i], set == &s.night && i == count - 1);
@@ -77,7 +86,7 @@ Settings Parse(const wchar_t* text) {
     return s;
 }
 Settings ReadSettings() {
-    wchar_t text[1024]{};
+    wchar_t text[2048]{};
     DWORD n = GetEnvironmentVariableW(L"RF1VR_FILTER", text, _countof(text));
     return n && n < _countof(text) && !GetConfig().showroomPreview ? Parse(text) : Settings{};
 }
@@ -96,7 +105,7 @@ bool Live() {
 
 enum Command : unsigned { None, Next, Compare };
 struct LiveState {
-    struct Entry { Settings settings; char name[257]{}; };
+    struct Entry { Settings settings, initial, undo; char name[257]{}; };
     std::array<Entry,64> entries{};
     unsigned count{}, keys{}, index{}, frame{}, testStep{};
     bool started{}, selected{}, bypass{}, held{true};
@@ -104,7 +113,7 @@ struct LiveState {
     // The manifest is a bounded UTF-8 snapshot, never a path or a command. A malformed or
     // truncated list leaves the launcher's RF1VR_FILTER and its original atlas intact.
     bool Read(FILE* file) {
-        char line[1320]{}, tail{};
+        char line[2340]{}, tail{};
         unsigned size{};
         if(!fgets(line,sizeof line,file) || sscanf_s(line,"RF1VR1 %u %u%c",&keys,&size,&tail,1u) != 3 ||
            tail != '\n' || keys > 3 || !size || size > entries.size()) return false;
@@ -112,16 +121,16 @@ struct LiveState {
             if(!fgets(line,sizeof line,file)) return false;
             char* tab = strchr(line,'\t');
             char* end = strchr(line,'\n');
-            if(!tab || !end || end <= tab+1 || end-tab > 257 || tab-line >= 1024) return false;
+            if(!tab || !end || end <= tab+1 || end-tab > 257 || tab-line >= 2048) return false;
             *end = 0;
             for(auto c = tab+1; c != end; ++c) if((unsigned char)*c < 32) return false;
             strcpy_s(entries[i].name,tab+1);
-            wchar_t values[1024]{};
+            wchar_t values[2048]{};
             for(auto c = line; c != tab; ++c) {
                 if((*c < '0' || *c > '9') && *c != ',' && *c != '-') return false;
                 values[c-line] = *c;
             }
-            entries[i].settings = Parse(values);
+            entries[i].initial = entries[i].undo = entries[i].settings = Parse(values);
             if(!entries[i].settings.enabled) return false;
         }
         if(fgetc(file) != EOF || ferror(file) || (Configured().enabled && entries[0].settings != Configured())) return false;
@@ -204,17 +213,32 @@ struct Lighting {
     float time{};
 };
 Lighting sky;
+int trackMinutes = -1;
+float dayShift{};
 Atmospherics weatherSky;
 float directLight[3]{1,1,1};
 Values active;
-Lighting Daylight(bool report) {
+ExposureMeter meter;
+unsigned generation{};
+float sunU{}, sunV{}, facing{};
+int lampState = -1;
+ULONGLONG lastSample{};
+void ResetMeter() {
+    ++generation;
+    meter = {};
+    lastSample = 0;
+    facing = 0;
+    lampState = -1;
+}
+Lighting Daylight(bool report, int visualTime = -1) {
     static const Weather* w = ForBuild(weather);
     static const bool valid = w && build::Matches(w->update);
     if(valid) {
         auto read = [](int offset) { return *reinterpret_cast<const float*>(w->base + offset); };
         float time = read(0x64), lower = read(0x3a0), upper = read(0x3ac);
         if(time >= 0 && time < 86400 && lower >= -1 && upper <= 1 && lower < upper) {
-            const float angle = time * (6.283185307f / 86400.f);
+            const float seconds = visualTime >= 0 ? visualTime*60.f : time;
+            const float angle = seconds * (6.283185307f / 86400.f);
             const float sine = std::sin(angle), cosine = std::cos(angle);
             auto axis = [&](int n) {
                 return read(0x1dc + 12 + n) + sine * read(0x1dc + 24 + n) + cosine * read(0x1dc + 36 + n);
@@ -224,7 +248,7 @@ Lighting Daylight(bool report) {
                 const float t = std::clamp((y / length - lower) / (upper - lower), 0.f, 1.f);
                 const float u = t + Configured().twilight * .01f * t * (1-t);
                 const float blend = u * u * (3 - 2*u);
-                if(report) Log("filters: time %.1f s, sun y %.4f, sky %.3f..%.3f, day %.3f", time, y/length, lower, upper, blend);
+                if(report) Log("filters: time %.1f s, sun y %.4f, sky %.3f..%.3f, day %.3f", seconds, y/length, lower, upper, blend);
                 return {x/length,y/length,z/length,blend,cosine*read(0x1dc+28) > sine*read(0x1dc+40),time};
             }
         }
@@ -239,7 +263,7 @@ Lighting Daylight(bool report) {
 void WeatherLighting(bool report) {
     weatherSky = {};
     directLight[0] = directLight[1] = directLight[2] = 1;
-    const auto mode = GetConfig().weather;
+    const auto mode = Effects().weather;
     if(!mode || !(sky.x || sky.y || sky.z)) return;
     auto& a = weatherSky;
     a.x = sky.x; a.y = sky.y; a.z = sky.z;
@@ -266,14 +290,41 @@ void WeatherLighting(bool report) {
 // grade: the physical sun is always the track's, and cannot move with the preset.
 void Evaluate(bool report) {
     const auto& cfg = Configured();
-    sky = Daylight(report);
-    if(GetConfig().weather) WeatherLighting(report);
+    const auto& effects = Effects();
+    const int minutes = effects.weather ? effects.visualTime : -1;
+    // Keep cloud motion tied to the race clock, even with a fixed visual sun.
+    const auto track = Daylight(report && minutes < 0);
+    trackMinutes = (track.x || track.y || track.z) ? int(track.time/60) : -1;
+    sky = minutes < 0 ? track : Daylight(report,minutes);
+    dayShift = sky.day - track.day;
+    WeatherLighting(report);
     if(cfg.lighting) sky.day = cfg.lighting == 1 ? 1.f : 0.f;
     for(size_t i=0; i<Count; ++i) active[i] = std::lerp(cfg.night[i],cfg.day[i],sky.day);
+    if(lastSample && GetTickCount64()-lastSample > 500) ResetMeter();
     if(!cfg.lighting && (sky.x || sky.y || sky.z)) {
         const float edge = active[sky.rising ? DawnEV : DuskEV];
         const float t = std::clamp(sky.y >= 0 ? sky.y/.65f : -sky.y/.18f,0.f,1.f);
-        active[Bias] += std::lerp(edge,active[sky.y >= 0 ? NoonEV : NightEV],t*t*(3-2*t));
+        const float f = t*t*(3-2*t);
+        active[Bias] += std::lerp(edge,active[sky.y >= 0 ? NoonEV : NightEV],f);
+        const float mix = active[Adaptive];
+        if(mix>0) {
+            // Four solar anchors are offsets on top of each look, with zero slope at the knots.
+            auto curve = [&](Field dawn) {
+                return std::lerp(active[dawn+(sky.rising ? 0 : 2)], active[dawn+(sky.y>=0 ? 1 : 3)],f);
+            };
+            const float shade = (meter.frames ? meter.shade : weatherSky.obscured)*sky.day;
+            const float sun = facing*meter.visible*(1-shade);
+            const auto adjust = [&](Field field,float delta,float lo=0.f,float hi=100.f) {
+                active[field] = std::clamp(active[field]+mix*delta,lo,hi);
+            };
+            adjust(Bias,active[SunEV]*sun+active[CloudEV]*weatherSky.clouds+active[ShadeEV]*shade,-500,500);
+            adjust(Temperature,curve(DawnWarmth)+active[CloudWarmth]*weatherSky.clouds,-100);
+            adjust(Saturation,curve(DawnSaturation),0,200);
+            adjust(Contrast,curve(DawnContrast)+active[WetContrast]*(Effects().materials ? Effects().wetRoad : 0),0,200);
+            adjust(Bloom,curve(DawnBloom)+active[LampBloom]*(lampState<0 ? 1-sky.day : float(lampState)));
+            adjust(Bleach,active[SunBleach]*sun);
+            adjust(Atmosphere,curve(DawnHaze));
+        }
     }
 }
 
@@ -306,7 +357,8 @@ Pipeline& p = *new Pipeline; // as in vr_screen.cpp, never release COM objects d
 
 bool LoadAtlas(IDirect3DDevice9* device) {
     // Fixed size, session-local data. Presets cannot supply paths to the renderer.
-    constexpr UINT width = 1024, height = 64;
+    const UINT n = Configured().atlas == 2 ? 64 : 32;
+    const UINT width = n*n, height = 2*n;
     wchar_t path[1024]{};
     if(live.index) {
         if(swprintf_s(path, L"%ls\\filter-%u.bgra", GetConfig().logDir, live.index) < 0) return false;
@@ -346,14 +398,17 @@ bool Init(IDirect3DDevice9* device, const D3DSURFACE_DESC& d, bool vr) {
         Log("filters: unable to load session colour table");
         return false;
     }
-    const bool halo = cfg.day[Halo] || cfg.night[Halo];
-    const bool lens = cfg.day[Star] || cfg.night[Star] || (!vr && (cfg.day[Ghost] || cfg.night[Ghost] ||
+    const bool halo = cfg.day[Halo] || cfg.night[Halo] || cfg.day[Diffusion] || cfg.night[Diffusion] ||
+                      cfg.day[Halation] || cfg.night[Halation];
+    const bool lens = cfg.day[Star] || cfg.night[Star] || (!vr && (cfg.day[SunFlare] || cfg.night[SunFlare] || cfg.day[Ghost] || cfg.night[Ghost] ||
                       cfg.day[Ring] || cfg.night[Ring] || cfg.day[Dirt] || cfg.night[Dirt]));
     if(lens && (!shader(p.lens,filterLens) || !p.flare.Create(device,(d.Width+3)/4,(d.Height+3)/4))) return false;
-    if(lens || cfg.day[Bloom] || cfg.night[Bloom] || cfg.day[Glare] || cfg.night[Glare] || halo) {
+    if(lens || cfg.day[Adaptive] || cfg.night[Adaptive] || cfg.day[Bloom] || cfg.night[Bloom] || cfg.day[Glare] || cfg.night[Glare] || halo) {
         if(!shader(p.highlights,filterHighlights) || !shader(p.blur,filterBlur)) return false;
-        for(int i = 0; i < (halo ? 3 : 2); ++i)
-            if(!p.bloom[i].Create(device,(d.Width+3)/4,(d.Height+3)/4)) return false;
+        for(int i = 0; i < (halo ? 3 : 2); ++i) {
+            const UINT div = i == 2 && (cfg.day[Diffusion] || cfg.night[Diffusion] || cfg.day[Halation] || cfg.night[Halation]) ? 8 : 4;
+            if(!p.bloom[i].Create(device,(d.Width+div-1)/div,(d.Height+div-1)/div)) return false;
+        }
     }
     if(cfg.day[Auto] || cfg.night[Auto]) {
         if(!shader(p.meter,filterMeter) || !shader(p.adapt,filterAdapt) || !p.sample.Create(device,4,4)) return false;
@@ -390,6 +445,7 @@ bool StartTimer() {
 struct Constants {
     float colour[4], detail[4], tint[4], glow[4], exposure[4], limits[4], meter[4], optics[4], curve[4], lookup[4];
     float zone[4], response[4], tone[4], stars[4], lens[4], nightTone[4];
+    float shape[4], film[4], diffusion[4], solar[4], measured[4];
 };
 Constants Parameters(bool vr) {
     LARGE_INTEGER now{};
@@ -400,6 +456,11 @@ Constants Parameters(bool vr) {
     const Settings& cfg = Configured();
     const float daylight = sky.day;
     const Values& v = active;
+    const bool histogram = meter.valid && v[Histogram] >= .5f && v[Auto] > 0;
+    if(histogram) {
+        meter.Adapt(float(dt),v[Speed]/100,v[Darken]/100,v[TunnelIn]/100,v[TunnelOut]/100,v[Stability]/100);
+        meter.ev = std::clamp(meter.ev,v[MinEV]/100,v[MaxEV]/100);
+    }
     return {
         {v[Brightness]/500, v[Contrast]/100, v[Saturation]/100, 100/v[Gamma]},
         {1.f/p.width, 1.f/p.height, v[Sharpness]/100, v[Temperature]/400},
@@ -416,7 +477,12 @@ Constants Parameters(bool vr) {
         {cfg.day[Toe]/100, cfg.day[Shoulder]/100, cfg.day[Midpoint]/100, cfg.night[Operator]},
         {v[Star]/100, v[StarLength]/100, std::round(v[StarBlades]), float(p.width)/p.height},
         {vr ? 0.f : v[Ghost]/100, vr ? 0.f : v[Ring]/100, vr ? 0.f : v[Dirt]/100, 0},
-        {cfg.night[Toe]/100, cfg.night[Shoulder]/100, cfg.night[Midpoint]/100, 0}
+        {cfg.night[Toe]/100, cfg.night[Shoulder]/100, cfg.night[Midpoint]/100, 0},
+        {v[Rotation]*.017453293f,v[Softness]/100,v[Dispersion]/100,v[Anamorphic]/100},
+        {vr ? 0.f : v[Grain]/100,vr ? 0.f : v[Aberration]/100,vr ? 0.f : v[Distortion]/100,float(p.frames%1024)},
+        {v[Diffusion]/100,v[Halation]/100,v[FilmicContrast]/100,cfg.atlas==2 ? 64.f : 32.f},
+        {sunU,sunV,vr ? 0.f : v[SunFlare]*.01f*facing*meter.visible*(1-meter.shade),0},
+        {histogram ? 1.f : 0.f,meter.ev,0,0}
     };
 }
 
@@ -442,9 +508,9 @@ bool Draw(IDirect3DDevice9* device, IDirect3DSurface9* target, IDirect3DPixelSha
 
 bool Passes(IDirect3DDevice9* device, IDirect3DTexture9* left, IDirect3DTexture9* right, IDirect3DSurface9* back) {
     const Constants c = Parameters(right != nullptr);
-    static_assert(sizeof c == 16 * 4 * sizeof(float));
-    if(FAILED(device->SetPixelShaderConstantF(0,c.colour,16))) return false;
-    if(p.adapt) {
+    static_assert(sizeof c == 21 * 4 * sizeof(float));
+    if(FAILED(device->SetPixelShaderConstantF(0,c.colour,21))) return false;
+    if(p.adapt && !c.measured[0]) {
         if(!Draw(device,p.sample.surface.Get(),p.meter.Get(),left,right ? right : left) ||
            !Draw(device,p.history[1].surface.Get(),p.adapt.Get(),p.sample.image.Get(),nullptr,p.history[0].image.Get())) return false;
         std::swap(p.history[0],p.history[1]);
@@ -452,7 +518,7 @@ bool Passes(IDirect3DDevice9* device, IDirect3DTexture9* left, IDirect3DTexture9
     }
     for(unsigned i = 0; i < (right ? 2u : 1u); ++i) {
         auto source = i ? right : left;
-        if(p.lens || c.glow[0] > 0 || c.optics[0] > 0 || c.optics[1] > 0) {
+        if(c.diffusion[0] || c.diffusion[1] || p.lens || c.glow[0] > 0 || c.optics[0] > 0 || c.optics[1] > 0) {
             if(!Draw(device,p.bloom[0].surface.Get(),p.highlights.Get(),source,nullptr,p.history[0].image.Get())) return false;
             auto blur = [&](int from, int to, float x, float y) {
                 float param[] = {c.glow[0],c.glow[1],x/((p.width+3)/4),y/((p.height+3)/4)};
@@ -461,7 +527,7 @@ bool Passes(IDirect3DDevice9* device, IDirect3DTexture9* left, IDirect3DTexture9
             };
             const float step = c.glow[2];
             if(!blur(0,1,step,0) || !blur(1,0,0,step)) return false;
-            if(c.optics[0] > 0 && (!blur(0,1,3*step,0) || !blur(1,2,0,3*step))) return false;
+            if((c.optics[0] > 0 || c.diffusion[0] || c.diffusion[1]) && (!blur(0,1,3*step,0) || !blur(1,2,0,3*step))) return false;
             if(p.lens && !Draw(device,p.flare.surface.Get(),p.lens.Get(),p.bloom[0].image.Get())) return false;
         }
         if(!Draw(device,back ? back : p.eyes[i].surface.Get(),p.grade.Get(),source,
@@ -535,7 +601,155 @@ void Choose(unsigned index) noexcept {
     live.bypass = !index;
     Configured() = index ? live.entries[live.index].settings : Settings{};
     p = {};
+    ResetMeter();
     Log("apps: filter %u %s",index,Name(index));
+}
+namespace {
+struct Slider { const wchar_t* label; Field field; int min, max, step; };
+constexpr Slider controls[] = {
+    {L"Exposure",Bias,-300,300,5},
+    {L"Contrast",Contrast,0,200,2},
+    {L"Saturation",Saturation,0,200,2},
+    {L"Warmth",Temperature,-100,100,2},
+    {L"Sharpness",Sharpness,0,100,2},
+    {L"Gamma",Gamma,50,200,2},
+    {L"Auto exposure",Auto,0,1,1},
+    {L"Depth histogram",Histogram,0,1,1},
+    {L"Target",Target,10,90,1},
+    {L"Reject dark %",TrimLow,0,45,1},
+    {L"Reject bright %",TrimHigh,0,45,1},
+    {L"Stability",Stability,0,100,5},
+    {L"Bloom",Bloom,0,100,2},
+    {L"Threshold",Threshold,0,100,2},
+    {L"Glare",Glare,0,100,2},
+    {L"Diffusion",Diffusion,0,100,2},
+    {L"Halation",Halation,0,100,2},
+    {L"Starburst",Star,0,100,2},
+    {L"Environment response",Adaptive,0,1,1},
+    {L"Facing sun",SunEV,-200,200,5},
+    {L"Overcast",CloudEV,-200,200,5},
+    {L"Shade",ShadeEV,-200,200,5},
+    {L"Wet contrast",WetContrast,-100,100,2},
+    {L"Headlight bloom",LampBloom,-100,100,2},
+};
+static_assert(std::size(controls)==24);
+int saveSequence{};
+ULONGLONG requested{}, checkedAt{};
+const wchar_t* status{};
+wchar_t ackFile[512]{};
+void ApplyEdit(const Settings& next) {
+    auto& slot = live.entries[live.index];
+    slot.undo = slot.settings;
+    slot.settings = Configured() = next;
+    // Only allocate on first use of an effect. Normal nudges retain exposure and textures.
+    if((!p.adapt && (next.day[Auto] || next.night[Auto])) ||
+       (!p.lens && (next.day[Star] || next.night[Star])) ||
+       (!p.blur && (next.day[Bloom] || next.night[Bloom] || next.day[Glare] || next.night[Glare] ||
+                    next.day[Adaptive] || next.night[Adaptive])) ||
+       (!p.bloom[2].image && (next.day[Diffusion] || next.night[Diffusion] || next.day[Halation] || next.night[Halation])))
+        p = {};
+}
+}
+bool IsNight() noexcept { return sky.day<.5f; }
+Control Adjustment(unsigned index,bool night) noexcept {
+    if(index>=std::size(controls)) return {};
+    const auto& c = controls[index];
+    return {c.label,int((night ? Configured().night : Configured().day)[c.field]),c.min,c.max};
+}
+void Adjust(unsigned index,bool night,int direction) noexcept {
+    if(!Selected() || index>=std::size(controls) || !direction) return;
+    const auto& c = controls[index];
+    auto next = Configured();
+    auto& value = (night ? next.night : next.day)[c.field];
+    value = float(std::clamp(int(value)+direction*c.step,c.min,c.max));
+    if(next != Configured()) ApplyEdit(next);
+}
+void Revert(bool undo) noexcept {
+    if(!Selected()) return;
+    auto& slot = live.entries[live.index];
+    const auto next = undo ? slot.undo : slot.initial;
+    ApplyEdit(next);
+    ResetMeter();
+}
+bool HistogramDisplay(float& ev,float (&bins)[24]) noexcept {
+    if(!meter.valid || !Metering() || (active[Auto] && active[Histogram]<.5f)) return false;
+    ev = active[Bias]/100 + (active[Auto] && active[Histogram]>=.5f ? meter.ev*active[Auto] : 0);
+    float peak = 1;
+    for(int i=0;i<256;++i) {
+        auto& b = bins[i*24/256];
+        b += meter.bins[i];
+        peak = std::max(peak,b);
+    }
+    for(float& b : bins) b = std::sqrt(b/peak);
+    return true;
+}
+
+void Save(unsigned action) noexcept {
+    if(requested || !GetConfig().appsEdge || !GetConfig().logDir[0] || (action==1 && !Selected())) return;
+    wchar_t path[512]{}, temp[512]{};
+    status = L"Could not send filter save";
+    const auto dir = GetConfig().logDir;
+    if(swprintf_s(path,L"%ls\\filter-save.txt",dir)<0 || swprintf_s(temp,L"%ls\\filter-save.tmp",dir)<0 ||
+       swprintf_s(ackFile,L"%ls\\filter-ack.txt",dir)<0) return;
+    FILE* f{};
+    if(_wfopen_s(&f,temp,L"wb")) return;
+    fprintf(f,"%d %u %u",++saveSequence,action,Selected());
+    for(auto* look : {&Configured().day,&Configured().night})
+        for(const auto& c : controls) fprintf(f," %d",int((*look)[c.field]));
+    const bool ok = !ferror(f);
+    if(fclose(f) || !ok || !MoveFileExW(temp,path,MOVEFILE_REPLACE_EXISTING)) return;
+    requested = GetTickCount64();
+    status = L"Saving...";
+    Log("apps: filter save %d action %u slot %u",saveSequence,action,Selected());
+}
+const wchar_t* SaveStatus() noexcept {
+    const auto now = GetTickCount64();
+    if(requested && now-checkedAt >= 200) {
+        checkedAt = now;
+        FILE* f{};
+        if(!_wfopen_s(&f,ackFile,L"rb")) {
+            int sequence{};
+            if(fscanf_s(f,"%d",&sequence)==1 && (sequence==saveSequence || sequence==-saveSequence)) {
+                status = sequence>0 ? L"Saved in launcher" : L"Save failed. See session log";
+                requested = 0;
+            }
+            fclose(f);
+        }
+        if(requested && now-requested>5000) { requested = 0; status = L"No reply from launcher"; }
+    }
+    if(!requested && now-checkedAt>3200) status = nullptr;
+    return status;
+}
+
+unsigned MeterGeneration() noexcept { return generation; }
+bool Metering() noexcept {
+    return Enabled() && (active[Histogram] >= .5f || active[Adaptive] || active[SunFlare]);
+}
+bool MayMeter() noexcept {
+    const auto& s = Configured();
+    return Live() || s.day[Histogram] || s.night[Histogram] || s.day[Adaptive] || s.night[Adaptive] ||
+           s.day[SunFlare] || s.night[SunFlare];
+}
+void View(float u,float v,float strength,int lamps) noexcept {
+    sunU = u;
+    sunV = v;
+    facing = strength;
+    lampState = lamps;
+}
+void MeterFrame(const BYTE* data, unsigned eyes) noexcept {
+    const auto& v = active;
+    lastSample = GetTickCount64();
+    meter.Sample(data,eyes,v[MeterWidth]*.01f,v[MeterHeight]*.01f,v[MeterX]*.01f,v[MeterY]*.01f,
+                 v[Centre]*.01f,v[Cockpit]*.01f,v[ExcludeSky]*.01f);
+    const float night = (1-sky.day)*v[NightGuard]*.01f;
+    const bool ok = meter.Measure(v[TrimLow]*.01f,std::max(v[TrimHigh]*.01f,night*.14f),
+        v[Target]*.01f,v[Protect]*.01f*(1-night),v[MinEV]*.01f,v[MaxEV]*.01f);
+    if(ok && !meter.valid) meter.ev = meter.target;
+    // A completely masked view (e.g. looking straight up) holds the last valid reading.
+    meter.valid |= ok;
+    if(meter.frames++ % 300 == 0)
+        Log("filters: histogram eyes %u samples %.1f sky %.2f shade %.2f sun %.2f target %.3f EV %.3f bias %.2f bloom %.2f",
+            eyes,meter.total,meter.skyFraction,meter.shade,meter.visible,meter.target,meter.ev,v[Bias]/100,v[Bloom]);
 }
 bool MayUseShafts() noexcept {
     const auto& s = Configured();
@@ -550,15 +764,17 @@ bool UsesDepth() noexcept {
        effects.headlights || effects.nightLighting) return true;
     const auto& cfg = Configured();
     if(!Enabled()) return false;
-    for(auto field : {Rays,SunGlow,Atmosphere,Horizon,Desaturate,HeightFog})
+    for(auto field : {Rays,SunGlow,Atmosphere,Horizon,Desaturate,HeightFog,Histogram,Adaptive,SunFlare})
         if(cfg.day[field] || cfg.night[field]) return true;
     return false;
 }
 const float* Sunlight() noexcept { return directLight; }
+int TrackMinutes() noexcept { return trackMinutes; }
+float DayShift() noexcept { return dayShift; }
 Atmospherics Sky() noexcept {
     if(!UsesDepth()) return {};
     if(!Enabled()) {
-        if(GetConfig().weather) return weatherSky;
+        if(Effects().weather) return weatherSky;
         return {sky.x,sky.y,sky.z};
     }
     const float visible = 1-.92f*weatherSky.obscured;
@@ -572,16 +788,32 @@ void Update() noexcept {
         if(!live.started) live.Start();
         if(live.count) if(auto command = live.Poll(); command != None) {
             live.Select(command);
+            ResetMeter();
             p = {}; // Discard exposure history and the old atlas.
         }
     }
-    if(!Enabled() && !UsesDepth()) return;
+    const auto& effects = Effects();
+    if(!Enabled() && !UsesDepth() && !effects.appsEdge) return;
+    static unsigned lastWeather{};
+    static bool weatherChanged{};
+    static int lastTime = -1;
+    if(effects.weather != lastWeather || effects.visualTime != lastTime) {
+        lastWeather = effects.weather;
+        lastTime = effects.visualTime;
+        ResetMeter();
+        weatherChanged = true;
+    }
     const auto now = GetTickCount64();
-    const bool report = !p.lastReport || now - p.lastReport >= 5000;
+    // A time slider can change every frame. Bound reporting while dragging.
+    const bool report = !p.lastReport || now - p.lastReport >= (weatherChanged ? 250 : 5000);
+    if(report && weatherChanged) {
+        Log("weather: mode %u visual minutes %d (-1 follows race)",lastWeather,lastTime);
+        weatherChanged = false;
+    }
     if(report) p.lastReport = now;
     Evaluate(report);
 }
-void OnReset() noexcept { p = {}; }
+void OnReset() noexcept { p = {}; ResetMeter(); }
 
 void Desktop(IDirect3DDevice9* device) noexcept {
     D3DSURFACE_DESC d{};

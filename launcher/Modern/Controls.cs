@@ -580,10 +580,12 @@ internal sealed class ValueSlider : UserControl
     private readonly string suffix;
     public event EventHandler? ValueChanged;
 
-    public ValueSlider(int minimum, int maximum, int step = 1, int tickEvery = 0, string suffix = "")
+    private readonly Func<int, string>? format;
+
+    public ValueSlider(int minimum, int maximum, int step = 1, int tickEvery = 0, string suffix = "", Func<int, string>? format = null)
     {
         if (step < 1 || maximum <= minimum || tickEvery < 0) throw new ArgumentException("Invalid slider range.");
-        this.step = step; this.suffix = suffix;
+        this.step = step; this.suffix = suffix; this.format = format;
         slider = new Slider
         {
             Minimum = minimum, Maximum = maximum, Value = minimum, SmallChange = step, LargeChange = Math.Max(step, tickEvery),
@@ -617,6 +619,7 @@ internal sealed class ValueSlider : UserControl
         Math.Clamp(slider.Minimum + Math.Round((value - slider.Minimum) / step, MidpointRounding.AwayFromZero) * step, slider.Minimum, slider.Maximum);
 
     public Slider Editor => slider;
+    public void ShowValue(bool show) => valueText.Visibility = show ? Visibility.Visible : Visibility.Hidden;
 
     public int Value
     {
@@ -626,8 +629,8 @@ internal sealed class ValueSlider : UserControl
 
     private void Refresh()
     {
-        valueText.Text = Value + suffix;
-        AutomationProperties.SetHelpText(slider, $"{Value}{suffix} ({slider.Minimum}–{slider.Maximum}{suffix})");
+        valueText.Text = format?.Invoke(Value) ?? Value + suffix;
+        AutomationProperties.SetHelpText(slider, format is null ? $"{Value}{suffix} ({slider.Minimum}–{slider.Maximum}{suffix})" : valueText.Text);
     }
 }
 

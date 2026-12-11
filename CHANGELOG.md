@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.19 (Experimental)
+
+**Filters and lighting**
+
+- Try five new filters in **Video → Filters** – **Pure Dynamic**, **Nordschleife**, **Motorsport TV**, **Midnight Racing** and **Crystal VR+**.
+- Tune day and night settings while driving in **Filters → Tune**. Check the live histogram, undo changes or save a copy. **Use on track** remembers your choice for that layout, separately for desktop and VR.
+- Adjust how exposure reacts to sunlight, shade, tunnels and headlights. Both eyes share the same exposure in VR.
+- Import more exposure and colour settings from Assetto Corsa filters, including supported PNG colour tables. Scripts are skipped.
+- Experimental **Scene-linear HDR** now works on desktop and in VR. Preserve bright highlights and adjust the glow of supported track lamps, signals and vehicle lights. No HDR monitor is needed. High resolutions and anti-aliasing can increase GPU memory use.
+
+**Driving and in-game apps**
+
+- Set separate practice and race start times with the **Quick drive** slider. The new **Weather** app lets you change the sky and visual time while driving without changing the race clock or grip.
+- The left and right app bars now open vertically beside the screen edge.
+- In Swingman, hold the **right mouse button** and drag to orbit or scroll to zoom. Release it to use the cursor without moving the camera.
+
+**Launcher**
+
+- Save and switch **Graphics profiles** with your desktop and VR filters, display settings, lighting and app preferences.
+- Find cars and tracks by rating or tags. Add your own tags in **Content** and combine them with search terms.
+- Generate car previews in the background from **Quick drive** or **Content → Cars**. Cancel a batch at any time and resume later without losing completed previews.
+- More launcher windows now follow your selected theme.
+
 ## 0.1.18 (Experimental)
 
 **Post-processing filters**

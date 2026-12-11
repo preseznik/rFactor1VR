@@ -20,7 +20,8 @@ internal sealed record RaceSettings(
     int? Damage = null,       // %
     int? Failures = null,     // 0 none, 1 normal, 2 time-scaled
     int? Fuel = null,         // fuel use multiplier
-    int? Tires = null)        // tyre wear multiplier
+    int? Tires = null,        // tyre wear multiplier
+    int? PracticeStartTime = null)
 {
     // Each setting: its profile key and the values the Drive tab offers.
     internal static readonly (string Key, Func<RaceSettings, int?> Get, int Min, int Max)[] Fields =
@@ -37,6 +38,7 @@ internal sealed record RaceSettings(
         ("QUICK Failure Rate", r => r.Failures, 0, 2),
         ("QUICK Fuel Consumption Multiplier", r => r.Fuel, 0, 10),
         ("QUICK Tire Wear Multiplier", r => r.Tires, 0, 10),
+        ("Practice1StartingTime", r => r.PracticeStartTime, -3, 1439),
     ];
 
     [JsonIgnore]
@@ -46,7 +48,7 @@ internal sealed record RaceSettings(
     public static RaceSettings FromPlayer(GameTextFile player)
     {
         var values = Fields.Select(f => WholeNumber(player, f.Key) is { } v && v >= f.Min && v <= f.Max ? v : (int?)null).ToArray();
-        return new RaceSettings(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11]);
+        return new RaceSettings(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11], values[12]);
     }
 
     // A whole-number value, though the game writes some as "1.00000"; null when missing or not whole.
@@ -76,7 +78,8 @@ internal sealed record RaceSettings(
     // These values over the profile's: what rFactor will use.
     public RaceSettings Over(RaceSettings profile) => new(Opponents ?? profile.Opponents, RaceEnd ?? profile.RaceEnd, Laps ?? profile.Laps,
         Minutes ?? profile.Minutes, AiStrength ?? profile.AiStrength, StartTime ?? profile.StartTime, Formation ?? profile.Formation,
-        Flags ?? profile.Flags, Damage ?? profile.Damage, Failures ?? profile.Failures, Fuel ?? profile.Fuel, Tires ?? profile.Tires);
+        Flags ?? profile.Flags, Damage ?? profile.Damage, Failures ?? profile.Failures, Fuel ?? profile.Fuel, Tires ?? profile.Tires,
+        PracticeStartTime ?? profile.PracticeStartTime);
 
     public static string TimeOfDay(int minutes) => minutes switch
     {

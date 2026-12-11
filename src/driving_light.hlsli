@@ -97,7 +97,7 @@ float4 SceneRear(float3 direction, float distance) {
     float2 edge = min(uv,1-uv);
     if(any(edge <= 0)) return 0;
     float fade = smoothstep(0,.045,edge.x)*smoothstep(0,.12,edge.y)*(1-smoothstep(5,22,distance));
-    return float4(rearScene.SampleLevel(rearLinear,uv,0).rgb,.4*fade);
+    return float4(SceneColour(rearScene.SampleLevel(rearLinear,uv,0).rgb),.4*fade);
 }
 
 float4 SurfaceLight(int2 p, float3 position, float3 ray, float distance) {
@@ -142,11 +142,11 @@ float4 SurfaceLight(int2 p, float3 position, float3 ray, float distance) {
     float day = smoothstep(-.15,.14,shaft.w);
     float3 skyTint = lerp(float3(.024,.04,.08),float3(.56,.66,.75),day);
     skyTint = lerp(skyTint,float3(.50,.53,.56),weather.z*day);
-    float3 reflection = lerp(skyTint*.6,hit.rgb,hit.a);
+    float3 reflection = lerp(SceneColour(skyTint*.6),hit.rgb,hit.a);
     float glint = pow(saturate(dot(direction,directionToSun.xyz)),96)*day*(1-worldX.w);
     float amount = wet*fresnel;
     float attenuation = wet*(.18+.14*film);
-    return float4(amount*(reflection+float3(.86,.72,.48)*glint),attenuation+amount*(1-attenuation));
+    return float4(amount*(reflection+SceneColour(float3(.86,.72,.48))*glint*(driver.w ? 3 : 1)),attenuation+amount*(1-attenuation));
 }
 
 // Quarter-resolution extraction from the ungraded world, with cockpit and
@@ -160,6 +160,7 @@ float4 Lamps(float4 pos : SV_Position) : SV_Target {
             float raw = Raw(p);
             float3 c = SceneRGB(p);
             float peak = max(c.r,max(c.g,c.b));
+            if(driver.w) peak = sqrt(max(0,peak));
             float z = clipZW.y/min(raw-clipZW.x,-1.e-7);
             sum += c*smoothstep(.62,.98,peak)*smoothstep(2,5,z)*(raw<1);
         }
@@ -207,7 +208,7 @@ float4 DrivingLight(int2 p, float3 position, float3 ray, float distance) {
         }
         if(driving.w>0)
             gain += driving.w*smoothstep(2,5,distance)*(.66*LampGlow(p)+.19*base*float3(.74,.86,1));
-        layer.rgb += (1-saturate(base*(1-layer.a)+layer.rgb))*(1-exp2(-1.75*gain));
+        layer.rgb += driver.w ? gain : (1-saturate(base*(1-layer.a)+layer.rgb))*(1-exp2(-1.75*gain));
     }
     return layer;
 }

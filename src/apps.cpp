@@ -11,19 +11,22 @@
 
 namespace rf1vr::apps {
 namespace {
-enum Tab { Closed, Menu, Filters, Seat, Graphics, Controls };
+enum Tab { Closed, Menu, Filters, Seat, Graphics, Weather, Controls };
 Tab tab = Closed;
 unsigned page{}, graphics{}, compare{}, capturing{};
 std::atomic<bool> visible{}, over{}, escape{}, pressed{}, dismiss{}, cancelCapture{};
 std::atomic<int> scroll{};
-std::atomic<LPARAM> click{-1};
+std::atomic<LPARAM> click{-1}, releasePoint{-1};
 ULONGLONG entered{}, lastOver{};
-bool armed = true;
+bool draggingTime{}, armed = true, editing{}, nightLook{}, showMeter{true};
+unsigned section{};
 constexpr unsigned rows = 7;
 
 void Select(Tab next, bool save = false) {
     if(tab == Seat) panel::EndEdit(save);
     if(tab == Controls) bindings::Cancel();
+    editing = false;
+    draggingTime = false;
     tab = next;
     visible = tab != Closed;
     page = tab == Filters ? filters::Selected()/rows : 0;
@@ -32,7 +35,7 @@ void Select(Tab next, bool save = false) {
         over = false;
         Hide();
     }
-    static const char* names[] = {"closed","menu","filters","seat and HUD","graphics","controls"};
+    static const char* names[] = {"closed","menu","filters","seat and HUD","graphics","weather","controls"};
     Log("apps: %s",names[tab]);
 }
 
@@ -40,8 +43,10 @@ struct Ui {
     Card card;
     int body, wheel;
     bool clicked;
+    int offset{};
 
     bool Button(int x, int y, int w, std::wstring title, bool active = false, int height = 35) {
+        x += offset;
         const bool hover = card.mouseX >= x && card.mouseX < x+w && card.mouseY >= y && card.mouseY < y+height;
         card.items.push_back({x,y,w,height,std::move(title),hover ? Style::Hover : active ? Style::Active : Style::Button});
         if(!clicked || !hover) return false;
@@ -50,7 +55,7 @@ struct Ui {
     }
 
     void Label(int y, std::wstring text, bool hint = false, int width = Width-32, int x = 16) {
-        card.items.push_back({x,y,width,35,std::move(text),hint ? Style::Caption : Style::Text});
+        card.items.push_back({x+offset,y,width,35,std::move(text),hint ? Style::Caption : Style::Text});
     }
 
     int Step(int y, const wchar_t* label, int value, const wchar_t* unit) {
@@ -71,21 +76,72 @@ struct Ui {
         if(Button(342,y,100,L"Next") || wheel<0) page = (page+1)%pages;
     }
 
+    void EditFilter() {
+        if(Button(16,body,92,L"\u2039 Looks")) { editing = false; return; }
+        if(Button(114,body,92,nightLook ? L"Night" : L"Day",true)) nightLook = !nightLook;
+        if(Button(212,body,106,L"Compare")) { filters::Choose(0); editing = false; return; }
+        if(Button(324,body,118,L"Save as")) filters::Save(1);
+        const wchar_t* titles[] = {L"Basic",L"Exposure",L"Lens",L"Adaptive"};
+        for(unsigned i=0;i<4;++i)
+            if(Button(16+i*108,body+40,102,titles[i],section==i)) section=i;
+        for(unsigned row=0; row<6; ++row) {
+            const unsigned index = section*6+row;
+            const auto c = filters::Adjustment(index,nightLook);
+            int y = body+81+row*39;
+            if(c.max==1) {
+                if(Button(16,y,426,std::wstring(c.label)+(c.value ? L"   On" : L"   Off"),c.value!=0))
+                    filters::Adjust(index,nightLook,c.value ? -1 : 1);
+            } else {
+                const bool ev = index==0 || (index>=19 && index<=21);
+                wchar_t value[32]{};
+                if(ev) swprintf_s(value,L"%+.2f EV",c.value*.01);
+                else if(index==5) swprintf_s(value,L"%.2f",c.value*.01);
+                else swprintf_s(value,L"%d",c.value);
+                Label(y,c.label,false,220);
+                Label(y,value,false,98,239);
+                const int delta = Button(340,y,48,L"\u2212") ? -1 : Button(394,y,48,L"+") ? 1 :
+                    card.mouseY>=y && card.mouseY<y+35 ? wheel : 0;
+                if(delta) filters::Adjust(index,nightLook,delta);
+            }
+        }
+        if(Button(16,body+318,82,L"Undo")) filters::Revert(true);
+        if(Button(104,body+318,82,L"Reset")) filters::Revert(false);
+        const auto* message = filters::SaveStatus();
+        if(message) { Label(body+318,message,true,250,192); return; }
+        float bins[24]{}, ev{};
+        const bool available = filters::HistogramDisplay(ev,bins);
+        if(showMeter && available) {
+            for(int i=0;i<24;++i) {
+                int bar = std::max(1,int(30*bins[i]));
+                card.items.push_back({offset+195+6*i,body+350-bar,5,bar,{},Style::BarGraph});
+            }
+            wchar_t text[32]{};
+            swprintf_s(text,L"%+.2f EV",ev);
+            if(Button(343,body+318,99,text)) showMeter=false;
+        } else if(Button(192,body+318,250,showMeter ? L"Histogram inactive" : L"Show histogram")) showMeter=!showMeter;
+    }
+
     void FilterList() {
         if(!filters::Count()) { Label(body,L"No live filters loaded for this drive."); return; }
         const unsigned selected = filters::Selected();
         if(selected) compare = selected;
-        if(Button(16,body,426,selected ? L"Compare with Original" : compare ? L"Restore filter" : L"Try first filter")) {
+        if(editing && selected) { EditFilter(); return; }
+        editing = false;
+        if(Button(16,body,128,selected ? L"Compare" : compare ? L"Restore" : L"Try first")) {
             filters::Choose(selected ? 0 : compare ? compare : 1);
             page = filters::Selected()/rows;
         }
+        if(selected && Button(150,body,75,L"Tune")) { editing=true; nightLook=filters::IsNight(); }
+        if(Button(231,body,118,L"Use on track")) filters::Save(2);
+        if(Button(355,body,87,L"Unpin")) filters::Save(3);
         for(unsigned i = 0; i < rows && page*rows+i <= filters::Count(); ++i) {
             const unsigned index = page*rows+i;
             wchar_t name[257]{};
             MultiByteToWideChar(CP_UTF8,0,filters::Name(index),-1,name,257);
             if(Button(16,body+41+40*i,426,name,index == selected)) filters::Choose(index);
         }
-        Pager(filters::Count()+1);
+        if(auto message=filters::SaveStatus()) Label(body+323,message,true);
+        else Pager(filters::Count()+1);
     }
 
     void Placement() {
@@ -145,6 +201,7 @@ struct Ui {
                 c.followHeadlights = !c.followHeadlights;
             y += 39;
             percent(L"Night lighting",c.nightLighting);
+            if(c.materials && c.sceneHdr) percent(L"Emissive materials",c.emissive);
         } else {
             if(GetConfig().vr || !neural::Enabled() || neural::Transport()) {
                 Label(y,L"DLSS 5 requires a desktop drive.");
@@ -166,7 +223,87 @@ struct Ui {
             if(Button(16,body+323,426,L"Restore launch settings")) { look = original; bypass = false; }
             return;
         }
-        if(Button(16,body+323,426,L"Restore materials and lighting")) c = GetConfig();
+        if(Button(16,body+323,426,L"Restore materials and lighting")) {
+            auto defaults = GetConfig();
+            CopyWeather(defaults,c);
+            c = defaults;
+        }
+    }
+
+    static void CopyWeather(Config& to, const Config& from) {
+        to.weather = from.weather;
+        to.visualTime = from.visualTime;
+        to.layeredSky = from.layeredSky;
+        to.scattering = from.scattering;
+        to.cloudShadows = from.cloudShadows;
+        to.skyReflections = from.skyReflections;
+    }
+
+    int TimeSlider(int y, int time) {
+        constexpr int start = 76, span = 306;
+        const int x = card.mouseX-offset;
+        const bool hover = x >= start-6 && x <= start+span+6 && card.mouseY >= y && card.mouseY < y+40;
+        if(clicked && hover) {
+            clicked = false;
+            draggingTime = true;
+        }
+        int minutes = -1;
+        if(draggingTime) {
+            minutes = MulDiv(std::clamp(x-start,0,span),1439,span);
+            draggingTime = pressed;
+        } else {
+            const int step = Button(16,y,48,L"\u2212") ? -1 : Button(394,y,48,L"+") ? 1 : hover ? wheel*5 : 0;
+            if(step) minutes = (time+step+1440)%1440;
+        }
+        const int left = offset+start, pos = MulDiv(minutes >= 0 ? minutes : time,span,1439);
+        card.items.push_back({left,y+15,span,6,{},Style::Rail});
+        if(pos) card.items.push_back({left,y+15,pos,6,{},Style::BarGraph});
+        const wchar_t* labels[] = {L"00:00",L"06:00",L"12:00",L"18:00",L"23:59"};
+        for(int i=0;i<=4;++i) {
+            const int mark = start+MulDiv(i,span,4);
+            card.items.push_back({offset+mark-1,y+24,2,5,{},Style::Rail});
+            Label(y+30,labels[i],true,58,mark-22);
+        }
+        card.items.push_back({left+pos-9,y+9,18,18,{},Style::Thumb});
+        return minutes;
+    }
+
+    void WeatherPage() {
+        auto& c = Effects();
+        const wchar_t* modes[] = {L"Original",L"Clear",L"Broken cloud",L"Overcast",L"Changing"};
+        const bool back = Button(16,body,48,L"\u2039");
+        if(back || Button(70,body,318,modes[c.weather],c.weather != 0) || Button(394,body,48,L"\u203a")) {
+            c.weather = (c.weather + (back ? 4 : 1)) % 5;
+            if(!c.weather) c.visualTime = -1;
+        }
+        const int race = filters::TrackMinutes();
+        if(race >= 0) {
+            if(Button(264,body+40,178,L"Follow race time",c.visualTime < 0)) c.visualTime = -1;
+            auto setTime = [&](int minutes) {
+                if(!c.weather) c.weather = 1;
+                c.visualTime = (minutes+1440)%1440;
+            };
+            const wchar_t* presets[] = {L"Dawn",L"Noon",L"Dusk",L"Night"};
+            for(int i=0;i<4;++i)
+                if(Button(16+i*108,body+160,102,presets[i])) setTime((i+1)*360);
+            const int minutes = TimeSlider(body+80,c.visualTime < 0 ? race : c.visualTime);
+            if(minutes >= 0) setTime(minutes);
+            const int time = c.visualTime < 0 ? race : c.visualTime;
+            wchar_t title[64]{};
+            swprintf_s(title,L"Sky %02d:%02d    Race %02d:%02d",time/60,time%60,race/60,race%60);
+            Label(body+40,title,false,246);
+        } else Label(body+40,L"Track time unavailable for this session.",true);
+        if(c.weather) {
+            if(Button(16,body+200,426,c.layeredSky ? L"Layered sky on" : L"Layered sky off",c.layeredSky))
+                c.layeredSky = !c.layeredSky;
+            auto strength = [&](int y, const wchar_t* name, float& value) {
+                const int percent = int(std::lround(value*100));
+                if(int step = Step(y,name,percent,L"%")) value = std::clamp(percent+5*step,0,100)*.01f;
+            };
+            strength(body+240,L"Scattering",c.scattering);
+            if(c.weather > 1) strength(body+280,L"Cloud shadows",c.cloudShadows);
+        } else Label(body+200,L"Choose a time to enable a clear sky.",true);
+        if(Button(16,body+323,426,L"Restore launch weather and time")) CopyWeather(c,GetConfig());
     }
 
     void Keys() {
@@ -207,10 +344,15 @@ void Frame(POINT point, RECT client, const D3DSURFACE_DESC& d) {
     }
     const LPARAM mouse = click.exchange(-1);
     if(mouse != -1) point = {GET_X_LPARAM(mouse),GET_Y_LPARAM(mouse)};
+    const LPARAM released = releasePoint.exchange(-1);
+    if(draggingTime && released != -1 && mouse == -1) point = {GET_X_LPARAM(released),GET_Y_LPARAM(released)};
     const int wheel = scroll.exchange(0);
-    const int h = tab == Menu ? Bar : Height;
-    const float scale = std::min({std::max(1.f,d.Height/900.f), (d.Width-8.f)/Width,(d.Height-8.f)/Height});
-    const LONG w = LONG(Width*scale), height = LONG(h*scale);
+    const bool side = edge == 3 || edge == 4;
+    const int width = side && tab == Menu ? Side : TextureWidth;
+    const int h = side ? (tab == Menu ? 255 : Height-Bar) : (tab == Menu ? Bar : Height);
+    // Scale for the expanded panel so the bar stays under the pointer on open.
+    const float scale = std::min({std::max(1.f,d.Height/900.f), (d.Width-8.f)/TextureWidth,(d.Height-8.f)/Height});
+    const LONG w = LONG(width*scale), height = LONG(h*scale);
     const LONG x = edge == 3 ? 4 : edge == 4 ? LONG(d.Width)-w-4 : (LONG(d.Width)-w)/2;
     const LONG y = edge == 1 ? 4 : edge == 2 ? LONG(d.Height)-height-4 : (LONG(d.Height)-height)/2;
     const RECT destination{x,y,x+w,y+height};
@@ -222,20 +364,32 @@ void Frame(POINT point, RECT client, const D3DSURFACE_DESC& d) {
     const bool bottom = edge == 2;
     // The game's mouse can be hidden in the cockpit. Keep a position marker on
     // the nearest border until the pointer reaches the controls, including in VR.
-    Ui ui{{h,std::clamp(MulDiv(pixel.x-x,Width,w),0,Width-5),std::clamp(MulDiv(pixel.y-y,h,height),0,h-5),{}},
-          bottom ? 10 : Bar+4,inside ? (wheel>0)-(wheel<0) : 0,mouse != -1};
-    const int top = bottom ? h-Bar+11 : 12;
+    Ui ui{{width,h,std::clamp(MulDiv(pixel.x-x,width,w),0,width-5),std::clamp(MulDiv(pixel.y-y,h,height),0,h-5),{}},
+          bottom || side ? 10 : Bar+4,inside ? (wheel>0)-(wheel<0) : 0,mouse != -1};
     const auto current = tab;
-    if(ui.Button(13,top,83,L"Filters",tab==Filters) && tab != Filters) Select(Filters);
-    if(ui.Button(101,top,111,L"Seat & HUD",tab==Seat) && tab != Seat) Select(Seat);
-    if(ui.Button(217,top,94,L"Graphics",tab==Graphics) && tab != Graphics) Select(Graphics);
-    if(ui.Button(316,top,91,L"Controls",tab==Controls) && tab != Controls) Select(Controls);
-    if(ui.Button(412,top,35,L"\u00d7")) { Select(Closed); return; }
-    if(tab == current) {
+    const struct { Tab target; const wchar_t* label; int size; } buttons[] = {
+        {Filters,L"Filters",92},{Seat,L"Seat & HUD",116},{Graphics,L"Graphics",99},
+        {Weather,L"Weather",99},{Controls,L"Controls",100},{Closed,L"\u00d7",36}
+    };
+    int left = edge == 4 ? width-Side+8 : 8;
+    int top = side ? (h-235)/2 : bottom ? h-Bar+13 : 13;
+    for(auto& button : buttons) {
+        if(ui.Button(left,top,side ? Side-16 : button.size,button.label,tab==button.target) && tab != button.target) {
+            Select(button.target);
+            return;
+        }
+        if(side) top += 40;
+        else left += button.size+6;
+    }
+    if(tab != Menu) {
+        ui.offset = side ? (edge == 3 ? Side : 0) : (width-Width)/2;
+        if(ui.card.mouseX < ui.offset || ui.card.mouseX >= ui.offset+Width ||
+           ui.card.mouseY < ui.body || ui.card.mouseY >= ui.body+360) ui.wheel = 0;
         switch(tab) {
         case Filters: ui.FilterList(); break;
         case Seat: ui.Placement(); break;
         case Graphics: ui.EffectsPage(); break;
+        case Weather: ui.WeatherPage(); break;
         case Controls: ui.Keys(); break;
         default: break;
         }
@@ -249,7 +403,9 @@ bool PointerOver() noexcept { return over || pressed; }
 
 bool Message(UINT message, WPARAM key, LPARAM point) noexcept {
     if(message == WM_KILLFOCUS) { dismiss = true; pressed = false; escape = false; }
-    if(message == WM_LBUTTONUP && pressed.exchange(false)) return true;
+    if(message == WM_LBUTTONUP && pressed.exchange(false)) { releasePoint = point; return true; }
+    if(message == WM_CANCELMODE || message == WM_CAPTURECHANGED ||
+       (message == WM_MOUSEMOVE && !(key & MK_LBUTTON))) pressed = false;
     if(message == WM_KEYUP && key == VK_ESCAPE && escape.exchange(false)) return true;
     if(!visible) return false;
     if(message == WM_KEYDOWN && key == VK_ESCAPE) {
@@ -261,12 +417,13 @@ bool Message(UINT message, WPARAM key, LPARAM point) noexcept {
         return true;
     }
     if(message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
+        releasePoint = -1;
         pressed = true;
         click = point;
         return true;
     }
     if(message == WM_MOUSEWHEEL && over) { scroll += GET_WHEEL_DELTA_WPARAM(key); return true; }
-    return message == WM_MOUSEMOVE && over;
+    return message == WM_MOUSEMOVE && (over || pressed);
 }
 
 void BeforePresent(IDirect3DDevice9* device) noexcept {

@@ -12,8 +12,6 @@
 
 namespace rf1vr {
 
-enum class ChaseMouse { Right, Left, Always };
-
 struct Config {
     bool active{};          // RF1VR_ACTIVE=1: the proxy does anything at all
     bool on12{};            // RF1VR_D3D9ON12=1: create the D3D9 object through Direct3DCreate9On12
@@ -44,7 +42,8 @@ struct Config {
     bool materials{}, sceneHdr{};
     float materialStrength[4]{}; // road detail, clear coat, environment reflections, sunlight
     unsigned weather{}; // 0 stock, 1 clear, 2 broken cloud, 3 overcast, 4 changing (visual only)
-    float scattering{}, shadowSoftness{}, hdrBloom{};
+    int visualTime{-1}; // Minutes after midnight, -1 follows the race clock.
+    float scattering{}, shadowSoftness{}, hdrBloom{}, emissive{};
     bool layeredSky{};
     float cloudShadows{}, skyReflections{}, roadGrain{}, metallicPaint{};
     float sceneReflections{}, wetRoad{}, headlights{}, nightLighting{};
@@ -52,7 +51,6 @@ struct Config {
     bool followHeadlights{};
     bool rearviewOnce{true}; // RF1VR_REARVIEW_ONCE (default 1): stereo draws the rear-view mirror in the first eye only
     bool mirror{true};      // RF1VR_MIRROR (default 1): the game window shows the left eye in the cockpit
-    ChaseMouse chaseMouse{ChaseMouse::Right};
     float chaseMouseSensitivity{1.f}, chaseStickSensitivity{1.f};
     bool chaseInvertVertical{}, chaseHorizontalOnly{};
     float chaseMaxDistance{}; // metres; zero uses the car's Swingman radius limit

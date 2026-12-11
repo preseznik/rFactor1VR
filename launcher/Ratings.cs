@@ -10,6 +10,15 @@ namespace RFactor1VR;
 internal static class Ratings
 {
     public const int Max = 5;
+    public static readonly string[] Filters = ["All ratings", "Unrated", "1 of 5", "2 of 5", "3 of 5", "4 of 5", "5 of 5"];
+
+    // Take one snapshot per search, rather than checking the file for every tile.
+    public static Func<string, bool> Filter(int index, bool isTrack)
+    {
+        if (index <= 0) return _ => true;
+        var values = isTrack ? Load().Tracks : Load().Cars;
+        return path => values.GetValueOrDefault(path) == index - 1;
+    }
 
     // The colours of ratings 1 to 5, as red, green, blue.
     private static readonly (byte R, byte G, byte B)[] Colours =
