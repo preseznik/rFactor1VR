@@ -312,13 +312,17 @@ internal static class ControlsTests
     private static (DrivingControls? Vr, DrivingControls? Flat) LaunchPlanDriving(DrivingControls controls) =>
         (controls.AppliesTo(true) ? controls.Copy() : null, controls.AppliesTo(false) ? controls.Copy() : null);
 
-    // A real install's profile: its controls are rFactor's 141, and its file reads.
+    // The 2007 profile predates the two FOV actions and six music controls.
     private static void GameNames(string game)
     {
         var profile = Installations.Profiles(game).FirstOrDefault();
         if (profile is null || DrivingControls.ControllerFilePath(game, profile) is not { } path) return;
         var bindings = DrivingControls.ProfileBindings(GameTextFile.Load(path));
-        Check(bindings.Keys.ToHashSet().SetEquals(DrivingControls.Actions), $"{path}: its controls are the launcher's list ({bindings.Count})");
+        var expected = DrivingControls.Actions.ToHashSet();
+        if (Installations.Build(game) is { Steam: false })
+            expected.ExceptWith(["Increase Vertical FOV", "Decrease Vertical FOV", "Play Music", "Pause Music",
+                "Play Next Song", "Play Previous Song", "Music Volume Up", "Music Volume Down"]);
+        Check(expected.SetEquals(bindings.Keys), $"{path}: its controls match this game build ({bindings.Count})");
         foreach (var preset in Directory.EnumerateFiles(Path.Combine(game, "UserData", "Controller"), "*.ini"))
         {
             var file = GameTextFile.Load(preset);

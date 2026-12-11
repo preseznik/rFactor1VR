@@ -1,8 +1,11 @@
 #include "common.h"
 #include "vr_screen.h"
 #include "stereo.h"
+#include "scene_lighting.h"
 #include "filters.h"
+#include "depth_effects.h"
 #include "neural.h"
+#include "apps.h"
 #include "video_mode.h"
 #include "pad_rumble.h"
 #include <MinHook.h>
@@ -23,13 +26,14 @@ extern const unsigned rf1vr_slot_d3d9_CreateDevice, rf1vr_slot_dev_Reset, rf1vr_
     rf1vr_slot_dev_SetViewport, rf1vr_slot_dev_SetRenderTarget, rf1vr_slot_dev_SetDepthStencilSurface,
     rf1vr_slot_dev_SetVertexShader, rf1vr_slot_dev_SetVertexShaderConstantF, rf1vr_slot_dev_SetPixelShader,
     rf1vr_slot_dev_DrawPrimitive, rf1vr_slot_dev_DrawIndexedPrimitive, rf1vr_slot_dev_DrawPrimitiveUP,
-    rf1vr_slot_dev_DrawIndexedPrimitiveUP, rf1vr_slot_dev_SetClipPlane, rf1vr_slot_dev_SetTexture;
+    rf1vr_slot_dev_DrawIndexedPrimitiveUP, rf1vr_slot_dev_SetClipPlane, rf1vr_slot_dev_SetTexture,
+    rf1vr_slot_dev_BeginStateBlock, rf1vr_slot_dev_EndStateBlock;
 }
 
 // D3D9 observer. It records device creation, frame timing and, for the frames named by
 // RF1VR_TRACE_FRAME, every state change and draw with the game's call site, and saves back-buffer
-// screenshots. The only arguments it changes are the stereo module's: during an eye pass,
-// SetRenderTarget / SetDepthStencilSurface / SetViewport get the eye's target, depth and size.
+// screenshots. Stereo redirects the eye surfaces and viewport. Optional scene lighting
+// changes local draw state, then restores the game's bindings before returning.
 namespace rf1vr {
 namespace {
 
@@ -46,9 +50,10 @@ bool Hook(void* target, void* detour, void** original, const char* name) {
     return true;
 }
 
-void ApplyHooks() {
+bool ApplyHooks() {
     const MH_STATUS status = MH_ApplyQueued();
     if(status != MH_OK) Log("MH_ApplyQueued failed: %d", status);
+    return status == MH_OK;
 }
 
 // ---- per-frame state (render thread only) ----
@@ -146,9 +151,9 @@ void LogPresentParameters(const char* what, const D3DPRESENT_PARAMETERS* p) {
 // and without alpha every pixel reads as opaque: the HUD panel showed black (Phase 2 run 1, fmt 23).
 // Returns whether it changed the format; original then holds the game's, for a retry if refused.
 bool RequestAlphaBackBuffer(const char* what, D3DPRESENT_PARAMETERS* p, D3DFORMAT& original) {
-    if(!GetConfig().vr || !p || p->BackBufferFormat == D3DFMT_A8R8G8B8) return false;
+    if((!GetConfig().vr && !GetConfig().appsEdge) || !p || p->BackBufferFormat == D3DFMT_A8R8G8B8) return false;
     original = p->BackBufferFormat;
-    Log("%s: back buffer fmt %d -> %d (A8R8G8B8, alpha for the VR HUD)", what, original, D3DFMT_A8R8G8B8);
+    Log("%s: back buffer fmt %d -> %d (A8R8G8B8, alpha for the HUD)", what, original, D3DFMT_A8R8G8B8);
     p->BackBufferFormat = D3DFMT_A8R8G8B8;
     return true;
 }
@@ -264,6 +269,8 @@ CreateDeviceFn realCreateDevice{};
 ResetFn realReset{};
 PresentFn realPresent{};
 SceneFn realBeginScene{}, realEndScene{};
+SceneFn realBeginStateBlock{};
+HRESULT (STDMETHODCALLTYPE* realEndStateBlock)(IDirect3DDevice9*, IDirect3DStateBlock9**){};
 ClearFn realClear{};
 SetTransformFn realSetTransform{};
 SetViewportFn realSetViewport{};
@@ -295,9 +302,12 @@ HRESULT STDMETHODCALLTYPE HookReset(IDirect3DDevice9* device, D3DPRESENT_PARAMET
             api->Release();
         }
     }
+    lighting::OnReset();
+    depth_effects::OnReset();
     vr::OnReset();
     filters::OnReset();
     neural::OnReset();
+    apps::OnReset();
     stereo::OnReset();
     HRESULT hr = realReset(device, p);
     if(FAILED(hr) && alpha) {
@@ -321,7 +331,9 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
     const double seconds = double(now.QuadPart - firstPresent.QuadPart) / double(frequency.QuadPart);
     FlushDraws();
     rumble::OnFrame();
+    if(config.appsEdge) apps::BeforePresent(device);
     vr::OnPresent(device);
+    if(config.appsEdge) apps::Draw(device);
     // Capture the same back buffer the player gets, after drawing the desktop mirror.
     for(unsigned i = 0; i < config.shotCount; ++i)
         if(config.shotFrames[i] == number) SaveBackBuffer(device, number);
@@ -385,11 +397,13 @@ HRESULT STDMETHODCALLTYPE HookBeginScene(IDirect3DDevice9* device) {
 }
 
 HRESULT STDMETHODCALLTYPE HookEndScene(IDirect3DDevice9* device) {
+    if(device == hdr::pending) hdr::Flush(device);
     if(tracing) TraceLine(STACK, "EndScene");
     return realEndScene(device);
 }
 
 HRESULT STDMETHODCALLTYPE HookClear(IDirect3DDevice9* device, DWORD count, const D3DRECT* rects, DWORD flags, D3DCOLOR color, float z, DWORD stencil) {
+    if(device == hdr::pending) hdr::Flush(device);
     ++frame.clears;
     D3DRECT scratch[8];
     rects = stereo::FilterClearRects(count, rects, scratch, flags, z);
@@ -397,7 +411,9 @@ HRESULT STDMETHODCALLTYPE HookClear(IDirect3DDevice9* device, DWORD count, const
     if(tracing)
         TraceLine(STACK, "Clear rects %lu (%ld,%ld)-(%ld,%ld) flags %lx color %08lx z %g stencil %lu", count, count ? rects[0].x1 : 0,
                   count ? rects[0].y1 : 0, count ? rects[0].x2 : 0, count ? rects[0].y2 : 0, flags, color, z, stencil);
-    return realClear(device, count, rects, flags, color, z, stencil);
+    const HRESULT hr = realClear(device, count, rects, flags, color, z, stencil);
+    if(SUCCEEDED(hr) && device == lighting::activeDevice) lighting::Cleared(device, count, flags, color);
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE HookSetTransform(IDirect3DDevice9* device, D3DTRANSFORMSTATETYPE type, const D3DMATRIX* m) {
@@ -425,6 +441,7 @@ HRESULT STDMETHODCALLTYPE HookSetViewport(IDirect3DDevice9* device, const D3DVIE
 }
 
 HRESULT STDMETHODCALLTYPE HookSetRenderTarget(IDirect3DDevice9* device, DWORD index, IDirect3DSurface9* surface) {
+    if(device == hdr::pending && !lighting::bindingMask) hdr::Flush(device);
     ++frame.renderTargets;
     surface = stereo::FilterRenderTarget(index, surface);
     if(tracing) {
@@ -432,10 +449,13 @@ HRESULT STDMETHODCALLTYPE HookSetRenderTarget(IDirect3DDevice9* device, DWORD in
         SurfaceText(surface, text, sizeof text);
         TraceLine(STACK, "SetRenderTarget %lu %s", index, text);
     }
-    return realSetRenderTarget(device, index, surface);
+    const HRESULT hr = realSetRenderTarget(device, index, surface);
+    if(!index && device == lighting::activeDevice && SUCCEEDED(hr)) lighting::Target(surface);
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE HookSetDepth(IDirect3DDevice9* device, IDirect3DSurface9* surface) {
+    if(device == hdr::pending) hdr::Flush(device);
     surface = stereo::FilterDepth(surface);
     if(tracing) {
         char text[160];
@@ -496,27 +516,42 @@ HRESULT STDMETHODCALLTYPE HookSetTexture(IDirect3DDevice9* device, DWORD stage, 
 HRESULT STDMETHODCALLTYPE HookDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
     ++frame.draws; frame.primitives += count; ++pendingDraws; pendingPrimitives += count;
     const DrawTimer timer;
-    return realDraw(device, type, start, count);
+    return lighting::Submit(device, true, [&] { return realDraw(device, type, start, count); });
 }
 
 HRESULT STDMETHODCALLTYPE HookDrawIndexed(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base, UINT minIndex, UINT vertices, UINT startIndex, UINT count) {
     ++frame.draws; frame.primitives += count; ++pendingDraws; pendingPrimitives += count;
     const DrawTimer timer;
-    return realDrawIndexed(device, type, base, minIndex, vertices, startIndex, count);
+    return lighting::Submit(device, true, [&] { return realDrawIndexed(device, type, base, minIndex, vertices, startIndex, count); });
 }
 
 HRESULT STDMETHODCALLTYPE HookDrawUP(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT count, const void* data, UINT stride) {
     ++frame.draws; frame.primitives += count;
     if(tracing) TraceLine(STACK, "DrawPrimitiveUP type %d prims %u stride %u", type, count, stride);
     const DrawTimer timer;
-    return realDrawUP(device, type, count, data, stride);
+    return lighting::Submit(device, false, [&] { return realDrawUP(device, type, count, data, stride); });
 }
 
 HRESULT STDMETHODCALLTYPE HookDrawIndexedUP(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT minIndex, UINT vertices, UINT count, const void* indices, D3DFORMAT format, const void* data, UINT stride) {
     ++frame.draws; frame.primitives += count;
     if(tracing) TraceLine(STACK, "DrawIndexedPrimitiveUP type %d prims %u stride %u", type, count, stride);
     const DrawTimer timer;
-    return realDrawIndexedUP(device, type, minIndex, vertices, count, indices, format, data, stride);
+    return lighting::Submit(device, false, [&] {
+        return realDrawIndexedUP(device, type, minIndex, vertices, count, indices, format, data, stride);
+    });
+}
+
+HRESULT STDMETHODCALLTYPE HookBeginStateBlock(IDirect3DDevice9* device) {
+    if(device == hdr::pending) hdr::Flush(device);
+    const HRESULT result = realBeginStateBlock(device);
+    if(SUCCEEDED(result)) lighting::Recording(device, true);
+    return result;
+}
+
+HRESULT STDMETHODCALLTYPE HookEndStateBlock(IDirect3DDevice9* device, IDirect3DStateBlock9** block) {
+    const HRESULT result = realEndStateBlock(device, block);
+    if(SUCCEEDED(result)) lighting::Recording(device, false);
+    return result;
 }
 
 void HookDevice(IDirect3DDevice9* device) {
@@ -547,7 +582,16 @@ void HookDevice(IDirect3DDevice9* device) {
     };
     unsigned hooked = 0;
     for(const Entry& e : entries) hooked += Hook(Slot<void*>(device, e.slot), e.detour, e.original, e.name);
-    ApplyHooks();
+    bool lightingReady = false;
+    if(lighting::Requested()) {
+        const bool begin = Hook(Slot<void*>(device, rf1vr_slot_dev_BeginStateBlock), reinterpret_cast<void*>(&HookBeginStateBlock),
+                                reinterpret_cast<void**>(&realBeginStateBlock), "BeginStateBlock");
+        const bool end = Hook(Slot<void*>(device, rf1vr_slot_dev_EndStateBlock), reinterpret_cast<void*>(&HookEndStateBlock),
+                              reinterpret_cast<void**>(&realEndStateBlock), "EndStateBlock");
+        lightingReady = begin && end && hooked == std::size(entries);
+    }
+    const bool applied = ApplyHooks();
+    if(lighting::Requested()) lighting::HooksReady(lightingReady && applied);
     Log("device hooks: %u of %zu installed (Present slot %u)", hooked, std::size(entries), rf1vr_slot_dev_Present);
 }
 
@@ -593,6 +637,7 @@ HRESULT STDMETHODCALLTYPE HookCreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEV
         } else if(on12Requested) {
             Log("device is NOT D3D9On12 although it was requested");
         }
+        if(lighting::Requested()) lighting::OnReset();
         HookDevice(*out);
         WatchDeviceResources(*out);
     }

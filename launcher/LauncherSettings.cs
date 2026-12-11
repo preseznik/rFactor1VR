@@ -58,8 +58,10 @@ internal sealed record Choices(
     bool FileOpenLog = true,
     bool ClassicInterface = false,
     int VrResolutionPercent = 100,
-    string Theme = Modern.Themes.DarkBlue)
+    string Theme = Modern.Themes.DarkBlue,
+    bool Apps = false, int AppsEdge = 0)
 {
+    public static readonly string[] Edges = ["Top", "Bottom", "Left", "Right"];
     public const int MinVrResolution = 50, MaxVrResolution = 150;
     public const int DefaultRecenterKey = 0x2E;
     public const int DefaultPadRumble = 300, MinPadRumble = 100, MaxPadRumble = 400;
@@ -91,7 +93,7 @@ internal sealed record Choices(
     [JsonIgnore] public bool Valid => Runtime is not null && OpenXrRuntimes.Valid(Runtime) && RecenterShortcut.Valid(RecenterKey, RecenterModifiers) && ValidButton && Mirrors is >= 0 and <= 3 && StartModes.Valid(Start) &&
         SeatPanelKeys is not null && PanelKeys.TryParse(SeatPanelKeys, out _) && SeatPanelPad is not null && PanelPad.TryParse(SeatPanelPad, out _) &&
         SeatPanelWheel is not null && PanelWheel.TryParse(SeatPanelWheel, out _) && ValidPadRumble(PadRumble) && ValidPadEffect(PadEngine) && ValidPadEffect(PadBraking) && CockpitNearCm is >= 1 and <= 10 &&
-        VrResolutionPercent is >= MinVrResolution and <= MaxVrResolution;
+        VrResolutionPercent is >= MinVrResolution and <= MaxVrResolution && AppsEdge is >= 0 and <= 3;
 }
 
 internal static class LauncherSettings

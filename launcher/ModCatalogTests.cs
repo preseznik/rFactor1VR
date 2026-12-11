@@ -127,6 +127,12 @@ internal static class ModCatalogTests
         var practicePlan = drive.Plan(dev.FileName, a1.Path, alphaRing.ScnPath, "Player", StartModes.Practice);
         var menuPlan = drive.Plan(dev.FileName, a1.Path, alphaRing.ScnPath, "Player");
         var seriesPlan = drive.Plan(alpha.FileName, a1.Path, alphaRing.ScnPath, "Player", StartModes.Race);
+        var career = GameTextFile.Parse(Encoding.ASCII.GetBytes("SinglePlayerFilter=\"|Old\"\r\nMultiPlayerFilter=\"|Old\"\r\n"));
+        check(QuickDriveRfm.UpdateOpponentFilter(career, racePlan.QuickRfm!) &&
+              career.Get("SinglePlayerFilter") == "|2005|Alpha|AlphaCar" && career.Get("MultiPlayerFilter") == "|Old" &&
+              !QuickDriveRfm.UpdateOpponentFilter(career, racePlan.QuickRfm!) &&
+              !QuickDriveRfm.UpdateOpponentFilter(career, File.ReadAllBytes(alpha.Path)),
+              "quick: changing classes updates only the single-player opponents for our generated mod");
         check(racePlan.QuickRfm is { } classRace && RfText.Get(RfText.Parse(RfText.Decode(classRace)), "Vehicle Filter") == "AND: Alpha 2005 AlphaCar" &&
               racePlan.CareerFile == Path.Combine("UserData", "Player", "RF1VR_Quick.cch") && racePlan.CareerVehicle == racePlan.Selection["Vehicle File"] &&
               practicePlan.Selection["Game Description"] == QuickDriveRfm.FileName && practicePlan.CareerVehicle == practicePlan.Selection["Vehicle File"] &&

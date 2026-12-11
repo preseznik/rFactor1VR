@@ -5,11 +5,12 @@
 
 namespace rf1vr::vr {
 
-// Draw the crop with alpha forced to one, including on multisampled back buffers.
+// Draw the opaque mirror, or composite a premultiplied desktop overlay in destination.
 inline HRESULT DrawDesktopMirror(IDirect3DDevice9* device, IDirect3DSurface9* back,
                                 const D3DSURFACE_DESC& desc, IDirect3DTexture9* texture,
                                 UINT eyeWidth, UINT eyeHeight, const RECT& source,
-                                Microsoft::WRL::ComPtr<IDirect3DStateBlock9>& state) {
+                                Microsoft::WRL::ComPtr<IDirect3DStateBlock9>& state,
+                                const RECT* destination = nullptr, IDirect3DPixelShader9* shader = nullptr) {
     Microsoft::WRL::ComPtr<IDirect3DSurface9> previousTarget, previousDepth;
     HRESULT captured = device->GetRenderTarget(0, &previousTarget);
     if(FAILED(captured)) return captured;
@@ -25,10 +26,12 @@ inline HRESULT DrawDesktopMirror(IDirect3DDevice9* device, IDirect3DSurface9* ba
     if(FAILED(captured)) return captured;
     const float left = float(source.left) / eyeWidth, right = float(source.right) / eyeWidth;
     const float top = float(source.top) / eyeHeight, bottom = float(source.bottom) / eyeHeight;
-    const float x = float(desc.Width) - 0.5f, y = float(desc.Height) - 0.5f;
+    const RECT full{0,0,LONG(desc.Width),LONG(desc.Height)};
+    const auto& rect = destination ? *destination : full;
+    const float x0 = rect.left - 0.5f, y0 = rect.top - 0.5f, x = rect.right - 0.5f, y = rect.bottom - 0.5f;
     struct Vertex { float x, y, z, rhw, u, v; };
-    const Vertex quad[] = {{-0.5f, -0.5f, 0, 1, left, top}, {x, -0.5f, 0, 1, right, top},
-                           {-0.5f, y, 0, 1, left, bottom}, {x, y, 0, 1, right, bottom}};
+    const Vertex quad[] = {{x0, y0, 0, 1, left, top}, {x, y0, 0, 1, right, top},
+                           {x0, y, 0, 1, left, bottom}, {x, y, 0, 1, right, bottom}};
     const D3DVIEWPORT9 viewport{0, 0, desc.Width, desc.Height, 0, 1};
     device->SetDepthStencilSurface(nullptr);
     HRESULT result = device->SetRenderTarget(0, back);
@@ -36,7 +39,7 @@ inline HRESULT DrawDesktopMirror(IDirect3DDevice9* device, IDirect3DSurface9* ba
     if(SUCCEEDED(result)) result = device->BeginScene();
     if(SUCCEEDED(result)) {
         device->SetVertexShader(nullptr);
-        device->SetPixelShader(nullptr);
+        device->SetPixelShader(shader);
         device->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
         for(const auto renderState : {D3DRS_ZENABLE, D3DRS_STENCILENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_ALPHATESTENABLE,
                                       D3DRS_FOGENABLE, D3DRS_SCISSORTESTENABLE, D3DRS_CLIPPLANEENABLE, D3DRS_SRGBWRITEENABLE})
@@ -50,7 +53,14 @@ inline HRESULT DrawDesktopMirror(IDirect3DDevice9* device, IDirect3DSurface9* ba
         device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
         device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
         device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-        device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TFACTOR);
+        device->SetTextureStageState(0, D3DTSS_ALPHAARG1, destination ? D3DTA_TEXTURE : D3DTA_TFACTOR);
+        if(destination) {
+            device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+            device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+            device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+            device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        }
         device->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
         device->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
         device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);

@@ -15,7 +15,7 @@ using RFactor1VR.Modern;
 internal static class ModernTests
 {
     private static readonly string[] Pages =
-        ["Drive", "Championships", "Times", "Statistics", "Cars", "Tracks", "Mods", "GetMods", "Setups", "Replays", "Screenshots", "Video", "VR", "Controls", "Advanced", "Logs"];
+        ["Drive", "Championships", "Times", "Statistics", "Cars", "Tracks", "Mods", "GetMods", "Setups", "Replays", "Screenshots", "Video", "VR", "Controls", "Apps", "Advanced", "Logs"];
 
     public static void Run(string output, string? game, Action<bool, string> check)
     {
@@ -100,6 +100,7 @@ internal static class ModernTests
             else check(false, "VR resolution is a slider");
             foreach (var name in new[] { "Install", "Profile", "Mod", "Car", "Track", "LaunchVR", "Launch", "Runtime", "ReplayRecord", "SetupsList", "ModList", "RecenterShortcut",
                          "PanelKey0", "VideoResolution", "DesktopFilter", "VrFilter", "ManageFilters", "ConfigureNeural", "NeuralScreenshot",
+                         "LiveFilters", "DesktopDepth", "VrDepth", "Apps", "AppsEdge",
                          "Championship", "CarsTiles", "TracksTiles", "LogText" })
                 check(window.FindForTest<FrameworkElement>(name) is not null, $"the control {name} is there under its Classic name");
             check(window.FindForTest<Button>("LaunchVR") is { IsEnabled: false }, "without an install nothing can be launched");
@@ -202,8 +203,9 @@ internal static class ModernTests
             check(window.FindForTest<ListView>("ModList")?.Items.Count == content.ModRows.Count(), "the Mods page lists the install's mods");
             Ui.SelectValue(window.FindForTest<ComboBox>("DesktopFilter")!, "natural");
             Ui.SelectValue(window.FindForTest<ComboBox>("VrFilter")!, "vivid");
-            check(window.CurrentChoicesForTest().For(game).Video is { DesktopFilter: "natural", VrFilter: "vivid" },
-                "Modern saves both Video filter selections");
+            window.FindForTest<Tick>("LiveFilters")!.Checked = true;
+            check(window.CurrentChoicesForTest().For(game).Video is { DesktopFilter: "natural", VrFilter: "vivid", LiveFilters: true },
+                "Modern saves both Video filter selections and live switching");
             check(window.DriveCardForTest(false).Name.Length > 0 && window.DriveCardForTest(true).Name.Length > 0, "the car and track cards name the selection");
             FindOnQuickDrive(shots, window, content, car, track, check);
             RateOnQuickDrive(window, car, check);
@@ -360,9 +362,10 @@ internal static class ModernTests
               LauncherSettings.Load().Theme == Themes.DarkBlue, "Dark blue again: its colours, corners and headings are back, and saved");
     }
 
-    // A screenshot taken during a session shows its car, track and session, from the session's results
-    // file in the launcher's archive, and can become the car's picture. The results file (20 minutes ago
-    // to 6 minutes ago, with a car and a track of the install) is removed again, and so is the picture.
+    // Keep the synthetic session and its screenshots clear of recently imported race results.
+    private static readonly DateTimeOffset ScreenshotClock = DateTimeOffset.Now.AddDays(1);
+
+    // A screenshot taken during the session shows its car, track and session and can be a preview.
     private static void ScreenshotSessions(ModernWindow window, string game, Action<bool, string> check, string pictures)
     {
         static string TrackName(DriveContent.TrackEntry e) => ModCatalog.FirstNonEmpty(e.Track.TrackName, e.Track.EventName, e.Track.VenueName);
@@ -376,9 +379,9 @@ internal static class ModernTests
         var kept = File.Exists(picture) ? File.ReadAllBytes(picture) : null;
         try
         {
-            File.WriteAllBytes(results, ResultsTests.Fixture(started: DateTimeOffset.Now.AddMinutes(-20).ToUnixTimeSeconds(), car: Path.GetFileName(car.Path),
+            File.WriteAllBytes(results, ResultsTests.Fixture(started: ScreenshotClock.AddMinutes(-20).ToUnixTimeSeconds(), car: Path.GetFileName(car.Path),
                 carName: car.Car.Description, track: TrackName(track)));
-            File.SetLastWriteTime(results, DateTime.Now.AddMinutes(-6));
+            File.SetLastWriteTime(results, ScreenshotClock.AddMinutes(-6).LocalDateTime);
             Wait(window.LoadScreenshotsForTest());
             var shots = Screenshots.Load(Screenshots.Folder(game));
             int Index(string name) => shots.FindIndex(s => s.Path.EndsWith(name, StringComparison.OrdinalIgnoreCase));
@@ -422,7 +425,7 @@ internal static class ModernTests
     private static List<string> MakeTestScreenshots(string folder)
     {
         Directory.CreateDirectory(folder);
-        var now = DateTime.Now;
+        var now = ScreenshotClock.LocalDateTime;
         string Make(string name, int width, int height, Color from, Color to, BitmapEncoder encoder, TimeSpan age)
         {
             var visual = new DrawingVisual();

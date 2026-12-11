@@ -47,6 +47,8 @@ internal static class SelfTests
             // A window exception fails the test.
             Application.ThreadException += (_, e) => { ++failures; Console.Error.WriteLine("FAIL (window): " + e.Exception); };
             FilterTests.Run(output, (condition, detail) => Check(condition, detail));
+            LiveBindingsTests.Run(output, (condition, detail) => Check(condition, detail));
+            DepthTests.Run(output, (condition, detail) => Check(condition, detail));
             NeuralTests.Run(output, (condition, detail) => Check(condition, detail));
             Window(output);
             if (game is not null) Install(output, Installations.Normalize(game));
@@ -373,7 +375,7 @@ internal static class SelfTests
             Check(start.SelectedItem is Option { Value: StartModes.Race }, "the Drive mode buttons update the existing startup choice");
             start.SelectedIndex = 0;
             Check(form.Controls.Find("Start-practice", true).Single() is RadioButton { Checked: true }, "restoring the startup choice selects the corresponding Drive mode button");
-            Check(form.Tabs.TabPages.Cast<TabPage>().Select(p => p.Text).SequenceEqual(["Drive", "Times", "Setups", "Replays", "Championships", "Mods", "Video", "VR", "Controls", "Advanced", "Logs"]) &&
+            Check(form.Tabs.TabPages.Cast<TabPage>().Select(p => p.Text).SequenceEqual(["Drive", "Times", "Setups", "Replays", "Championships", "Mods", "Video", "VR", "Controls", "Apps", "Advanced", "Logs"]) &&
                   new[] { "Recentre in VR", "In-game seat and HUD panel", "Driving controls", "Steering and force feedback" }.All(t => form.SectionHeaders.Any(h => h.Title == t)),
                 "the Controls tab follows VR, with collapsible Recentre, Driving controls and Steering sections");
             Check(form.Controls.Find("RecenterShortcut", true).FirstOrDefault() is ShortcutBox { Text: "Ctrl+Delete" } && form.Controls.Find("RecenterKey", true).Length == 0,
@@ -545,6 +547,15 @@ internal static class SelfTests
             if (item.File == DriveContent.QuickDrive)
             {
                 var choices = new Choices().With(new InstallChoice(game, Video: new(DesktopFilter: "muted", VrFilter: "vivid")));
+                Check(vr.ProxyEnvironment?.ContainsKey("RF1VR_APPS") == false && !new Choices(AppsEdge: 4).Valid,
+                    "Apps default to off and reject unknown edges");
+                for (var edge = 0; edge < 4; edge++)
+                {
+                    var apps = LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path,
+                        choices with { Apps = true, AppsEdge = edge }, [], driving: new DrivingControls());
+                    Check(apps.SeatPanel != null && apps.ProxyEnvironment is { } env && env["RF1VR_APPS"] == (edge + 1).ToString() &&
+                        env["RF1VR_D3D9ON12"] == "1" && !env.ContainsKey("RF1VR_EYE_PERCENT"), $"Desktop Apps uses the {Choices.Edges[edge]} edge");
+                }
                 string? Filter(bool stereo) => LaunchPlan.Request(game, profile ?? "Player", stereo, content, item.File, car.Path,
                     track.Path, choices, [], driving: new DrivingControls()).ProxyEnvironment?.GetValueOrDefault("RF1VR_FILTER");
                 Check(vr.ProxyEnvironment?.ContainsKey("RF1VR_FILTER") == false && Filter(false) == Filters.Load("muted").RendererValue() &&
@@ -584,8 +595,10 @@ internal static class SelfTests
         Check(Find<ListView>("ModList").Items.Count == content.ModRows.Count(), "the Mods tab lists the install's mods");
         Find<ComboBox>("DesktopFilter").SelectedIndex = 1;
         Find<ComboBox>("VrFilter").SelectedIndex = 2;
-        Check(form.CurrentChoicesForTest().For(game).Video is { DesktopFilter: "natural", VrFilter: "vivid" },
-            "Classic saves both Video filter selections");
+        Find<CheckBox>("LiveFilters").Checked = true;
+        Check(form.CurrentChoicesForTest().For(game).Video is { DesktopFilter: "natural", VrFilter: "vivid", LiveFilters: true } &&
+            Find<Button>("DesktopDepth").Enabled && Find<Button>("VrDepth").Enabled,
+            "Classic saves both filter selections and live switching, with separate depth editors");
         var driveBest = Find<Label>("DriveBest");
         for (var waited = 0; waited < 100 && driveBest.Text.Length == 0; ++waited) { Application.DoEvents(); Thread.Sleep(100); }
         Check(driveBest.Text.Length > 0 && Directory.Exists(ResultsArchive.Folder(game)) == Directory.Exists(ResultsArchive.GameFolder(game)),

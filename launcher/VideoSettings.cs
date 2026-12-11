@@ -6,7 +6,8 @@ namespace RFactor1VR;
 internal sealed record VideoSettings(int Adapter = 0, int Width = 640, int Height = 480, int Refresh = 0,
     int Bits = 32, bool Windowed = true, int Shader = 3, int Samples = 0, bool VSync = false,
     bool Widescreen = true, bool MultiView = false, string Language = "GAME.DIC",
-    string DesktopFilter = Filters.Original, string VrFilter = Filters.Original, NeuralSettings? Neural = null)
+    string DesktopFilter = Filters.Original, string VrFilter = Filters.Original, NeuralSettings? Neural = null,
+    bool LiveFilters = false, DepthSettings? DesktopDepth = null, DepthSettings? VrDepth = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Valid => Adapter is >= 0 and < 32 && Width is >= 640 and <= 7680 && Height is >= 480 and <= 4320 &&

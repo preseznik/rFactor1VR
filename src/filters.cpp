@@ -1,8 +1,11 @@
 #include "filters.h"
+#include "seat_panel.h"
+#include "live_bindings.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <utility>
 #include "filter_Meter.h"
@@ -10,6 +13,7 @@
 #include "filter_Highlights.h"
 #include "filter_Blur.h"
 #include "filter_Grade.h"
+#include "filter_Lens.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -20,23 +24,27 @@ namespace {
 // whole numbers in the order of FilterLook.RendererValues in the launcher.
 enum Field { Brightness, Contrast, Saturation, Gamma, Temperature, Red, Green, Blue, Tint, Sharpness,
              Bloom, Threshold, Spread, Bias, Auto, Target, MinEV, MaxEV, Speed,
-             Darken, Centre, Protect, Knee, Halo, Glare, GlowWarmth, Filmic, Black, White, Vignette, Count };
+             Darken, Centre, Protect, Knee, Halo, Glare, GlowWarmth, Filmic, Black, White, Vignette,
+             Operator, Toe, Shoulder, Midpoint, Bleach, MeterWidth, MeterHeight, MeterX,
+             MeterY, AdaptGamma, AdaptContrast, AdaptSaturation, DawnEV, NoonEV, DuskEV, NightEV,
+             Star, StarLength, Ghost, Ring, Dirt, GlowResponse, StarBlades, Rays,
+             RayLength, RayFalloff, SunGlow, Atmosphere, Horizon, Desaturate, HeightFog, RayWarmth, Count };
 using Values = std::array<float, Count>;
 struct Settings {
     bool enabled{};
     int lighting{}, atlas{}, twilight{};
     Values day{}, night{};
+    bool operator==(const Settings&) const = default;
 };
-Settings ReadSettings() {
-    wchar_t text[512]{};
-    DWORD n = GetEnvironmentVariableW(L"RF1VR_FILTER", text, _countof(text));
-    if(!n || n >= _countof(text) || GetConfig().showroomPreview) return {};
-    const int low[] = {-100,0,0,50,-100,0,0,0,0,0,0,0,25,-300,0,10,-300,-300,10, 1,0,0,1,0,0,-100,0,-25,60,0};
+Settings Parse(const wchar_t* text) {
+    const int low[] = {-100,0,0,50,-100,0,0,0,0,0,0,0,25,-300,0,10,-300,-300,10, 1,0,0,1,0,0,-100,0,-25,60,0,
+                       0,0,0,0,0,10,10,-50,-50,-50,-50,-50,-200,-200,-200,-200,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,-100};
     const int high[] = {100,200,200,200,100,255,255,255,100,100,100,100,300,300,1,90,300,300,500,
-                        500,100,100,50,100,100,100,100,25,150,100};
+                        500,100,100,50,100,100,100,100,25,150,100,
+                        5,100,100,100,100,100,100,50,50,50,50,50,200,200,200,200,100,100,100,100,100,100,8,100,100,100,100,100,100,100,100,100};
     static_assert(std::size(low) == Count && std::size(high) == Count);
     Settings s;
-    wchar_t* cursor = text;
+    const wchar_t* cursor = text;
     auto number = [&](int min, int max, bool last = false) {
         wchar_t* end{};
         long v = wcstol(cursor, &end, 10);
@@ -44,15 +52,19 @@ Settings ReadSettings() {
         cursor = end + (last ? 0 : 1);
         return v;
     };
-    const long version = number(1,2);
+    const long version = number(1,3);
     if(version < 1 || (s.lighting = number(0,2)) < 0) return {};
-    if(version == 2 && ((s.atlas = number(0,1)) < 0 || (s.twilight = number(-100,100)) == LONG_MIN)) return {};
-    const int count = version == 1 ? Darken : Count;
+    if(version >= 2 && ((s.atlas = number(0,1)) < 0 || (s.twilight = number(-100,100)) == LONG_MIN)) return {};
+    const int count = version == 1 ? Darken : version == 2 ? Operator : Count;
     for(Values* set : {&s.day, &s.night}) {
         for(int i = 0; i < count; ++i) {
             long value = number(low[i], high[i], set == &s.night && i == count - 1);
             if(value == LONG_MIN) return {};
             (*set)[i] = float(value);
+        }
+        if(version < 3) {
+            (*set)[MeterWidth] = (*set)[MeterHeight] = 100;
+            (*set)[StarBlades] = 6;
         }
         if(version == 1) {
             (*set)[Darken] = (*set)[Speed];
@@ -64,10 +76,120 @@ Settings ReadSettings() {
     s.enabled = true;
     return s;
 }
-const Settings& Configured() {
-    static const Settings config = ReadSettings();
+Settings ReadSettings() {
+    wchar_t text[1024]{};
+    DWORD n = GetEnvironmentVariableW(L"RF1VR_FILTER", text, _countof(text));
+    return n && n < _countof(text) && !GetConfig().showroomPreview ? Parse(text) : Settings{};
+}
+Settings& Configured() {
+    static Settings config = ReadSettings();
     return config;
 }
+
+bool Live() {
+    static const bool live = [] {
+        wchar_t flag[2]{};
+        return !GetConfig().showroomPreview && GetEnvironmentVariableW(L"RF1VR_LIVE_FILTERS",flag,2) == 1 && flag[0] == L'1';
+    }();
+    return live;
+}
+
+enum Command : unsigned { None, Next, Compare };
+struct LiveState {
+    struct Entry { Settings settings; char name[257]{}; };
+    std::array<Entry,64> entries{};
+    unsigned count{}, keys{}, index{}, frame{}, testStep{};
+    bool started{}, selected{}, bypass{}, held{true};
+
+    // The manifest is a bounded UTF-8 snapshot, never a path or a command. A malformed or
+    // truncated list leaves the launcher's RF1VR_FILTER and its original atlas intact.
+    bool Read(FILE* file) {
+        char line[1320]{}, tail{};
+        unsigned size{};
+        if(!fgets(line,sizeof line,file) || sscanf_s(line,"RF1VR1 %u %u%c",&keys,&size,&tail,1u) != 3 ||
+           tail != '\n' || keys > 3 || !size || size > entries.size()) return false;
+        for(unsigned i = 0; i < size; ++i) {
+            if(!fgets(line,sizeof line,file)) return false;
+            char* tab = strchr(line,'\t');
+            char* end = strchr(line,'\n');
+            if(!tab || !end || end <= tab+1 || end-tab > 257 || tab-line >= 1024) return false;
+            *end = 0;
+            for(auto c = tab+1; c != end; ++c) if((unsigned char)*c < 32) return false;
+            strcpy_s(entries[i].name,tab+1);
+            wchar_t values[1024]{};
+            for(auto c = line; c != tab; ++c) {
+                if((*c < '0' || *c > '9') && *c != ',' && *c != '-') return false;
+                values[c-line] = *c;
+            }
+            entries[i].settings = Parse(values);
+            if(!entries[i].settings.enabled) return false;
+        }
+        if(fgetc(file) != EOF || ferror(file) || (Configured().enabled && entries[0].settings != Configured())) return false;
+        count = size;
+        selected = Configured().enabled;
+        return true;
+    }
+
+    void Start() {
+        started = true;
+        wchar_t path[512]{};
+        FILE* file{};
+        if(GetConfig().logDir[0] && swprintf_s(path,L"%ls\\filters.live",GetConfig().logDir) > 0 && !_wfopen_s(&file,path,L"rb")) {
+            Read(file);
+            fclose(file);
+        }
+        if(!count) { Log("filters: invalid live snapshot, retaining launch selection"); return; }
+        const auto& config = GetConfig();
+        if(config.vr) {
+            for(unsigned key : {'F','C'}) {
+                if((config.recenterKey == key && config.recenterMods == 5) || config.panelKeys[panel::Open] == key)
+                    keys &= ~(key == 'F' ? Next : Compare);
+            }
+        }
+        // Explicit diagnostic only. Exercise the same switch at fixed cockpit frames without
+        // synthesising input or requiring a focused game window.
+        wchar_t test[12]{};
+        DWORD n = GetEnvironmentVariableW(L"RF1VR_FILTER_TEST_STEP",test,_countof(test));
+        if(n && n < _countof(test)) {
+            wchar_t* end{};
+            unsigned value = wcstoul(test,&end,10);
+            if(!*end && value <= 100000) testStep = value;
+        }
+        Log("filters: live %u presets, keys %u, test step %u, start %s",count,keys,testStep,selected ? entries[0].name : "Original");
+    }
+
+    Command Press(bool allowed, bool next, bool compare) {
+        const bool wasHeld = held;
+        held = next || compare;
+        if(!allowed || wasHeld || next == compare) return None;
+        return next && (keys & Next) ? Next : compare && (keys & Compare) ? Compare : None;
+    }
+
+    Command Poll() {
+        ++frame;
+        if(testStep) return frame % testStep ? None : (frame/testStep % 3 == 1 ? Next : Compare);
+        if(!keys || bindings::Capturing()) return None;
+        const auto down = [](int key) { return GetAsyncKeyState(key) < 0; };
+        const bool next = down('F'), compare = down('C');
+        if(!next && !compare) { held = false; return None; }
+        DWORD process{};
+        if(auto foreground = GetForegroundWindow()) GetWindowThreadProcessId(foreground,&process);
+        return Press(process == GetCurrentProcessId() && down(VK_CONTROL) && down(VK_SHIFT) && !down(VK_MENU) &&
+            !down(VK_LWIN) && !down(VK_RWIN) && !panel::BlocksKey(VK_SHIFT),next,compare);
+    }
+
+    void Select(Command command) {
+        if(command == Next || !selected) {
+            index = selected ? (index+1)%count : 0;
+            selected = true;
+            bypass = false;
+        } else bypass = !bypass;
+        Configured() = bypass ? Settings{} : entries[index].settings;
+        Log("filters: live frame %u, %s, slot %u, %s",frame,command == Next ? "next" : "compare",index,
+            bypass ? "Original" : entries[index].name);
+    }
+};
+LiveState live;
 
 // The weather update stores simulated seconds into the day and uses the track's
 // sun orbit and sky blend limits. Read its data only on verified 1.255 builds.
@@ -76,8 +198,16 @@ constexpr Weather weather[build::Count] = {
     {{0x461b23, "B9 30 14 B7 00 E8 E3 28 19 00"}, 0xb71430},
     {{0x450af3, "B9 98 2C AE 00 E8 43 0F 15 00"}, 0xae2c98},
 };
-float Daylight(bool report) {
-    if(Configured().lighting) return Configured().lighting == 1 ? 1.f : 0.f;
+struct Lighting {
+    float x{}, y{}, z{}, day{1};
+    bool rising{};
+    float time{};
+};
+Lighting sky;
+Atmospherics weatherSky;
+float directLight[3]{1,1,1};
+Values active;
+Lighting Daylight(bool report) {
     static const Weather* w = ForBuild(weather);
     static const bool valid = w && build::Matches(w->update);
     if(valid) {
@@ -95,13 +225,56 @@ float Daylight(bool report) {
                 const float u = t + Configured().twilight * .01f * t * (1-t);
                 const float blend = u * u * (3 - 2*u);
                 if(report) Log("filters: time %.1f s, sun y %.4f, sky %.3f..%.3f, day %.3f", time, y/length, lower, upper, blend);
-                return blend;
+                return {x/length,y/length,z/length,blend,cosine*read(0x1dc+28) > sine*read(0x1dc+40),time};
             }
         }
         if(report) Log("filters: invalid weather time %.1f sky %.4f..%.4f", time, lower, upper);
     }
     if(report) Log("filters: lighting unavailable, using Day");
-    return 1.f;
+    return {};
+}
+
+// Wind and changing cover follow simulated time, with continuous midnight wraps.
+// Sample the same broad cloud field as the sky shader at the track's sun direction.
+void WeatherLighting(bool report) {
+    weatherSky = {};
+    directLight[0] = directLight[1] = directLight[2] = 1;
+    const auto mode = GetConfig().weather;
+    if(!mode || !(sky.x || sky.y || sky.z)) return;
+    auto& a = weatherSky;
+    a.x = sky.x; a.y = sky.y; a.z = sky.z;
+    const float phase = sky.time * (6.283185307f/1800.f);
+    a.windX = 2.7f*std::sin(phase);
+    a.windZ = 2.7f*std::cos(phase);
+    a.clouds = mode == 1 ? 0.f : mode == 2 ? .49f : mode == 3 ? 1.f : .5f+.43f*std::sin(phase*3);
+    const float scale = 1.f/std::max(.16f,sky.y+.12f);
+    const float x = sky.x*scale+a.windX, z = sky.z*scale+a.windZ;
+    const float field = .18f*std::sin(2.7f*x+1.6f*z)+.13f*std::cos(4.1f*z-1.2f*x);
+    const float t = std::clamp((a.clouds+field-.22f)/.56f,0.f,1.f);
+    a.obscured = t*t*(3-2*t);
+    const float day = std::clamp((sky.y+.09f)*7.f,0.f,1.f);
+    const float warm = day*(1-std::clamp(sky.y*2.f,0.f,1.f))*(1-a.obscured);
+    const float dim = day*a.obscured;
+    directLight[0] = 1 + .11f*warm - .46f*dim;
+    directLight[1] = 1 - .10f*warm - .41f*dim;
+    directLight[2] = 1 - .29f*warm - .34f*dim;
+    if(report) Log("weather: mode %u time %.1f sun %.4f cover %.3f obscured %.3f direct %.3f %.3f %.3f",
+        mode,sky.time,sky.y,a.clouds,a.obscured,directLight[0],directLight[1],directLight[2]);
+}
+
+// Evaluate the sun once for the frame, before either eye. A lock only changes the
+// grade: the physical sun is always the track's, and cannot move with the preset.
+void Evaluate(bool report) {
+    const auto& cfg = Configured();
+    sky = Daylight(report);
+    if(GetConfig().weather) WeatherLighting(report);
+    if(cfg.lighting) sky.day = cfg.lighting == 1 ? 1.f : 0.f;
+    for(size_t i=0; i<Count; ++i) active[i] = std::lerp(cfg.night[i],cfg.day[i],sky.day);
+    if(!cfg.lighting && (sky.x || sky.y || sky.z)) {
+        const float edge = active[sky.rising ? DawnEV : DuskEV];
+        const float t = std::clamp(sky.y >= 0 ? sky.y/.65f : -sky.y/.18f,0.f,1.f);
+        active[Bias] += std::lerp(edge,active[sky.y >= 0 ? NoonEV : NightEV],t*t*(3-2*t));
+    }
 }
 
 struct Texture {
@@ -114,14 +287,15 @@ struct Texture {
 };
 struct Pipeline {
     ComPtr<IDirect3DStateBlock9> state;
-    ComPtr<IDirect3DPixelShader9> meter, adapt, highlights, blur, grade;
-    Texture desktop, eyes[2], bloom[3], sample, history[2];
+    ComPtr<IDirect3DPixelShader9> meter, adapt, highlights, blur, grade, lens;
+    Texture desktop, eyes[2], bloom[3], flare, sample, history[2];
     ComPtr<IDirect3DTexture9> atlas;
     UINT width{}, height{};
     D3DFORMAT format{};
     bool failed{}, haveExposure{};
     unsigned frames{};
-    LARGE_INTEGER last{}, lastReport{}, frequency{};
+    LARGE_INTEGER last{}, frequency{};
+    ULONGLONG lastReport{};
     // Sample GPU work asynchronously. Skip on drivers without timestamp queries.
     ComPtr<IDirect3DQuery9> begin, end, hz;
     bool pending{};
@@ -134,7 +308,9 @@ bool LoadAtlas(IDirect3DDevice9* device) {
     // Fixed size, session-local data. Presets cannot supply paths to the renderer.
     constexpr UINT width = 1024, height = 64;
     wchar_t path[1024]{};
-    if(swprintf_s(path, L"%ls\\filter.bgra", GetConfig().logDir) < 0) return false;
+    if(live.index) {
+        if(swprintf_s(path, L"%ls\\filter-%u.bgra", GetConfig().logDir, live.index) < 0) return false;
+    } else if(swprintf_s(path, L"%ls\\filter.bgra", GetConfig().logDir) < 0) return false;
     ComPtr<IDirect3DTexture9> staging;
     if(FAILED(device->CreateTexture(width,height,1,0,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,&staging,nullptr)) ||
        FAILED(device->CreateTexture(width,height,1,0,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&p.atlas,nullptr))) return false;
@@ -171,7 +347,10 @@ bool Init(IDirect3DDevice9* device, const D3DSURFACE_DESC& d, bool vr) {
         return false;
     }
     const bool halo = cfg.day[Halo] || cfg.night[Halo];
-    if(cfg.day[Bloom] || cfg.night[Bloom] || cfg.day[Glare] || cfg.night[Glare] || halo) {
+    const bool lens = cfg.day[Star] || cfg.night[Star] || (!vr && (cfg.day[Ghost] || cfg.night[Ghost] ||
+                      cfg.day[Ring] || cfg.night[Ring] || cfg.day[Dirt] || cfg.night[Dirt]));
+    if(lens && (!shader(p.lens,filterLens) || !p.flare.Create(device,(d.Width+3)/4,(d.Height+3)/4))) return false;
+    if(lens || cfg.day[Bloom] || cfg.night[Bloom] || cfg.day[Glare] || cfg.night[Glare] || halo) {
         if(!shader(p.highlights,filterHighlights) || !shader(p.blur,filterBlur)) return false;
         for(int i = 0; i < (halo ? 3 : 2); ++i)
             if(!p.bloom[i].Create(device,(d.Width+3)/4,(d.Height+3)/4)) return false;
@@ -210,6 +389,7 @@ bool StartTimer() {
 
 struct Constants {
     float colour[4], detail[4], tint[4], glow[4], exposure[4], limits[4], meter[4], optics[4], curve[4], lookup[4];
+    float zone[4], response[4], tone[4], stars[4], lens[4], nightTone[4];
 };
 Constants Parameters(bool vr) {
     LARGE_INTEGER now{};
@@ -218,11 +398,8 @@ Constants Parameters(bool vr) {
     p.last = now;
     if(dt > .5) p.haveExposure = false;
     const Settings& cfg = Configured();
-    const bool report = !p.frames || now.QuadPart - p.lastReport.QuadPart >= 5 * p.frequency.QuadPart;
-    if(report) p.lastReport = now;
-    const float daylight = Daylight(report);
-    Values v{};
-    for(size_t i = 0; i < Count; ++i) v[i] = std::lerp(cfg.night[i], cfg.day[i], daylight);
+    const float daylight = sky.day;
+    const Values& v = active;
     return {
         {v[Brightness]/500, v[Contrast]/100, v[Saturation]/100, 100/v[Gamma]},
         {1.f/p.width, 1.f/p.height, v[Sharpness]/100, v[Temperature]/400},
@@ -233,7 +410,13 @@ Constants Parameters(bool vr) {
         {v[Centre]/100, v[Protect]/100, float(1 - std::exp(-dt*v[Darken]/100)), v[Knee]/100},
         {v[Halo]/100, v[Glare]/100, v[GlowWarmth]/200, vr ? 0.f : v[Vignette]/100},
         {v[Black]/100, 100/(v[White]-v[Black]), v[Filmic]/100, daylight},
-        {cfg.atlas ? 1.f : 0.f}
+        {cfg.atlas ? 1.f : 0.f, v[Bleach]/100, p.lens ? 1.f : 0.f, v[GlowResponse]/100},
+        {v[MeterWidth]/100, v[MeterHeight]/100, v[MeterX]/100, v[MeterY]/100},
+        {v[AdaptGamma]/100, v[AdaptContrast]/100, v[AdaptSaturation]/100, cfg.day[Operator]},
+        {cfg.day[Toe]/100, cfg.day[Shoulder]/100, cfg.day[Midpoint]/100, cfg.night[Operator]},
+        {v[Star]/100, v[StarLength]/100, std::round(v[StarBlades]), float(p.width)/p.height},
+        {vr ? 0.f : v[Ghost]/100, vr ? 0.f : v[Ring]/100, vr ? 0.f : v[Dirt]/100, 0},
+        {cfg.night[Toe]/100, cfg.night[Shoulder]/100, cfg.night[Midpoint]/100, 0}
     };
 }
 
@@ -245,21 +428,22 @@ bool Draw(IDirect3DDevice9* device, IDirect3DSurface9* target, IDirect3DPixelSha
     const float x = float(desc.Width)-.5f, y = float(desc.Height)-.5f;
     struct Vertex { float x, y, z, rhw, u, v; };
     const Vertex quad[] = {{-.5f,-.5f,0,1,0,0}, {x,-.5f,0,1,1,0}, {-.5f,y,0,1,0,1}, {x,y,0,1,1,1}};
-    for(DWORD i = 0; i < 5; ++i) device->SetTexture(i,nullptr);
+    for(DWORD i = 0; i < 6; ++i) device->SetTexture(i,nullptr);
     return SUCCEEDED(device->SetRenderTarget(0,target)) &&
            SUCCEEDED(device->SetPixelShader(shader)) &&
            SUCCEEDED(device->SetTexture(0,source)) &&
            SUCCEEDED(device->SetTexture(1,other)) &&
            SUCCEEDED(device->SetTexture(2,prior)) &&
-           SUCCEEDED(device->SetTexture(3,shader == p.grade.Get() ? p.atlas.Get() : nullptr)) &&
+           SUCCEEDED(device->SetTexture(3,(shader == p.grade.Get() || shader == p.lens.Get()) ? p.atlas.Get() : nullptr)) &&
            SUCCEEDED(device->SetTexture(4,shader == p.grade.Get() ? p.bloom[2].image.Get() : nullptr)) &&
+           SUCCEEDED(device->SetTexture(5,shader == p.grade.Get() ? p.flare.image.Get() : nullptr)) &&
            SUCCEEDED(device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex)));
 }
 
 bool Passes(IDirect3DDevice9* device, IDirect3DTexture9* left, IDirect3DTexture9* right, IDirect3DSurface9* back) {
     const Constants c = Parameters(right != nullptr);
-    static_assert(sizeof c == 10 * 4 * sizeof(float));
-    if(FAILED(device->SetPixelShaderConstantF(0,c.colour,10))) return false;
+    static_assert(sizeof c == 16 * 4 * sizeof(float));
+    if(FAILED(device->SetPixelShaderConstantF(0,c.colour,16))) return false;
     if(p.adapt) {
         if(!Draw(device,p.sample.surface.Get(),p.meter.Get(),left,right ? right : left) ||
            !Draw(device,p.history[1].surface.Get(),p.adapt.Get(),p.sample.image.Get(),nullptr,p.history[0].image.Get())) return false;
@@ -268,8 +452,8 @@ bool Passes(IDirect3DDevice9* device, IDirect3DTexture9* left, IDirect3DTexture9
     }
     for(unsigned i = 0; i < (right ? 2u : 1u); ++i) {
         auto source = i ? right : left;
-        if(c.glow[0] > 0 || c.optics[0] > 0 || c.optics[1] > 0) {
-            if(!Draw(device,p.bloom[0].surface.Get(),p.highlights.Get(),source)) return false;
+        if(p.lens || c.glow[0] > 0 || c.optics[0] > 0 || c.optics[1] > 0) {
+            if(!Draw(device,p.bloom[0].surface.Get(),p.highlights.Get(),source,nullptr,p.history[0].image.Get())) return false;
             auto blur = [&](int from, int to, float x, float y) {
                 float param[] = {c.glow[0],c.glow[1],x/((p.width+3)/4),y/((p.height+3)/4)};
                 return SUCCEEDED(device->SetPixelShaderConstantF(3,param,1)) &&
@@ -278,6 +462,7 @@ bool Passes(IDirect3DDevice9* device, IDirect3DTexture9* left, IDirect3DTexture9
             const float step = c.glow[2];
             if(!blur(0,1,step,0) || !blur(1,0,0,step)) return false;
             if(c.optics[0] > 0 && (!blur(0,1,3*step,0) || !blur(1,2,0,3*step))) return false;
+            if(p.lens && !Draw(device,p.flare.surface.Get(),p.lens.Get(),p.bloom[0].image.Get())) return false;
         }
         if(!Draw(device,back ? back : p.eyes[i].surface.Get(),p.grade.Get(),source,
                  p.bloom[0].image.Get(),p.history[0].image.Get())) return false;
@@ -306,7 +491,7 @@ bool Run(IDirect3DDevice9* device, IDirect3DTexture9* left, IDirect3DTexture9* r
         device->SetRenderState(D3DRS_FILLMODE,D3DFILL_SOLID);
         device->SetRenderState(D3DRS_MULTISAMPLEMASK,0xffffffff);
         device->SetRenderState(D3DRS_COLORWRITEENABLE,0xf);
-        for(DWORD i = 0; i < 5; ++i) {
+        for(DWORD i = 0; i < 6; ++i) {
             device->SetSamplerState(i,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
             device->SetSamplerState(i,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
             device->SetSamplerState(i,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
@@ -327,13 +512,75 @@ bool Run(IDirect3DDevice9* device, IDirect3DTexture9* left, IDirect3DTexture9* r
 }
 
 void Disable() {
-    Log("filters: pass unavailable, using Original until device reset");
+    Log("filters: pass unavailable, using Original until %s", Live() ? "another look or device reset" : "device reset");
     p = {};
     p.failed = true;
 }
 } // namespace
 
 bool Enabled() noexcept { return Configured().enabled && !p.failed; }
+bool Required() noexcept { return Enabled() || Live(); }
+bool CanSwitch() noexcept { return Live(); }
+unsigned Count() noexcept { return live.count; }
+unsigned Selected() noexcept { return live.selected && !live.bypass ? live.index + 1 : 0; }
+const char* Name(unsigned index) noexcept {
+    return index && index <= live.count ? live.entries[index-1].name : "Original";
+}
+void Choose(unsigned index) noexcept {
+    if(!live.count || index > live.count || index == Selected()) return;
+    if(index) {
+        live.index = index-1;
+        live.selected = true;
+    }
+    live.bypass = !index;
+    Configured() = index ? live.entries[live.index].settings : Settings{};
+    p = {};
+    Log("apps: filter %u %s",index,Name(index));
+}
+bool MayUseShafts() noexcept {
+    const auto& s = Configured();
+    return Live() || s.day[Rays] || s.night[Rays] || s.day[SunGlow] || s.night[SunGlow];
+}
+bool MayDesaturate() noexcept {
+    return Live() || Configured().day[Desaturate] || Configured().night[Desaturate];
+}
+bool UsesDepth() noexcept {
+    const auto& effects = Effects();
+    if(effects.weather || (effects.materials && (effects.sceneReflections || effects.wetRoad)) ||
+       effects.headlights || effects.nightLighting) return true;
+    const auto& cfg = Configured();
+    if(!Enabled()) return false;
+    for(auto field : {Rays,SunGlow,Atmosphere,Horizon,Desaturate,HeightFog})
+        if(cfg.day[field] || cfg.night[field]) return true;
+    return false;
+}
+const float* Sunlight() noexcept { return directLight; }
+Atmospherics Sky() noexcept {
+    if(!UsesDepth()) return {};
+    if(!Enabled()) {
+        if(GetConfig().weather) return weatherSky;
+        return {sky.x,sky.y,sky.z};
+    }
+    const float visible = 1-.92f*weatherSky.obscured;
+    return {sky.x,sky.y,sky.z,active[Rays]*.01f*visible,active[RayLength]*.01f,active[RayFalloff]*.01f,
+            active[SunGlow]*.01f*visible,active[Atmosphere]*.01f,active[Horizon]*.01f,active[Desaturate]*.01f,
+            active[HeightFog]*.01f,active[RayWarmth]*.01f,
+            weatherSky.windX,weatherSky.windZ,weatherSky.clouds,weatherSky.obscured};
+}
+void Update() noexcept {
+    if(Live()) {
+        if(!live.started) live.Start();
+        if(live.count) if(auto command = live.Poll(); command != None) {
+            live.Select(command);
+            p = {}; // Discard exposure history and the old atlas.
+        }
+    }
+    if(!Enabled() && !UsesDepth()) return;
+    const auto now = GetTickCount64();
+    const bool report = !p.lastReport || now - p.lastReport >= 5000;
+    if(report) p.lastReport = now;
+    Evaluate(report);
+}
 void OnReset() noexcept { p = {}; }
 
 void Desktop(IDirect3DDevice9* device) noexcept {

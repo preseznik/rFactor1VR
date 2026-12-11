@@ -1,8 +1,12 @@
 #include "vr_screen.h"
 #include "depth_probe.h"
+#include "depth_effects.h"
+#include "stereo.h"
 #include "desktop_mirror.h"
 #include "filters.h"
 #include "seat_panel.h"
+#include "apps.h"
+#include "live_bindings.h"
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
 #include <d3d11_4.h>
@@ -863,7 +867,8 @@ void PollRecenterKey() {
         if(foreground) GetWindowThreadProcessId(foreground, &process);
         const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
         const unsigned mods = (down(VK_CONTROL) ? 1u : 0u) | (down(VK_MENU) ? 2u : 0u) | (down(VK_SHIFT) ? 4u : 0u);
-        held = process == GetCurrentProcessId() && down(int(config.recenterKey)) && mods == config.recenterMods;
+        held = process == GetCurrentProcessId() && !bindings::BlocksKey(config.recenterKey) &&
+            down(int(config.recenterKey)) && mods == config.recenterMods;
     }
     const bool button = RecenterButtonPressed();
     if((held && !s.recenterHeld) || button) {
@@ -898,33 +903,41 @@ bool UpdatePanel(const panel::View& view) {
         }
         Log("seat panel: swapchain %ux%u, %u images", kPanelWidth, kPanelHeight, count);
     }
-    if(s.panelReady && view.version == s.panelVersion) return true;
-    std::vector<BYTE> pixels(size_t(kPanelWidth) * kPanelHeight * 4);
-    if(!panel::Paint(view, pixels.data(), kPanelWidth, kPanelHeight)) return s.panelReady;
+    const auto* app = apps::Current();
+    const unsigned version = app ? app->version | 0x80000000u : view.version;
+    if(s.panelReady && version == s.panelVersion) return true;
+    std::vector<BYTE> pixels;
+    if(!app) {
+        pixels.resize(size_t(kPanelWidth) * kPanelHeight * 4);
+        if(!panel::Paint(view, pixels.data(), kPanelWidth, kPanelHeight)) return false;
+    }
     uint32_t index = 0;
     XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    if(!Check(xrAcquireSwapchainImage(s.panelChain, &acquire, &index), "acquire seat panel image")) return s.panelReady;
+    if(!Check(xrAcquireSwapchainImage(s.panelChain, &acquire, &index), "acquire seat panel image")) return false;
     XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
     wait.timeout = 100'000'000;
     bool written = false;
     if(Check(xrWaitSwapchainImage(s.panelChain, &wait), "wait seat panel image") && index < s.panelImages.size()) {
-        s.context->UpdateSubresource(s.panelImages[index].texture, 0, nullptr, pixels.data(), kPanelWidth * 4, 0);
+        const D3D11_BOX box{0,0,0,apps::Width,app ? UINT(app->height) : 0,1};
+        s.context->UpdateSubresource(s.panelImages[index].texture, 0, app ? &box : nullptr,
+                                    app ? app->pixels : pixels.data(), (app ? apps::Width : kPanelWidth) * 4, 0);
         written = true;
     }
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     Check(xrReleaseSwapchainImage(s.panelChain, &release), "release seat panel image");
     if(written) {
         s.panelReady = true;
-        s.panelVersion = view.version;
+        s.panelVersion = version;
     }
-    return s.panelReady;
+    return written;
 }
 
 // The seat panel's quad while it is open: placed when it opens, 1 m ahead along your heading at eye
 // level; its HUD page smaller and to the left, so the HUD it places stays in view (as GRIDAUTOSPORTVR).
 bool PanelLayer(XrCompositionLayerQuad& quad) {
     panel::View view{};
-    if(!panel::Shown(view) || !UpdatePanel(view)) {
+    const auto* app = apps::Current();
+    if((!app && !panel::Shown(view)) || !UpdatePanel(view)) {
         s.panelAnchored = false;
         return false;
     }
@@ -943,6 +956,10 @@ bool PanelLayer(XrCompositionLayerQuad& quad) {
     quad.subImage.imageRect = {{0, 0}, {int32_t(kPanelWidth), int32_t(kPanelHeight)}};
     quad.pose = s.panelAnchor;
     quad.size = {0.6f, 0.8f};
+    if(app) {
+        quad.subImage.imageRect.extent = {apps::Width, app->height};
+        quad.size = {0.64f, 0.64f * app->height / apps::Width};
+    }
     if(view.hudPage) {
         const float yaw = 2 * std::atan2(s.panelAnchor.orientation.y, s.panelAnchor.orientation.w);
         quad.pose.position.x -= 0.45f * std::cos(yaw);
@@ -971,6 +988,9 @@ void EndFrame(IDirect3DDevice9* device) {
         const bool hud = StageBackBuffer(device, s.hud);
         Lap(HudStage, start);
         depth_probe::Capture(s.on12.Get(), s.d3d12.Get(), s.queue.Get(), s.eyes[0].depth.Get(), s.eyes[1].depth.Get());
+        if(depth_effects::Enabled())
+            depth_effects::Stereo(device, s.eyes[0].texture.Get(), s.eyes[0].depth.Get(), stereo::EyeProjection(0),
+                                  s.eyes[1].texture.Get(), s.eyes[1].depth.Get(), stereo::EyeProjection(1));
         // Both eyes are complete. Filter before unwrapping so the mirror samples the same result.
         if(filters::Enabled())
             filters::Stereo(device, s.eyes[0].texture, s.eyes[0].surface, s.eyes[1].texture, s.eyes[1].surface);

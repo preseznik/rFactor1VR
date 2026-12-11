@@ -87,6 +87,18 @@ internal static class QuickDriveRfm
 
     public static string VehicleFilterFor(CarInfo car) => AndFilter(car.Classes, RoleWords);
 
+    // All quick drives share one career. A stale opponent filter can leave the
+    // retail game with an empty vehicle list and crash it while loading a race.
+    public static bool UpdateOpponentFilter(GameTextFile career, byte[] content)
+    {
+        if (!IsQuickDrive(content)) return false;
+        var filter = RfText.Get(RfText.Parse(RfText.Decode(content)), "Vehicle Filter");
+        if (filter is null || !filter.StartsWith("AND: ", StringComparison.Ordinal)) return false;
+        var classes = RfFilter.WordList(filter[5..]).Order(StringComparer.OrdinalIgnoreCase);
+        var value = "|" + string.Join('|', classes);
+        return career.Get("SinglePlayerFilter") != value && career.Set("SinglePlayerFilter", value);
+    }
+
     public static string TrackFilterFor(TrackInfo track) => AndFilter(track.FilterProperties, []);
 
     // True for bytes we wrote (the session removes only such a file).

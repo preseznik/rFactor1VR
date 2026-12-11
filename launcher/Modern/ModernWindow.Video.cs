@@ -20,6 +20,9 @@ internal sealed partial class ModernWindow
     private readonly TextBlock videoHint = Ui.Hint("");
     private readonly TextBlock neuralHint = Ui.Hint("");
     private NeuralSettings? neural;
+    private readonly Tick liveFilters = Ui.Check("LiveFilters", "Switch filters while driving");
+    private readonly TextBlock depthHint = Ui.Hint("");
+    private DepthSettings? desktopDepth, vrDepth;
     private VideoAdapter[]? videoDisplays;
     private bool fillingVideo;
     private DisplayMode? lastWindowMode, lastFullscreenMode;
@@ -55,6 +58,17 @@ internal sealed partial class ModernWindow
         };
         page.Add(Ui.Row(manage));
         page.Add(Ui.Hint("Applies to the 3D scene on the next launch. Original turns off this filter."));
+        page.Add(liveFilters);
+        page.Add(Ui.Hint("Ctrl+Shift+F cycles looks. Ctrl+Shift+C compares with Original. Changes last for this drive."));
+
+        Section(page, "Materials, lighting and shadows");
+        var desktopEffects = Ui.Button("Desktop effects…", "DesktopDepth");
+        var vrEffects = Ui.Button("VR effects…", "VrDepth");
+        videoAa.SelectionChanged += (_, _) => UpdateDepthHint();
+        desktopEffects.Click += (_, _) => EditDepth(false);
+        vrEffects.Click += (_, _) => EditDepth(true);
+        page.Add(Ui.Row(desktopEffects, vrEffects));
+        page.Add(depthHint);
 
         Section(page, "DLSS 5 Neural Rendering · Desktop");
         var configure = Ui.Button("Configure DLSS 5…", "ConfigureNeural");
@@ -78,6 +92,18 @@ internal sealed partial class ModernWindow
             videoDisplays = VideoDisplays.Read();
             if (SelectedInstall() is { } game) LoadVideo(game, pending);
         };
+    }
+
+    private void UpdateDepthHint() =>
+        depthHint.Text = DepthSettings.Summary(desktopDepth, vrDepth, Ui.Selected(videoAa) is "2" or "4" or "8");
+
+    private void EditDepth(bool vr)
+    {
+        using var editor = new MainForm.DepthEditor(vr, vr ? vrDepth : desktopDepth);
+        if (editor.ShowDialog(Owner32) != System.Windows.Forms.DialogResult.OK) return;
+        if (vr) vrDepth = editor.Settings;
+        else desktopDepth = editor.Settings;
+        UpdateDepthHint();
     }
 
     private string? EditNeural(string? input = null)
@@ -122,6 +148,10 @@ internal sealed partial class ModernWindow
             videoWidescreen.Checked = settings.Widescreen;
             videoMultiView.Checked = settings.MultiView;
             LoadFilters(settings.DesktopFilter, settings.VrFilter);
+            liveFilters.Checked = settings.LiveFilters;
+            desktopDepth = settings.DesktopDepth;
+            vrDepth = settings.VrDepth;
+            UpdateDepthHint();
             neural = settings.Neural;
             neuralHint.Text = NeuralSettings.Summary(neural);
             Ui.SelectValue(videoShader, settings.Shader.ToString());
@@ -180,6 +210,7 @@ internal sealed partial class ModernWindow
             int.TryParse(Ui.Selected(videoShader), out var shader) ? shader : 3,
             int.TryParse(Ui.Selected(videoAa), out var samples) ? samples : 0, videoSync.Checked,
             videoWidescreen.Checked, videoMultiView.Checked, Ui.Selected(videoLanguage) ?? "GAME.DIC",
-            Ui.Selected(desktopFilter) ?? Filters.Original, Ui.Selected(vrFilter) ?? Filters.Original, neural);
+            Ui.Selected(desktopFilter) ?? Filters.Original, Ui.Selected(vrFilter) ?? Filters.Original, neural,
+            liveFilters.Checked, desktopDepth, vrDepth);
     }
 }

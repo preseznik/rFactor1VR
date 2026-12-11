@@ -99,7 +99,7 @@ static void OnGameCodeReady() {
     chase::Install();
     if(config.traceFrame || config.traceSecond || config.stereoTest || config.vr) InstallViewWatch();
     stereo::Install();
-    if(config.vr || config.steerGain > 1.f) panel::InstallInputFilter();
+    if(config.vr || config.appsEdge || config.steerGain > 1.f) panel::InstallInputFilter();
     rumble::Install();
     LogFlush();
 }

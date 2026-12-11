@@ -6,7 +6,7 @@
 
 namespace rf1vr::bridge {
 constexpr uint32_t Magic=0x42314652; // RF1B
-constexpr uint32_t Version=3; // 2: Neural Rendering settings block; 3: resolution and foveation.
+constexpr uint32_t Version=4; // 4: the renderer can invalidate helper history after a missed frame.
 enum class Status : LONG { Starting, Ready, Failed, Stopped };
 // DLSS 5 Neural Rendering look, read by the helper before each frame.
 struct NeuralSettings {
@@ -25,7 +25,7 @@ struct NeuralSettings {
 struct alignas(8) Shared {
     uint32_t magic{Magic}, version{Version}, bytes{sizeof(Shared)}, parent{};
     LUID adapter{};
-    uint32_t width{}, height{}, format{}, reserved{};
+    uint32_t width{}, height{}, format{}, resetHistory{};
     uint64_t inputHandle{}, outputHandle{}, requested{}, completed{};
     volatile LONG status{static_cast<LONG>(Status::Starting)};
     LONG error{};

@@ -29,6 +29,10 @@ struct View {
 
 // Render thread, each XR frame: keyboard, controllers and wheel; cockpit = in the car in stereo.
 void Poll(bool cockpit) noexcept;
+Placement Current() noexcept;
+void BeginEdit() noexcept;
+void Edit(bool hud, Action action) noexcept;
+void EndEdit(bool save) noexcept;
 bool Shown(View& view) noexcept;                       // false while closed
 bool Paint(const View& view, BYTE* pixels, UINT width, UINT height) noexcept; // premultiplied BGRA (seat_panel_paint.cpp)
 // The live placement (the launcher's values until the panel changes them), in metres.

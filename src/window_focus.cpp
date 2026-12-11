@@ -2,6 +2,8 @@
 #include "chase_camera.h"
 #include "vr_screen.h"
 #include "seat_panel.h"
+#include "apps.h"
+#include "live_bindings.h"
 #include "pad_rumble.h"
 #include <MinHook.h>
 #include <cstring>
@@ -217,6 +219,7 @@ int __fastcall HookPump(void* self, void* edx) {
 }
 
 LRESULT CALLBACK GameWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    if(GetConfig().appsEdge && apps::Message(message, wParam, lParam)) return 0;
     if(chase::HandleMouse(hwnd, message, wParam, lParam)) return 0;
     const bool keepActive = GetConfig().keepActive;
     switch(message) {
@@ -234,7 +237,8 @@ LRESULT CALLBACK GameWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
         break;
     case WM_KEYDOWN:
     case WM_KEYUP:
-        if(GetConfig().vr && panel::BlocksKey(unsigned(wParam))) {
+        if((GetConfig().vr && panel::BlocksKey(unsigned(wParam))) ||
+           (GetConfig().appsEdge && bindings::BlocksKey(unsigned(wParam)))) {
             swallowChar = message == WM_KEYDOWN;
             return 0;
         }
@@ -296,7 +300,7 @@ void InstallGameClose() noexcept {
 void WatchGameWindow(HWND hwnd) noexcept {
     if(!hwnd || window) return;
     window = hwnd;
-    if(!closeInstalled && !GetConfig().keepActive) return;
+    if(!closeInstalled && !GetConfig().keepActive && !GetConfig().appsEdge) return;
     unicode = IsWindowUnicode(hwnd) != FALSE;
     const auto proc = reinterpret_cast<LONG_PTR>(&GameWindowProc);
     stockProc = reinterpret_cast<WNDPROC>(unicode ? SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc)

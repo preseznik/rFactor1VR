@@ -1,17 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.1.18 (Experimental)
 
-- **Video → Filters** lets you choose different looks for desktop and VR in each game folder. Compare presets on a screenshot, tune colour, sharpening, bloom and adaptive exposure, and share your own filters. Day and Night settings can follow the track's lighting. **Original** keeps the game's colours unchanged.
-  - Try **Clear VR**, **Golden Hour** or **Endurance**. Adjust the filmic curve, separate shadow and highlight colours, glare, halo and exposure response. Import a 3D colour table or start from the supported settings in an Assetto Corsa filter.
-- **DLSS 5 Neural Rendering** can save a processed screenshot copy or enhance the desktop scene before the HUD. Live rendering is experimental and off by default. It requires your own compatible NVIDIA runtime and can increase input latency. VR stays on the stereo filter path.
+**Post-processing filters**
 
-- Added: cars, tracks and mods you copy into the game folder yourself (or delete from it) show up without restarting the launcher. It reads the install again whenever you switch back to it, and says what it found ("Found 2 new cars (…) and a new track (…)."). Nothing on screen moves when nothing changed, and it does not read while rFactor runs.
-  - **Refresh** beside the install summary at the top right (Modern), **Refresh content** beside **Add folder…** (Classic), or F5 in either, read it again at once.
-- Added: **Edit bindings…** lights up a binding while its input is pressed, so you can check that each control is on the button, key, pedal or axis you meant. An axis lights up from a tenth of its travel, and the new **Live** column shows how far (62%), "On" for a button or key, or "Not connected" when that binding's controller is missing.
-  - The control's name and its binding light up bright green where a launcher session uses that binding. The profile's binding under a launcher binding lights up dim green: rFactor will not use it in launcher sessions.
-  - It reads controllers and the keyboard only while the window is in front.
-- Fixed: in **Edit bindings…** the rows of buttons above and below the list ("Set up", "Selected") stood several times taller than their buttons, with their captions floating below them, which left the list little room. They are now as tall as their buttons, with each caption beside its first line.
+- Choose separate looks for desktop and VR in **Video → Filters**. Try **Pure Natural**, **Photographic**, **Golden Sunset**, **Endurance Pro** or **Crystal VR**. Preview them on a screenshot, tune day and night settings, and share your own presets.
+- Import colour tables and supported settings from Assetto Corsa filters. The launcher shows which settings it skipped.
+- Enable **Switch filters while driving** to cycle through looks with **Ctrl+Shift+F** and compare with Original using **Ctrl+Shift+C**.
+
+**In-game Apps**
+
+- Turn on **Settings → Apps** and choose a screen edge. Move the mouse there while driving to switch filters, adjust the seat and HUD, tune graphics or rebind a keyboard control.
+- Save seat and HUD positions for a car or mod. Other changes last until you close the game.
+
+**Lighting and graphics**
+
+- Add moving clouds, cloud shadows, distance haze, ambient occlusion and sharper vehicle shadows. Tune asphalt, metallic paint, reflections and wet roads. Visual weather changes leave grip unchanged.
+- Brighten night driving and optionally link extra driving beams to the car’s headlight switch.
+- Desktop also supports experimental scene-linear HDR and **DLSS 5 Neural Rendering** for screenshots and live driving. DLSS 5 requires a compatible NVIDIA runtime, supplied separately, and can increase input latency.
+
+**Launcher improvements**
+
+- Cars, tracks and mods you add or remove appear when you return to the launcher. Press **F5** to refresh manually.
+- **Edit bindings** now highlights pressed controls and shows pedal and axis movement.
+- Fixed a Quick Drive crash when switching car classes in the 2007 version of rFactor.
 
 ## 0.1.17 (Experimental)
 

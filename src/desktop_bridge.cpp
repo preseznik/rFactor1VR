@@ -1,4 +1,5 @@
 #include "desktop_bridge.h"
+#include "desktop_bridge_correction.h"
 #include <bcrypt.h>
 #include <filesystem>
 #include <new>
@@ -14,7 +15,8 @@ DesktopBridge::DesktopBridge(std::wstring helper,Report report,DWORD waitMillise
 DesktopBridge::~DesktopBridge() { Stop(); }
 void DesktopBridge::Note(const char* message) const { if(report_) report_(message); }
 void DesktopBridge::Stop() {
-    pending_=pendingReady_=false;
+    pending_=pendingReady_=inFlight_=false;
+    correction_.reset();
     if(stop_) SetEvent(stop_);
     // The job owns only the helper we created; closing it never touches the game.
     if(job_) CloseHandle(job_);
@@ -138,19 +140,104 @@ bool DesktopBridge::Prepare(ID3D11Texture2D* frame) {
         pending_=pendingReady_=false;
         return false;
     }
+    if(pipelined_ && !correction_) {
+        correction_=std::make_unique<Correction>();
+        if(!correction_->Init(device_.Get(),frame,input_.Get(),output_.Get())) {
+            Note("pipeline shaders or textures unavailable, falling back to matching frames");
+            correction_.reset();
+            pipelined_=false;
+        }
+    }
     return true;
 }
-bool DesktopBridge::Transfer(ID3D11Texture2D* frame) {
+
+bool DesktopBridge::Submit(bool resetHistory) {
+    shared_->requested=++sequence_;
+    pendingSince_=GetTickCount64();
+    shared_->neural=neural_;
+    shared_->resetHistory=resetHistory;
+    if(!ResetEvent(done_) || !SetEvent(request_)) return Fail("disabled: helper notification failed");
+    return true;
+}
+
+bool DesktopBridge::Overlap(ID3D11Texture2D* frame,uint32_t present) {
+    // One outstanding request. The game can draw while it runs, with a bounded wait
+    // for the remainder. A late result is drained by Prepare and can never resurface.
+    using Clock=std::chrono::steady_clock;
+    constexpr DWORD budget=24;
+    const auto start=Clock::now();
+    auto remaining=[&]() {
+        const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-start).count();
+        return elapsed<budget ? budget-DWORD(elapsed) : 0u;
+    };
+    auto late=[&](bool signalled) {
+        pending_=resetHistory_=true;
+        pendingReady_=signalled;
+        inFlight_=false;
+        ++dropped_;
+        if(completed_ || dropped_>=3) {
+            pipelined_=false;
+            correction_.reset();
+            Note("pipeline deadline missed, discarding late output and switching to matching frames");
+        } else Note("discarding late pipeline warm-up");
+        return false;
+    };
+    bool apply=false;
+    if(inFlight_) {
+        HANDLE waits[]{stop_,process_,done_};
+        const auto waited=WaitForMultipleObjects(3,waits,FALSE,remaining());
+        if(waited==WAIT_TIMEOUT) return late(false);
+        if(waited!=WAIT_OBJECT_0+2 || InterlockedCompareExchange(&shared_->status,0,0)!=static_cast<LONG>(bridge::Status::Ready))
+            return Fail("disabled: pipelined helper stopped, original frame retained");
+        if(shared_->completed!=sequence_) return Fail("disabled: mismatched pipeline result");
+        const auto output=outputLock_->AcquireSync(1,remaining());
+        if(output==WAIT_TIMEOUT) return late(true);
+        if(output!=S_OK) return Fail("disabled: pipelined output ownership unavailable");
+        // A menu transition, missed Present or long hitch breaks continuity. Camera cuts
+        // within adjacent frames are rejected on the GPU alongside local motion.
+        apply=present==lastPresent_+1 && GetTickCount64()-pendingSince_<=64;
+        if(!apply) {
+            resetHistory_=true;
+            if(++stale_==1) Note("discarding discontinuous pipeline result, resetting history");
+        }
+    }
+    if(inputLock_->AcquireSync(0,remaining())!=S_OK) {
+        if(inFlight_) outputLock_->ReleaseSync(0);
+        return Fail("disabled: pipelined input ownership unavailable");
+    }
+    waitMs_+=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+    if(apply) correction_->Draw(context_.Get());
+    // Read the old pair first, then submit the original current scene. Never feed the
+    // corrected scene back to the model, and never present an old back buffer.
+    context_->CopyResource(input_.Get(),frame);
+    if(apply) context_->CopyResource(frame,correction_->scratch.Get());
+    context_->Flush();
+    const auto releasedOut=inFlight_?outputLock_->ReleaseSync(0):S_OK;
+    if(inputLock_->ReleaseSync(1)!=S_OK || releasedOut!=S_OK) return Fail("disabled: pipelined ownership release failed");
+    if(!Submit(resetHistory_)) return false;
+    resetHistory_=false;
+    lastPresent_=present;
+    inFlight_=true;
+    if(apply && (++completed_==1 || completed_%600==0)) {
+        char line[180]{};
+        sprintf_s(line,"pipelined correction active, %llu displayed, %.2f ms average CPU wait, %llu stale, %llu late",
+                  completed_,waitMs_/sequence_,stale_,dropped_);
+        Note(line);
+    }
+    return apply;
+}
+
+bool DesktopBridge::Transfer(ID3D11Texture2D* frame,uint32_t present) {
     if(!Prepare(frame)) return false;
+    if(pipelined_) return Overlap(frame,present);
     // Timeout is a positive HRESULT, so SUCCEEDED is deliberately not used.
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(waitMilliseconds_);
     const auto acquired=inputLock_->AcquireSync(0,waitMilliseconds_);
     if(acquired!=S_OK) return Fail("disabled: input ownership unavailable; original frame retained");
     context_->CopyResource(input_.Get(),frame); context_->Flush();
     if(inputLock_->ReleaseSync(1)!=S_OK) return Fail("disabled: input ownership release failed");
-    const auto requested=++sequence_; shared_->requested=requested;
-    pendingSince_=GetTickCount64();
-    shared_->neural=neural_; ResetEvent(done_); SetEvent(request_);
+    if(!Submit(resetHistory_)) return false;
+    resetHistory_=false;
     HANDLE waits[]{stop_,process_,done_};
     const auto remaining=[&]() {
         const auto left=deadline-std::chrono::steady_clock::now();
@@ -166,7 +253,7 @@ bool DesktopBridge::Transfer(ID3D11Texture2D* frame) {
     if(waited!=WAIT_OBJECT_0+2) return Fail("disabled: helper exited; original frame retained");
     if(InterlockedCompareExchange(&shared_->status,0,0)!=static_cast<LONG>(bridge::Status::Ready))
         return Fail("disabled: helper reported failure; original frame retained");
-    if(shared_->completed!=requested) return Fail("disabled: mismatched frame; original frame retained");
+    if(shared_->completed!=sequence_) return Fail("disabled: mismatched frame; original frame retained");
     const auto acquiredOutput=outputLock_->AcquireSync(1,remaining());
     if(acquiredOutput==WAIT_TIMEOUT) {
         pending_=pendingReady_=true; ++dropped_;

@@ -147,13 +147,13 @@ public:
         for(auto m:{shimModule_,runtimeModule_,coreModule_})if(m)FreeLibrary(m);
     }
     ID3D11Device* Device11() const {return device11_.Get();}
-    void Process(ID3D11Texture2D* input,ID3D11Texture2D* output,rf1vr::bridge::NeuralSettings settings) {
+    void Process(ID3D11Texture2D* input,ID3D11Texture2D* output,rf1vr::bridge::NeuralSettings settings,bool resetHistory=false) {
         settings=rf1vr::bridge::Clamped(settings);
         Configure(settings);
         // The desktop hook sends no requests in menus. Do not carry the last race's
         // smoothing history across a pause or a trip back to the garage.
         const auto now=GetTickCount64();
-        if(now-lastRequest_>500) historyValid_=resultValid_=false;
+        if(resetHistory || now-lastRequest_>500) historyValid_=resultValid_=false;
         lastRequest_=now;
         if(settings.passes!=lastPasses_ || settings.mix!=lastMix_) {
             char line[96]{};std::snprintf(line,sizeof(line),"neural passes=%d mix=%.2f style=%d",settings.passes,settings.mix,settings.style);Note(line);
@@ -161,11 +161,14 @@ public:
         }
         ++sequence_;
         LARGE_INTEGER start{};QueryPerformanceCounter(&start);
-        context11_->CopyResource(input8_.Get(),input);
-        for(auto& stage:stages_) {
-            // The stage's input: its part of the frame, resampled to its size.
-            Crop(stage,stage.sourceTarget.Get());Crop(stage,stage.colorTarget.Get());Crop(stage,stage.outputTarget.Get());
+        // The helper owns both keyed textures until the completion fence below.
+        // Bind them directly, avoiding two private BGRA buffers and two full-frame copies.
+        if(input!=input8_.Get() || output!=output8_.Get()) {
+            input8_=input; output8_=output;
+            Check(device11_->CreateShaderResourceView(input,nullptr,&inputView_),"shared input view");
+            Check(device11_->CreateRenderTargetView(output,nullptr,&output8Target_),"shared output target");
         }
+        for(auto& stage:stages_) Crop(stage);
         Check(context4_->Signal(inputFence11_.Get(),sequence_),"signal input");context11_->Flush();
         Check(queue_->Wait(inputFence12_.Get(),sequence_),"wait input");
         Check(allocator_->Reset(),"allocator reset");Check(list_->Reset(allocator_.Get(),nullptr),"list reset");
@@ -197,7 +200,6 @@ public:
         Check(queue_->Signal(outputFence12_.Get(),sequence_),"signal output");
         Check(context4_->Wait(outputFence11_.Get(),sequence_),"wait output");
         Compose(settings.mix);
-        context11_->CopyResource(output,output8_.Get());
         Check(context4_->Signal(completion_.Get(),sequence_),"signal completion");context11_->Flush();
         Check(completion_->SetEventOnCompletion(sequence_,event_),"completion event");
         if(WaitForSingleObject(event_,4000)!=WAIT_OBJECT_0)throw std::runtime_error("neural GPU timeout");
@@ -266,10 +268,6 @@ private:
         d.SampleDesc.Count=1;d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=bind;d.MiscFlags=misc;return d;
     }
     void Resources() {
-        auto d=Describe(width_,height_,format_,D3D11_BIND_SHADER_RESOURCE,0);Check(device11_->CreateTexture2D(&d,nullptr,&input8_),"input8");
-        d=Describe(width_,height_,format_,D3D11_BIND_RENDER_TARGET,0);Check(device11_->CreateTexture2D(&d,nullptr,&output8_),"output8");
-        Check(device11_->CreateShaderResourceView(input8_.Get(),nullptr,&inputView_),"input view");
-        Check(device11_->CreateRenderTargetView(output8_.Get(),nullptr,&output8Target_),"output8 target");
         const char* shader=R"(
             Texture2D<float4> image:register(t0);
             Texture2D<float4> fullOut:register(t1);
@@ -281,7 +279,10 @@ private:
             cbuffer Constants:register(b0) { float4 rect; float4 options; } // options: mix, centre on, feather
             struct V { float4 position:SV_Position; float2 uv:TEXCOORD0; };
             V VS(uint id:SV_VertexID) { V v; v.uv=float2((id<<1)&2,id&2); v.position=float4(v.uv*float2(2,-2)+float2(-1,1),0,1); return v; }
-            float4 CropPS(V v):SV_Target { return float4(image.SampleLevel(linearClamp,lerp(rect.xy,rect.zw,v.uv),0).rgb,1); }
+            // Sample once to seed the reference, neural input and output identically.
+            void CropPS(V v,out float4 original:SV_Target0,out float4 colour:SV_Target1,out float4 initial:SV_Target2) {
+                original=colour=initial=float4(image.SampleLevel(linearClamp,lerp(rect.xy,rect.zw,v.uv),0).rgb,1);
+            }
             float4 ComposePS(V v):SV_Target {
                 float3 o=image.Load(int3(int2(v.position.xy),0)).rgb;
                 float3 d=saturate(fullOut.SampleLevel(linearClamp,v.uv,0).rgb)-fullSource.SampleLevel(linearClamp,v.uv,0).rgb;
@@ -298,7 +299,7 @@ private:
             // Box average of the change over options.x full-resolution texels (bilinear taps); options.zw = texel.
             float4 DownPS(V v):SV_Target {
                 float3 sum=0;
-                const int k=int(options.x)/2-1;float n=0;
+                const int k=int(options.x*0.5)-1;float n=0;
                 for(int y=-k;y<=k;y+=2) for(int x=-k;x<=k;x+=2){sum+=image.SampleLevel(linearClamp,v.uv+float2(x,y)*options.zw,0).rgb;++n;}
                 return float4(sum/n,1);
             }
@@ -482,7 +483,8 @@ private:
         HANDLE handle{};Check(device12_->CreateSharedHandle(fence.Get(),nullptr,GENERIC_ALL,nullptr,&handle),"fence handle");
         const auto hr=device5_->OpenSharedFence(handle,IID_PPV_ARGS(&opened));CloseHandle(handle);Check(hr,"open fence");
     }
-    void Draw(ID3D11PixelShader* shader,const float (&constants)[8],ID3D11ShaderResourceView* const* views,UINT count,ID3D11RenderTargetView* target,UINT width,UINT height) {
+    void Draw(ID3D11PixelShader* shader,const float (&constants)[8],ID3D11ShaderResourceView* const* views,UINT count,
+              ID3D11RenderTargetView* target,UINT width,UINT height,const Stage* crop=nullptr) {
         context11_->UpdateSubresource(constants_.Get(),0,nullptr,constants,0,0);
         D3D11_VIEWPORT viewport{0,0,float(width),float(height),0,1};context11_->RSSetViewports(1,&viewport);
         context11_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -490,13 +492,16 @@ private:
         context11_->PSSetShaderResources(0,count,views);
         auto* buffer=constants_.Get();context11_->PSSetConstantBuffers(0,1,&buffer);
         auto* sampler=sampler_.Get();context11_->PSSetSamplers(0,1,&sampler);
-        context11_->OMSetRenderTargets(1,&target,nullptr);
+        if(crop) {
+            ID3D11RenderTargetView* targets[]{target,crop->colorTarget.Get(),crop->outputTarget.Get()};
+            context11_->OMSetRenderTargets(3,targets,nullptr);
+        } else context11_->OMSetRenderTargets(1,&target,nullptr);
         context11_->Draw(3,0);context11_->ClearState();
     }
-    void Crop(const Stage& stage,ID3D11RenderTargetView* target) {
+    void Crop(const Stage& stage) {
         const float constants[8]{stage.rect[0],stage.rect[1],stage.rect[2],stage.rect[3],0,0,0,0};
         ID3D11ShaderResourceView* views[]{inputView_.Get()};
-        Draw(cropPs_.Get(),constants,views,1,target,stage.width,stage.height);
+        Draw(cropPs_.Get(),constants,views,1,stage.sourceTarget.Get(),stage.width,stage.height,&stage);
     }
     // Original frame plus each stage's change, then blended with the original by mix.
     // DLSS 5 decides its local tone afresh every frame and amplifies tiny input
@@ -613,11 +618,13 @@ void ProcessStill(const wchar_t* runtime,BYTE* bgra,UINT width,UINT height,
     desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
     D3D11_SUBRESOURCE_DATA pixels{bgra,width*4,0};
     ComPtr<ID3D11Texture2D> input,output,staging;
+    desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     Check(device->CreateTexture2D(&desc,&pixels,&input),"screenshot upload");
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET;
     Check(device->CreateTexture2D(&desc,nullptr,&output),"screenshot result");
     if(neural) neural->Process(input.Get(),output.Get(),settings);
     else context->CopyResource(output.Get(),input.Get());
-    desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;desc.BindFlags=0;
     Check(device->CreateTexture2D(&desc,nullptr,&staging),"screenshot readback");
     context->CopyResource(staging.Get(),output.Get());
     D3D11_MAPPED_SUBRESOURCE map{};
@@ -658,7 +665,7 @@ int RunNeural(rf1vr::bridge::Shared& shared,HANDLE request,HANDLE done,HANDLE st
             if(sequence<=previous)return fail("non-increasing request",E_INVALIDARG);
             if(inputLock->AcquireSync(1,100)!=S_OK)return fail("input ownership",DXGI_ERROR_WAIT_TIMEOUT);
             if(outputLock->AcquireSync(0,100)!=S_OK){inputLock->ReleaseSync(0);return fail("output ownership",DXGI_ERROR_WAIT_TIMEOUT);}
-            neural.Process(input.Get(),output.Get(),shared.neural);
+            neural.Process(input.Get(),output.Get(),shared.neural,shared.resetHistory!=0);
             if(outputLock->ReleaseSync(1)!=S_OK || inputLock->ReleaseSync(0)!=S_OK)return fail("ownership release",E_FAIL);
             previous=sequence;shared.completed=sequence;SetEvent(done);
         }

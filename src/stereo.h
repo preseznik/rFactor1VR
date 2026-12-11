@@ -9,11 +9,15 @@
 namespace rf1vr::stereo {
 
 void Install() noexcept;                                         // at game code ready
+bool Cockpit() noexcept;
 
 // Hooks elsewhere call these (all on the game thread).
 void BeforeViewUpdate(BYTE* view, unsigned bits) noexcept;       // around 0x5FCB40
 void AfterViewUpdate(BYTE* view, unsigned bits) noexcept;
 void AfterBuildProjection(BYTE* view, float* projection) noexcept; // after 0x5FA0A0 built it
+const float* EyeProjection(int index) noexcept; // current VR world projection, null on unsupported or ambiguous passes
+bool WorldTarget(IDirect3DDevice9* device) noexcept; // validated main camera, target, depth and full viewport
+bool WorldOrigin(float* origin) noexcept;
 // IDirect3DDevice9 arguments, swapped for the eye's own during an eye pass.
 IDirect3DSurface9* FilterRenderTarget(DWORD index, IDirect3DSurface9* surface) noexcept;
 IDirect3DSurface9* FilterDepth(IDirect3DSurface9* surface) noexcept;

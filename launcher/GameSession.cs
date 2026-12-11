@@ -13,7 +13,7 @@ namespace RFactor1VR;
 // RecenterKey / RecenterModifiers / RecenterButton: the Controls tab's recentre shortcut and button (VR).
 // Driving: the Controls tab's bindings and steering settings, when they apply to this launch: written
 // into the profile's controller file for the session only.
-// SeatPanel: where the in-game seat panel's saves go (VR); SeatPanelWheel: its wheel buttons, watched by
+// SeatPanel: where VR panel and Apps saves go. SeatPanelWheel: VR panel wheel buttons, watched by
 // the supervisor (the keys and Xbox buttons reach the renderer in ProxyEnvironment).
 // TraceGame / FullDump / FileOpens: the Logs tab's diagnostic logging (Choices.TraceRFactor, CrashDump, FileOpenLog,
 // each only with DiagnosticLogging on).
@@ -257,7 +257,7 @@ internal static class GameSession
             // The in-game seat panel: its wheel buttons are watched here (panel-wheel.state for the renderer), and
             // what it saves (seat-panel.txt) goes into the launcher's presets while rFactor runs and once more after.
             using var panelWheel = request.Vr && request.SeatPanelWheel is { } wheel ? PanelWheel.Watch(logFolder, wheel, Note) : null;
-            using var panelSaves = request.Vr && request.SeatPanel is { } target ? SeatPanelSaves.Watch(logFolder, target, Note) : null;
+            using var panelSaves = request.SeatPanel is { } target ? SeatPanelSaves.Watch(logFolder, target, Note) : null;
             var runningMessage = (request.Vr ? "rFactor is running in VR." : "rFactor is running.") + (warnings.Count > 0 ? " " + string.Join(" ", warnings) : "");
             var steamBuild = Installations.Build(game) is { Steam: true };
             if (steamBuild && Installations.RepairSteamProcessId() is { } repaired) Note(repaired);
@@ -567,7 +567,15 @@ internal static class GameSession
             if (File.Exists(career))
             {
                 var file = GameTextFile.Load(career);
-                if (file.Set("SinglePlayerVehicle", vehicle)) { SafeFiles.WriteAtomically(career, file.ToBytes()); note($"{careerRelative}: SinglePlayerVehicle=\"{vehicle}\"."); }
+                var updatedFilter = request.QuickRfmName == QuickDriveRfm.FileName && request.QuickRfm is { } quick &&
+                    QuickDriveRfm.UpdateOpponentFilter(file, quick);
+                var updatedVehicle = file.Set("SinglePlayerVehicle", vehicle);
+                if (updatedVehicle || updatedFilter)
+                {
+                    SafeFiles.WriteAtomically(career, file.ToBytes());
+                    if (updatedVehicle) note($"{careerRelative}: SinglePlayerVehicle=\"{vehicle}\".");
+                    if (updatedFilter) note($"Quick Drive opponents: {file.Get("SinglePlayerFilter")}.");
+                }
             }
         }
 
@@ -641,8 +649,6 @@ internal static class GameSession
         {
             start.Environment["RF1VR_ACTIVE"] = "1";
             start.Environment["RF1VR_LOG_DIR"] = logFolder;
-            if (request.Filter is { NeedsAtlas: true } filter)
-                SafeFiles.WriteAtomically(Path.Combine(logFolder, "filter.bgra"), FilterGrade.Atlas(filter));
             start.Environment["RF1VR_SKIP_INTRO"] = request.SkipIntro ? "1" : "0";
             start.Environment["RF1VR_START"] = StartModes.RendererValue(request.Start);
             if (video is not null) start.Environment["RF1VR_VIDEO_MODE"] = video.NativeMode;
@@ -668,6 +674,8 @@ internal static class GameSession
             if (request.FileOpens) start.Environment["RF1VR_FILE_OPENS"] = "1";
             foreach (var (name, value) in request.ProxyEnvironment ?? [])
                 if (name.StartsWith("RF1VR_", StringComparison.Ordinal) && name != "RF1VR_LOG_DIR") start.Environment[name] = value;
+            LiveFilters.Stage(request, logFolder, start.Environment, note, warnings);
+            LiveBindings.Stage(request, logFolder, start.Environment, note, warnings);
             if (request.Vr) OpenXrRuntimes.Apply(start, request.Runtime);
 
             // The same settings for a game that Steam starts by itself (see Run), which has none of this

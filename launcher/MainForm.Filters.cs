@@ -13,6 +13,7 @@ internal sealed partial class MainForm
         private readonly TrackBar split = new() { Minimum = 0, Maximum = 100, Value = 50, TickStyle = TickStyle.None,
             Dock = DockStyle.Fill, AccessibleName = "Before and after split", Name = "FilterSplit", AutoSize = false, Height = 30 };
         private readonly System.Windows.Forms.Timer refresh = new() { Interval = 45 };
+        private readonly ToolTip help = new() { InitialDelay = 350, AutoPopDelay = 12000, ShowAlways = true };
         private readonly List<Action<FilterLook>> load = [];
         private readonly Choices choices;
         private FilterPreview? preview;
@@ -35,8 +36,8 @@ internal sealed partial class MainForm
             var work = Screen.FromControl(this).WorkingArea;
             var available = work.Size - (Size - ClientSize);
             MinimumSize = new Size(Math.Min(920, work.Width), Math.Min(580, work.Height));
-            ClientSize = new Size(Math.Min(LauncherAppearance.Px(this, 1060), available.Width),
-                Math.Min(LauncherAppearance.Px(this, 650), available.Height));
+            ClientSize = new Size(Math.Min(LauncherAppearance.Px(this, 1140), available.Width),
+                Math.Min(LauncherAppearance.Px(this, 760), available.Height));
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 5, Padding = new Padding(16) };
             layout.ColumnStyles.Add(new(SizeType.Percent, 56));
             layout.ColumnStyles.Add(new(SizeType.Percent, 44));
@@ -85,7 +86,7 @@ internal sealed partial class MainForm
             compare.Controls.Add(TextLabel("After"), 2, 0);
             left.Controls.Add(compare, 0, 1);
             left.Controls.Add(Row(ActionButton("Choose screenshot…", "FilterScreenshot", ChooseImage), filename), 0, 2);
-            left.Controls.Add(Hint("Preview estimates exposure. The in-game HUD stays unchanged."), 0, 3);
+            left.Controls.Add(Hint("Preview uses settled exposure. Sun and depth effects appear only in game. The HUD stays unchanged."), 0, 3);
             canvas.Paint += PaintPreview;
             canvas.Resize += (_, _) => canvas.Invalidate();
             split.ValueChanged += (_, _) => canvas.Invalidate();
@@ -155,7 +156,7 @@ internal sealed partial class MainForm
             var tabs = new ModernTabs { Dock = DockStyle.Fill, Name = "FilterTabs", Multiline = true };
             TableLayoutPanel Group(string title)
             {
-                var tab = new TabPage(title) { AutoScroll = true, Padding = new Padding(6) };
+                var tab = new TabPage(title) { Name = "Filter" + title + "Tab", AutoScroll = true, Padding = new Padding(6) };
                 tabs.TabPages.Add(tab);
                 var grid = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 3 };
                 grid.ColumnStyles.Add(new(SizeType.AutoSize));
@@ -164,8 +165,21 @@ internal sealed partial class MainForm
                 tab.Controls.Add(grid);
                 return grid;
             }
+            void Across(TableLayoutPanel grid, Control control)
+            {
+                grid.Controls.Add(control, 0, grid.RowCount++);
+                grid.SetColumnSpan(control, 3);
+            }
+            void Note(TableLayoutPanel grid, string text)
+            {
+                var hint = Hint(text);
+                void Wrap() => hint.MaximumSize = new Size(Math.Max(1, grid.ClientSize.Width - hint.Margin.Horizontal), 0);
+                grid.SizeChanged += (_, _) => Wrap();
+                Wrap();
+                Across(grid, hint);
+            }
             void Slider(TableLayoutPanel grid, string caption, string field, int min, int max,
-                Func<FilterLook, int> get, Func<FilterLook, int, FilterLook> set, int scale = 1)
+                Func<FilterLook, int> get, Func<FilterLook, int, FilterLook> set, int scale = 1, string? tip = null)
             {
                 var bar = new TrackBar { Dock = DockStyle.Fill, Minimum = min, Maximum = max, AccessibleName = caption,
                     AutoSize = false, Height = 30, TickStyle = TickStyle.None, SmallChange = 1, LargeChange = 10 };
@@ -189,9 +203,15 @@ internal sealed partial class MainForm
                     number.Value = (decimal)bar.Value / scale;
                 });
                 int row = grid.RowCount++;
-                grid.Controls.Add(TextLabel(caption), 0, row);
+                var label = TextLabel(caption);
+                grid.Controls.Add(label, 0, row);
                 grid.Controls.Add(bar, 1, row);
                 grid.Controls.Add(number, 2, row);
+                if (tip != null)
+                {
+                    bar.AccessibleDescription = number.AccessibleDescription = tip;
+                    foreach (var control in new Control[] { label, bar, number }) help.SetToolTip(control, tip);
+                }
             }
             var colour = Group("Colour");
             Slider(colour, "Brightness", "Brightness", -100, 100, v => v.Brightness, (v,x) => v with { Brightness = x });
@@ -215,6 +235,30 @@ internal sealed partial class MainForm
             Slider(colour, "Vibrance", "Vibrance", -100, 100, v => v.Vibrance, (v,x) => v with { Vibrance = x });
             Slider(colour, "Kelvin", "Kelvin", 2000, 12000, v => v.Kelvin, (v,x) => v with { Kelvin = x });
             var tone = Group("Tone");
+            var curve = Combo("FilterOperator");
+            curve.AccessibleName = "Tone mapping";
+            curve.Items.AddRange(["Original", "Reinhard", "ACES fitted", "AgX-inspired", "Hable", "Custom"]);
+            curve.Dock = DockStyle.Top;
+            tone.Controls.Add(TextLabel("Tone mapping"), 0, tone.RowCount++);
+            tone.Controls.Add(curve, 1, tone.RowCount - 1);
+            tone.SetColumnSpan(curve, 2);
+            help.SetToolTip(curve, "Choose Custom to shape the shadows, midtones and highlights separately.");
+            var customStart = tone.RowCount;
+            Slider(tone, "Toe", "Toe", 0, 100, v => v.Toe, (v,x) => v with { Toe = x },
+                tip: "Shapes the transition from black into shadow detail.");
+            Slider(tone, "Midpoint", "Midpoint", 0, 100, v => v.Midpoint, (v,x) => v with { Midpoint = x },
+                tip: "Sets the middle of the custom tone curve.");
+            Slider(tone, "Shoulder", "Shoulder", 0, 100, v => v.Shoulder, (v,x) => v with { Shoulder = x },
+                tip: "Shapes the transition from bright detail into white.");
+            var custom = tone.Controls.Cast<Control>().Where(c => tone.GetRow(c) >= customStart).ToArray();
+            curve.SelectedIndexChanged += (_, _) =>
+            {
+                foreach (var control in custom) control.Visible = control.Enabled = curve.SelectedIndex == 5;
+                Adjust(Look with { Operator = curve.SelectedIndex });
+            };
+            load.Add(v => curve.SelectedIndex = v.Operator);
+            Slider(tone, "Highlight fade", "Bleach", 0, 100, v => v.Bleach, (v,x) => v with { Bleach = x },
+                tip: "Reduces colour saturation in bright highlights.");
             Slider(tone, "Filmic shoulder", "Filmic", 0, 100, v => v.Filmic, (v,x) => v with { Filmic = x });
             Slider(tone, "Black point", "Black", -25, 25, v => v.Black, (v,x) => v with { Black = x });
             Slider(tone, "White point", "White", 60, 150, v => v.White, (v,x) => v with { White = x });
@@ -228,9 +272,7 @@ internal sealed partial class MainForm
             Slider(table, "Sepia", "Sepia", 0, 100, v => v.Sepia, (v,x) => v with { Sepia = x });
             var importLut = Button("Load .cube…", "LoadFilterLut");
             var clearLut = Button("Remove table", "ClearFilterLut");
-            var lutRow = Row(importLut,clearLut);
-            table.Controls.Add(lutRow,0,table.RowCount++);
-            table.SetColumnSpan(lutRow,3);
+            Across(table, Row(importLut,clearLut));
             load.Add(_ => clearLut.Enabled = draft.Lut != null);
             importLut.Click += (_, _) => Try(() =>
             {
@@ -241,9 +283,7 @@ internal sealed partial class MainForm
             });
             clearLut.Click += (_, _) => { draft = draft with { Lut = null }; LoadLook(); };
             Slider(table, "Table strength", "LutMix", 0, 100, v => v.LutMix, (v,x) => v with { LutMix = x });
-            var hint = Hint("Day and Night share a table. Adjust its strength separately.");
-            table.Controls.Add(hint,0,table.RowCount++);
-            table.SetColumnSpan(hint,3);
+            Note(table, "Day and Night share a table. Adjust its strength separately.");
             var twilight = Number("FilterTwilight",-100,100);
             twilight.Width = 74;
             twilight.AccessibleName = "Twilight day bias";
@@ -254,12 +294,8 @@ internal sealed partial class MainForm
                 draft = draft with { Twilight = (int)twilight.Value };
                 UpdateStatus();
             };
-            var sun = Row(TextLabel("Twilight day bias"),twilight);
-            table.Controls.Add(sun,0,table.RowCount++);
-            table.SetColumnSpan(sun,3);
-            var sky = Hint("Automatic only. Positive values keep Day longer at dusk.");
-            table.Controls.Add(sky,0,table.RowCount++);
-            table.SetColumnSpan(sky,3);
+            Across(table, Row(TextLabel("Twilight day bias"),twilight));
+            Note(table, "Automatic only. Positive values keep Day longer at dusk.");
             var bloom = Group("Bloom");
             Slider(bloom, "Sharpening", "Sharpness", 0, 100, v => v.Sharpness, (v,x) => v with { Sharpness = x });
             Slider(bloom, "Bloom", "Bloom", 0, 100, v => v.Bloom, (v,x) => v with { Bloom = x });
@@ -272,8 +308,7 @@ internal sealed partial class MainForm
             var exposure = Group("Exposure");
             Slider(exposure, "Bias (EV)", "Bias", -300, 300, v => v.Bias, (v,x) => v with { Bias = x }, 100);
             var auto = Check("FilterAuto", "Adaptive exposure");
-            exposure.Controls.Add(auto, 0, exposure.RowCount++);
-            exposure.SetColumnSpan(auto, 3);
+            Across(exposure, auto);
             load.Add(v => auto.Checked = v.Auto);
             auto.CheckedChanged += (_, _) => Adjust(Look with { Auto = auto.Checked });
             Slider(exposure, "Target", "Target", 10, 90, v => v.Target, (v,x) => v with { Target = x });
@@ -283,6 +318,72 @@ internal sealed partial class MainForm
             Slider(exposure, "Darken (0 = same)", "Darken", 0, 500, v => v.Darken, (v,x) => v with { Darken = x }, 100);
             Slider(exposure, "Centre weight", "Centre", 0, 100, v => v.Centre, (v,x) => v with { Centre = x });
             Slider(exposure, "Protect highlights", "Protect", 0, 100, v => v.Protect, (v,x) => v with { Protect = x });
+
+            var meter = Group("Metering");
+            Note(meter, "Enable Adaptive exposure on the Exposure tab. Choose the area used to measure brightness.");
+            Slider(meter, "Width (%)", "MeterWidth", 10, 100, v => v.MeterWidth, (v,x) => v with { MeterWidth = x });
+            Slider(meter, "Height (%)", "MeterHeight", 10, 100, v => v.MeterHeight, (v,x) => v with { MeterHeight = x });
+            Slider(meter, "Horizontal offset (%)", "MeterX", -50, 50, v => v.MeterX, (v,x) => v with { MeterX = x },
+                tip: "Positive values move the metering area right. Negative values move it left.");
+            Slider(meter, "Vertical offset (%)", "MeterY", -50, 50, v => v.MeterY, (v,x) => v with { MeterY = x },
+                tip: "Positive values move the metering area down, away from the sky.");
+            Note(meter, "Adjust the image for each stop of automatic exposure. Zero keeps the original setting.");
+            Slider(meter, "Gamma per EV", "AdaptGamma", -50, 50, v => v.AdaptGamma, (v,x) => v with { AdaptGamma = x });
+            Slider(meter, "Contrast per EV", "AdaptContrast", -50, 50, v => v.AdaptContrast, (v,x) => v with { AdaptContrast = x });
+            Slider(meter, "Saturation per EV", "AdaptSaturation", -50, 50, v => v.AdaptSaturation, (v,x) => v with { AdaptSaturation = x });
+
+            var daylight = Group("Daylight");
+            Note(daylight, "Exposure follows the sun as it rises and sets. Positive values brighten the scene. One EV doubles the exposure.");
+            Slider(daylight, "Dawn (EV)", "DawnEV", -200, 200, v => v.DawnEV, (v,x) => v with { DawnEV = x }, 100);
+            Slider(daylight, "Noon (EV)", "NoonEV", -200, 200, v => v.NoonEV, (v,x) => v with { NoonEV = x }, 100);
+            Slider(daylight, "Dusk (EV)", "DuskEV", -200, 200, v => v.DuskEV, (v,x) => v with { DuskEV = x }, 100);
+            Slider(daylight, "Night (EV)", "NightEV", -200, 200, v => v.NightEV, (v,x) => v with { NightEV = x }, 100);
+            Note(daylight, "Sunlight effects need scene depth and D3D9On12. Check them in game.");
+            Slider(daylight, "Sun glow", "SunGlow", 0, 100, v => v.SunGlow, (v,x) => v with { SunGlow = x });
+            Slider(daylight, "Light shafts", "Rays", 0, 100, v => v.Rays, (v,x) => v with { Rays = x });
+            Slider(daylight, "Shaft length", "RayLength", 0, 100, v => v.RayLength, (v,x) => v with { RayLength = x });
+            Slider(daylight, "Shaft falloff", "RayFalloff", 0, 100, v => v.RayFalloff, (v,x) => v with { RayFalloff = x },
+                tip: "Controls how quickly the shafts fade with distance from the sun.");
+            Slider(daylight, "Shaft warmth", "RayWarmth", -100, 100, v => v.RayWarmth, (v,x) => v with { RayWarmth = x });
+
+            var lens = Group("Lens");
+            Slider(lens, "Glow response", "GlowResponse", 0, 100, v => v.GlowResponse, (v,x) => v with { GlowResponse = x });
+            Slider(lens, "Starburst", "Star", 0, 100, v => v.Star, (v,x) => v with { Star = x },
+                tip: "Adds star-shaped streaks around bright light sources.");
+            Slider(lens, "Star length", "StarLength", 0, 100, v => v.StarLength, (v,x) => v with { StarLength = x });
+            Slider(lens, "Aperture blades", "StarBlades", 2, 8, v => v.StarBlades, (v,x) => v with { StarBlades = x });
+            Note(lens, "Lens ghosts, rings and dirt apply only on desktop.");
+            Slider(lens, "Ghosts", "Ghost", 0, 100, v => v.Ghost, (v,x) => v with { Ghost = x });
+            Slider(lens, "Rings", "Ring", 0, 100, v => v.Ring, (v,x) => v with { Ring = x });
+            Slider(lens, "Lens dirt", "Dirt", 0, 100, v => v.Dirt, (v,x) => v with { Dirt = x },
+                tip: "Raise the strength to see the dirt pattern around bright lights.");
+            var importDirt = Button("Load dirt image…", "LoadFilterDirt");
+            var clearDirt = Button("Remove image", "ClearFilterDirt");
+            Across(lens, Row(importDirt, clearDirt));
+            var dirtStatus = Hint("");
+            dirtStatus.Name = "FilterDirtStatus";
+            Across(lens, dirtStatus);
+            load.Add(_ =>
+            {
+                clearDirt.Enabled = draft.DirtMap != null;
+                dirtStatus.Text = clearDirt.Enabled ? "Day and Night share the imported image." : "Using the built-in dirt pattern.";
+            });
+            importDirt.Click += (_, _) => Try(() =>
+            {
+                using var dialog = new OpenFileDialog { Title = "Choose a lens dirt image", Filter = "Lens dirt images|*.png;*.jpg;*.jpeg;*.bmp" };
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                draft = draft with { DirtMap = FilterGrade.ReadDirt(dialog.FileName) };
+                LoadLook();
+            });
+            clearDirt.Click += (_, _) => { draft = draft with { DirtMap = null }; LoadLook(); };
+
+            var air = Group("Atmosphere");
+            Note(air, "These effects use scene depth through D3D9On12. They work independently of ambient occlusion and haze in Video.");
+            Slider(air, "Atmosphere", "Atmosphere", 0, 100, v => v.Atmosphere, (v,x) => v with { Atmosphere = x });
+            Slider(air, "Horizon haze", "Horizon", 0, 100, v => v.Horizon, (v,x) => v with { Horizon = x });
+            Slider(air, "Desaturation", "Desaturate", 0, 100, v => v.Desaturate, (v,x) => v with { Desaturate = x },
+                tip: "Reduces the colour of distant scenery.");
+            Slider(air, "Height fog", "HeightFog", 0, 100, v => v.HeightFog, (v,x) => v with { HeightFog = x });
             return tabs;
         }
 
@@ -403,8 +504,27 @@ internal sealed partial class MainForm
             using var dialog = new OpenFileDialog { Filter = "Assetto Corsa PP filters (*.ini)|*.ini" };
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             var (preset, report) = AcFilter.Read(dialog.FileName);
-            if (MessageBox.Show(this, report, "Import AC look", MessageBoxButtons.OKCancel, MessageBoxIcon.Information)
-                == DialogResult.OK) SelectPreset(Filters.Import(preset).Id);
+            var work = Screen.FromControl(this).WorkingArea;
+            using var review = new LauncherForm
+            {
+                Text = "Import AC look · " + Path.GetFileName(dialog.FileName), StartPosition = FormStartPosition.CenterParent,
+                AutoScaleMode = AutoScaleMode.Dpi, ShowInTaskbar = false, Font = Font, Padding = new Padding(14),
+                Size = new Size(Math.Min(LauncherAppearance.Px(this, 670), work.Width), Math.Min(LauncherAppearance.Px(this, 540), work.Height))
+            };
+            var details = new TextBox { Name = "AcImportReport", AccessibleName = "Import report", ReadOnly = true,
+                Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Text = report.ReplaceLineEndings() };
+            var confirm = Button("Import preset", "ConfirmAcImport");
+            var cancel = Button("Cancel", "CancelAcImport");
+            confirm.DialogResult = DialogResult.OK;
+            cancel.DialogResult = DialogResult.Cancel;
+            review.AcceptButton = confirm;
+            review.CancelButton = cancel;
+            var actions = Row(confirm, cancel);
+            actions.Dock = DockStyle.Bottom;
+            actions.Padding = new Padding(0, 10, 0, 0);
+            review.Controls.Add(details);
+            review.Controls.Add(actions);
+            if (review.ShowDialog(this) == DialogResult.OK) SelectPreset(Filters.Import(preset).Id);
         }
 
         private void ExportPreset()
@@ -442,7 +562,7 @@ internal sealed partial class MainForm
         {
             refresh.Stop();
             if (Look.MinEV > Look.MaxEV) return;
-            preview?.Render(Look, draft.Lut);
+            preview?.Render(Look, draft.Lut, draft.DirtMap);
             canvas.Invalidate();
         }
 
@@ -478,7 +598,7 @@ internal sealed partial class MainForm
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { refresh.Dispose(); preview?.Dispose(); }
+            if (disposing) { help.Dispose(); refresh.Dispose(); preview?.Dispose(); }
             base.Dispose(disposing);
         }
     }

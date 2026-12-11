@@ -31,8 +31,66 @@ add_library(d3d9 SHARED src/proxy.cpp src/chase_camera.cpp src/host.cpp src/sess
 target_include_directories(d3d9 PRIVATE src "${CMAKE_BINARY_DIR}")
 # Compile once with the Windows SDK. Desktop sessions need no runtime shader compiler.
 find_program(RF1VR_FXC fxc REQUIRED)
-target_sources(d3d9 PRIVATE src/filters.cpp src/neural.cpp src/desktop_bridge.cpp src/depth_probe.cpp)
-foreach(entry IN ITEMS Meter Adapt Highlights Blur Grade)
+target_sources(d3d9 PRIVATE src/scene_lighting.cpp src/scene_hdr.cpp)
+target_sources(d3d9 PRIVATE src/apps.cpp src/apps_draw.cpp src/live_bindings.cpp src/player_lights.cpp)
+set(lighting_shaders SoftLight Enhanced Linear ReflectSky LinearSky Masked MaskedLinear MaskedSky MaskedLinearSky)
+option(RF1VR_LIGHTING_TESTS "Include diagnostic diffuse shaders in a local test build" OFF)
+if(RF1VR_LIGHTING_TESTS)
+  list(APPEND lighting_shaders Mark Identity)
+  target_compile_definitions(d3d9 PRIVATE RF1VR_LIGHTING_TESTS)
+endif()
+set(lighting_includes "")
+foreach(entry IN LISTS lighting_shaders)
+  set(first 0)
+  set(last 9)
+  set(profile ps_2_a)
+  if(entry STREQUAL "SoftLight")
+    set(last 3)
+    set(profile ps_2_0)
+  elseif(entry MATCHES "Sky$")
+    set(first 4)
+  elseif(entry MATCHES "^Masked")
+    set(first 2)
+  endif()
+  set(array "")
+  foreach(material RANGE ${first} ${last})
+    set(header "${CMAKE_CURRENT_BINARY_DIR}/lighting_${entry}${material}.h")
+    string(APPEND lighting_includes "#include \"lighting_${entry}${material}.h\"\n")
+    string(APPEND array "lighting${entry}${material},")
+    add_custom_command(OUTPUT "${header}"
+      COMMAND "${RF1VR_FXC}" /nologo /O3 /T ${profile} /E ${entry} /D MATERIAL=${material} /Vn lighting${entry}${material} /Fh "${header}" "${CMAKE_CURRENT_SOURCE_DIR}/src/materials.hlsl"
+      DEPENDS src/scene_lighting.hlsl src/materials.hlsl VERBATIM)
+    target_sources(d3d9 PRIVATE "${header}")
+  endforeach()
+  string(APPEND lighting_includes "static const BYTE* const k${entry}[] = {${array}};\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lighting_programs.h" CONTENT "${lighting_includes}")
+set(resolve "${CMAKE_CURRENT_BINARY_DIR}/lighting_resolve.h")
+add_custom_command(OUTPUT "${resolve}"
+  COMMAND "${RF1VR_FXC}" /nologo /O3 /T ps_2_0 /E Resolve /Vn lightingResolve /Fh "${resolve}" "${CMAKE_CURRENT_SOURCE_DIR}/src/lighting_resolve.hlsl"
+  DEPENDS src/lighting_resolve.hlsl VERBATIM)
+target_sources(d3d9 PRIVATE "${resolve}")
+foreach(entry IN ITEMS Shadow BloomExtract BloomBlur BloomCombine Hemisphere DesktopHud)
+  set(header "${CMAKE_CURRENT_BINARY_DIR}/scene_${entry}.h")
+  add_custom_command(OUTPUT "${header}"
+    COMMAND "${RF1VR_FXC}" /nologo /O3 /T ps_3_0 /E ${entry} /Vn scene${entry} /Fh "${header}" "${CMAKE_CURRENT_SOURCE_DIR}/src/scene_pass.hlsl"
+    DEPENDS src/scene_pass.hlsl src/sky.hlsli VERBATIM)
+  target_sources(d3d9 PRIVATE "${header}")
+endforeach()
+target_sources(d3d9 PRIVATE src/filters.cpp src/neural.cpp src/desktop_bridge.cpp src/depth_probe.cpp src/depth_effects.cpp)
+function(depth_shader name entry profile msaa)
+  set(header "${CMAKE_CURRENT_BINARY_DIR}/depth_${name}.h")
+  add_custom_command(OUTPUT "${header}"
+    COMMAND "${RF1VR_FXC}" /nologo /O3 /T ${profile} /E ${entry} /D MSAA=${msaa} /Vn depth${name} /Fh "${header}" "${CMAKE_CURRENT_SOURCE_DIR}/src/depth_effects.hlsl"
+    DEPENDS src/depth_effects.hlsl src/sky.hlsli src/driving_light.hlsli VERBATIM)
+  target_sources(d3d9 PRIVATE "${header}")
+endfunction()
+depth_shader(Fullscreen Fullscreen vs_5_0 0)
+foreach(entry IN ITEMS Occlusion Composite Shafts Lamps)
+  depth_shader(${entry} ${entry} ps_5_0 0)
+  depth_shader(${entry}MS ${entry} ps_5_0 1)
+endforeach()
+foreach(entry IN ITEMS Meter Adapt Highlights Blur Grade Lens)
   set(header "${CMAKE_CURRENT_BINARY_DIR}/filter_${entry}.h")
   add_custom_command(OUTPUT "${header}"
     COMMAND "${RF1VR_FXC}" /nologo /O3 /T ps_3_0 /E ${entry} /Vn filter${entry} /Fh "${header}" "${CMAKE_CURRENT_SOURCE_DIR}/src/filters.hlsl"
@@ -42,7 +100,7 @@ endforeach()
 target_compile_definitions(d3d9 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(d3d9 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /EHsc>)
 target_link_libraries(d3d9 PRIVATE minhook bcrypt shell32 ole32 openxr_loader d3d12.lib d3d11.lib dxgi.lib dxguid.lib d3dcompiler.lib gdiplus.lib delayimp.lib)
-# VR and opt-in desktop neural rendering use these. Ordinary desktop runs do not.
+# VR, depth effects and desktop neural rendering use these. Ordinary desktop runs do not.
 target_link_options(d3d9 PRIVATE /DELAYLOAD:d3d12.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:d3dcompiler_47.dll /DELAYLOAD:gdiplus.dll)
 
 # Local development tests (tests/ is not published).

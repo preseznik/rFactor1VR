@@ -7,8 +7,12 @@ namespace RFactor1VR;
 // Per install. Choosing a runtime for screenshots never enables live rendering.
 internal sealed record NeuralSettings(string? Folder = null, string? Sha256 = null, bool AllowUnverified = false,
     bool Live = false, int Style = 1, int Strength = 100, int Tone = 100, int Detail = 100, int Passes = 1,
-    int Mix = 100, int Resolution = 100, int Foveation = 0)
+    int Mix = 100, int Resolution = 100, int Foveation = 0, bool Pipelined = false)
 {
+    // These are processing budgets. Preserve the player's style and colour controls.
+    internal static readonly (string Label, int Resolution)[] Presets =
+        [("Performance", 50), ("Balanced", 67), ("Quality", 85), ("Native", 100)];
+
     internal NeuralSettings Normalized() => this with
     {
         Style = Math.Clamp(Style, 0, 2), Strength = Math.Clamp(Strength, 0, 200), Tone = Math.Clamp(Tone, 0, 200),
@@ -24,7 +28,8 @@ internal sealed record NeuralSettings(string? Folder = null, string? Sha256 = nu
 
     internal static string Summary(NeuralSettings? settings) => settings?.Folder is null
         ? "Off. Choose your own NVIDIA runtime to process screenshots or enable live desktop rendering."
-        : (settings.Live ? "Live on desktop and available for screenshots." : "Screenshots only. Live desktop rendering is off.") +
+        : (settings.Live ? settings.Pipelined ? "Pipelined on desktop and available for screenshots."
+            : "Live on desktop and available for screenshots." : "Screenshots only. Live desktop rendering is off.") +
           (settings.AllowUnverified ? " You approved an unverified runtime." : "");
 }
 
@@ -72,11 +77,11 @@ internal static class NeuralRendering
 
     internal static void Apply(NeuralSettings? settings, bool vr, Dictionary<string, string> environment, string? renderer = null)
     {
-        if (environment.Any(e => IsNeural(e.Key) && (e.Key != Transport || e.Value != "1")))
+        if (environment.Any(e => IsNeural(e.Key) && (e.Key != Transport || e.Value is not ("1" or "2"))))
             throw new ArgumentException("Choose the DLSS 5 runtime and settings in Video. Neural rendering cannot be enabled with --env.");
         if (environment.ContainsKey(Transport))
         {
-            // Diagnostic echo only. Even when live is enabled, never pass a runtime to this test.
+            // Diagnostic echo only (1 matching, 2 pipelined). Never pass a runtime to this test.
             if (!Desktop(vr, environment)) throw new ArgumentException("DLSS 5 transport testing requires desktop mode.");
             var exe = Path.Combine(renderer ?? Path.Combine(AppContext.BaseDirectory, "renderer"), HelperFile);
             if (!File.Exists(exe)) throw new IOException("The DLSS 5 helper is missing.");
@@ -90,6 +95,7 @@ internal static class NeuralRendering
         environment["RF1VR_NEURAL_RUNTIME"] = settings.Folder!;
         environment["RF1VR_NEURAL_SHA256"] = settings.Sha256!;
         environment["RF1VR_NEURAL"] = settings.Parameters();
+        if (settings.Pipelined) environment["RF1VR_NEURAL_PIPELINED"] = "1";
         environment["RF1VR_D3D9ON12"] = "1";
     }
 
@@ -163,8 +169,17 @@ internal static class NeuralRendering
         try
         {
             var proxy = Path.Combine(folder, "proxy.log");
-            if (File.Exists(proxy) && File.ReadLines(proxy).Any(line => line.Contains("neural: disabled until device reset")))
-                return " DLSS 5 stopped during this session. See proxy.log in the session folder.";
+            if (File.Exists(proxy))
+            {
+                var fallback = false;
+                foreach (var line in File.ReadLines(proxy))
+                {
+                    if (line.Contains("neural: disabled until device reset"))
+                        return " DLSS 5 stopped during this session. See proxy.log in the session folder.";
+                    if (line.Contains("neural: pipeline") && line.Contains("matching frames")) fallback = true;
+                }
+                if (fallback) return " DLSS 5 switched to matching frames. Check proxy.log or try a lower processing preset.";
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         return "";

@@ -13,7 +13,7 @@ using Microsoft::WRL::ComPtr;
 struct Settings {
     std::wstring helper, arguments;
     bridge::NeuralSettings look;
-    bool transport{};
+    bool transport{},pipelined{};
 };
 
 std::wstring Environment(const wchar_t* key) {
@@ -26,7 +26,9 @@ Settings ReadSettings() {
     const auto& c=GetConfig();
     if(!c.active || !c.on12 || c.vr || c.stereoTest || c.showroomPreview || !GetHost().supported) return {};
     Settings s;
-    s.transport=Environment(L"RF1VR_NEURAL_TRANSPORT")==L"1";
+    const auto diagnostic=Environment(L"RF1VR_NEURAL_TRANSPORT");
+    s.transport=diagnostic==L"1" || diagnostic==L"2";
+    s.pipelined=s.transport ? diagnostic==L"2" : Environment(L"RF1VR_NEURAL_PIPELINED")==L"1";
     if(!s.transport) {
         const auto look=Environment(L"RF1VR_NEURAL");
         const auto runtime=std::filesystem::path(Environment(L"RF1VR_NEURAL_RUNTIME"));
@@ -87,6 +89,7 @@ struct Pipeline {
         helper(s.helper,[](const char* line){Log("neural: %s",line);},100,
                s.transport?L"--transport":L"--neural",s.arguments) {
         helper.Neural(s.look);
+        helper.Pipeline(s.pipelined);
     }
 
     bool Idle() {
@@ -153,8 +156,9 @@ struct Pipeline {
         if(!event) throw Failure{E_FAIL,"fence event"};
         scene.Create(device,d,D3DFMT_A8R8G8B8);
         Check(device->CreateStateBlock(D3DSBT_ALL,&state),"state block");
-        Log("neural: desktop %ux%u fmt %u MSAA %u, %s, matching frames",d.Width,d.Height,d.Format,
-            d.MultiSampleType,Configured().transport?"transport test":"DLSS 5");
+        Log("neural: desktop %ux%u fmt %u MSAA %u, %s, %s",d.Width,d.Height,d.Format,
+            d.MultiSampleType,Configured().transport?"transport test":"DLSS 5",
+            helper.Pipelined()?"pipelined correction":"matching frames");
     }
 
     // StretchRect cannot write to MSAA surfaces and some drivers reject format conversion.
@@ -244,7 +248,7 @@ struct Pipeline {
             Copy(shared.Get(),resource.Get());
             Signal();
             Check(context->Wait(fence11.Get(),submitted),"wait for scene");
-            ready=helper.Transfer(frame.Get());
+            ready=helper.Transfer(frame.Get(),static_cast<uint32_t>(GetCounters().presents));
             // Even a timed-out request may have queued a D3D11 input copy. Always wait for
             // our own context before reusing the shared texture. Never GPU-wait on the helper.
             Check(context->Signal(fence11.Get(),submitted+1),"signal D3D11");
@@ -275,7 +279,8 @@ struct Pipeline {
             drawOutput=true;
             Blit(device,scene.image.Get(),back);
         }
-        if(++shown==1 || shown%600==0) Log("neural: displayed %u matching desktop frames",shown);
+        if(++shown==1 || shown%600==0) Log("neural: displayed %u %s desktop frames",shown,
+            helper.Pipelined()?"pipelined":"matching");
     }
 };
 
@@ -286,6 +291,15 @@ bool disabled{};
 } // namespace
 
 bool Enabled() noexcept { return !disabled && !Configured().helper.empty(); }
+bool Transport() noexcept { return Configured().transport; }
+bridge::NeuralSettings& Look() noexcept {
+    static auto look = Configured().look;
+    return look;
+}
+bool& Bypass() noexcept {
+    static bool bypass{};
+    return bypass;
+}
 
 void OnReset() noexcept {
     delete pipeline;
@@ -294,7 +308,7 @@ void OnReset() noexcept {
 }
 
 void Desktop(IDirect3DDevice9* device) noexcept {
-    if(!Enabled()) return;
+    if(!Enabled() || Bypass()) return;
     try {
         ComPtr<IDirect3DSurface9> back;
         D3DSURFACE_DESC desc{};
@@ -307,6 +321,7 @@ void Desktop(IDirect3DDevice9* device) noexcept {
             pipeline=new Pipeline(Configured());
             pipeline->Init(device,desc);
         }
+        pipeline->helper.Neural(Look());
         pipeline->Run(device,back.Get());
         if(!pipeline->helper.Disabled()) return;
     } catch(const Failure& failure) {

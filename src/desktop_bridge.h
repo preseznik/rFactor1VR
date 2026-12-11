@@ -3,6 +3,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <string>
+#include <memory>
 
 namespace rf1vr::neural {
 // Hands frames to an x64 helper (transport test or DLSS 5 Neural Rendering) and back.
@@ -17,8 +18,10 @@ public:
     DesktopBridge& operator=(const DesktopBridge&)=delete;
     // Start the helper without unwrapping or copying the game frame during model loading.
     bool Prepare(ID3D11Texture2D* frame);
-    // Synchronous: sends this frame and replaces it with the result, or keeps it on timeout.
-    bool Transfer(ID3D11Texture2D* frame);
+    // Matching by default. Overlap carries only the previous colour correction, never its scene.
+    void Pipeline(bool enabled) { pipelined_=enabled; }
+    bool Pipelined() const { return pipelined_; }
+    bool Transfer(ID3D11Texture2D* frame,uint32_t present=0);
     // Neural Rendering look for the following frames (written before each request).
     void Neural(const bridge::NeuralSettings& settings) { neural_=settings; }
     bool Disabled() const { return disabled_; }
@@ -31,6 +34,14 @@ private:
     bool Fail(const char* message);
     void Stop();
     void Note(const char* message) const;
+    bool Submit(bool resetHistory);
+    bool Overlap(ID3D11Texture2D* frame,uint32_t present);
+    struct Correction;
+    std::unique_ptr<Correction> correction_;
+    bool pipelined_{},inFlight_{},resetHistory_{};
+    uint32_t lastPresent_{};
+    uint64_t stale_{};
+    double waitMs_{};
     bool Ready(ID3D11Texture2D* frame,const D3D11_TEXTURE2D_DESC& desc);
     // Neural Rendering loads a model at startup and can be slow on its first frame.
     ULONGLONG StartupLimit() const { return mode_==L"--neural" ? 30000 : 5000; }

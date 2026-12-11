@@ -15,10 +15,13 @@ internal static class LaunchPlan
         (choices.ChaseCamera ?? new ChaseCameraSettings()).AddTo(environment);
         SeatPanelTarget? seatPanel = null;
         DrivingBinding?[]? seatPanelWheel = null;
-        if (vr)
+        if (vr || choices.Apps)
         {
-            environment["RF1VR_NEAR_CM"] = choices.CockpitNearCm.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            environment["RF1VR_EYE_PERCENT"] = choices.VrResolutionPercent.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (vr)
+            {
+                environment["RF1VR_NEAR_CM"] = choices.CockpitNearCm.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                environment["RF1VR_EYE_PERCENT"] = choices.VrResolutionPercent.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
             // The in-game seat and HUD panel: its controls, and what its saves apply to.
             var modLabel = content.Mods.FirstOrDefault(m => m.File.Equals(rfm, StringComparison.OrdinalIgnoreCase))?.Label ?? rfm;
             var carLabel = vehicle is null ? null : content.Cars(rfm).FirstOrDefault(c => c.Path.Equals(vehicle, StringComparison.OrdinalIgnoreCase))?.Label;
@@ -37,6 +40,13 @@ internal static class LaunchPlan
             environment[name] = value;
         }
         var video = choices.For(game).Video ?? VideoSettings.Read(game);
+        if (choices.Apps && choices.AppsEdge is >= 0 and <= 3 && environment.GetValueOrDefault("RF1VR_SHOWROOM_PREVIEW") != "1" &&
+            environment.GetValueOrDefault("RF1VR_STEREO_TEST", "0") == "0")
+        {
+            environment["RF1VR_APPS"] = (1 + choices.AppsEdge).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            environment["RF1VR_D3D9ON12"] = "1";
+        }
+        DepthSettings.Apply(video, vr, environment);
         NeuralRendering.Apply(video.Neural, vr, environment);
         var filter = Filters.Apply(video, vr, environment);
         return new SessionRequest(game, profile, vr, plan.Selection, plan.CareerFile, plan.CareerVehicle, plan.QuickRfmName, plan.QuickRfm,

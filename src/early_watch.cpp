@@ -1,6 +1,7 @@
 #include "common.h"
 #include "video_mode.h"
 #include "stereo.h"
+#include "scene_lighting.h"
 #include <MinHook.h>
 #include <intrin.h>
 #include <shellapi.h>
@@ -299,6 +300,7 @@ void __fastcall HookUpdateView(BYTE* view, void* edx, unsigned bits) {
     stereo::BeforeViewUpdate(view, bits);
     realUpdateView(view, edx, bits);
     stereo::AfterViewUpdate(view, bits);
+    if(lighting::activeDevice) lighting::View(view, bits, reinterpret_cast<uintptr_t>(_ReturnAddress()));
     if(!FrameTracing()) return;
     char chain[300]{};
     ViewChain(static_cast<void* const*>(_AddressOfReturnAddress()), chain, sizeof chain);
@@ -491,7 +493,7 @@ void InstallAutoDrive() noexcept {
 
 void InstallViewWatch() noexcept {
     const Views* views = ForBuild(kViews);
-    if(!views) return;
+    if(!views || realBuildProjection) return; // desktop depth and frame tracing can both request this hook
     HookSite(views->buildProjection, &HookBuildProjection, &realBuildProjection, "BuildProjection");
     HookSite(views->updateView, &HookUpdateView, &realUpdateView, "UpdateView");
 }

@@ -17,6 +17,9 @@ internal static class NeuralTests
         NeuralRendering.Apply(disabled.Neural, false, env);
         NeuralRendering.Apply(new(), false, env);
         check(env.Count == 0 && disabled.Neural is null, "Legacy settings and defaults keep ordinary desktop D3D9");
+        check(!JsonSerializer.Deserialize<NeuralSettings>("{\"Live\":true}")!.Pipelined &&
+            Refused(() => NeuralRendering.Apply(null, false, new() { ["RF1VR_NEURAL_PIPELINED"] = "1" })),
+            "Legacy live sessions match frames and --env cannot opt into pipelining");
         var live = new NeuralSettings(Live: true);
         NeuralRendering.Apply(live, true, env);
         env["RF1VR_SHOWROOM_PREVIEW"] = "1";
@@ -60,6 +63,13 @@ internal static class NeuralTests
             LauncherSettings.Save(previous.With(new InstallChoice(folder, Video: request.Video)));
             check(LauncherSettings.Load().For(folder).Video?.Neural == live && NeuralRendering.Problem(request, folder) is null &&
                 NeuralRendering.Problem(request with { Vr = true }, folder) is not null, "Per-install runtime approval applies to desktop only");
+            var overlap = live with { Pipelined = true };
+            env.Clear();
+            NeuralRendering.Apply(overlap, false, env, folder);
+            check(env["RF1VR_NEURAL_PIPELINED"] == "1" && env["RF1VR_NEURAL"] == live.Parameters() &&
+                NeuralRendering.Problem(request, folder) is not null, "Pipelining is opt-in and does not change the still image protocol");
+            LauncherSettings.Save(previous.With(new InstallChoice(folder, Video: new(Neural: overlap))));
+            check(NeuralRendering.Problem(request, folder) is null, "The saved pipelining choice reaches only approved live desktop sessions");
             env["RF1VR_NEURAL_HELPER"] = "other.exe";
             check(NeuralRendering.Problem(request, folder) is not null, "The supervisor refuses a substituted helper");
             env.Clear();
@@ -67,6 +77,11 @@ internal static class NeuralTests
             NeuralRendering.Apply(live, false, env, folder);
             check(env.Count == 3 && env["RF1VR_NEURAL_HELPER"] == helper && env["RF1VR_D3D9ON12"] == "1" &&
                 NeuralRendering.Problem(request, folder) is null, "The transport diagnostic does not load a runtime, even with live enabled");
+            env.Clear();
+            env["RF1VR_NEURAL_TRANSPORT"] = "2";
+            NeuralRendering.Apply(overlap, false, env, folder);
+            check(env.Count == 3 && NeuralRendering.Problem(request, folder) is null &&
+                !env.ContainsKey("RF1VR_NEURAL_RUNTIME"), "The pipelined transport diagnostic never loads the selected runtime");
 
             var input = Path.Combine(folder, "Ž test.jpg");
             File.WriteAllText(input, "source");
@@ -82,6 +97,8 @@ internal static class NeuralTests
             check(NeuralRendering.SessionWarning(folder).Contains("0xBAD00001"), "Live inference errors reach the session summary");
             SafeFiles.WriteAtomically(sessionLog, "neural ready\nneural frame ms=8\n");
             check(NeuralRendering.SessionWarning(folder) == "", "Successful neural sessions leave the end message alone");
+            SafeFiles.WriteAtomically(Path.Combine(folder, "proxy.log"), "neural: pipeline deadline missed, switching to matching frames\n");
+            check(NeuralRendering.SessionWarning(folder).Contains("matching frames"), "Pipeline fallback is visible in the session summary");
 
             using var editor = new MainForm.NeuralEditor(live)
             {
@@ -94,11 +111,24 @@ internal static class NeuralTests
             editor.DrawToBitmap(image, new Rectangle(Point.Empty, editor.Size));
             image.Save(Path.Combine(output, "neural.png"));
             var centre = editor.Controls.Find("NeuralFoveation", true).Single();
+            var preset = (ComboBox)editor.Controls.Find("NeuralPreset", true).Single();
+            var pipeline = (CheckBox)editor.Controls.Find("NeuralPipelined", true).Single();
+            pipeline.Checked = true;
+            check(preset.SelectedIndex == 4 && editor.Settings == overlap, "Native processing and pipeline choice are independent");
             var full = !centre.Enabled;
             ((ValueSlider)editor.Controls.Find("NeuralResolution", true).Single()).Value = 80;
-            check(full && centre.Enabled && editor.Settings.Resolution == 80, "A full-resolution centre is available only at reduced resolution");
+            check(full && centre.Enabled && editor.Settings.Resolution == 80 && preset.SelectedIndex == 0,
+                "A full-resolution centre is available only at reduced resolution and manual values use Custom");
+            ((ComboBox)centre).SelectedIndex = 11;
+            ((ValueSlider)editor.Controls.Find("NeuralPasses", true).Single()).Value = 2;
+            foreach (var (index, scale) in new[] { (1, 50), (2, 67), (3, 85), (4, 100) })
+            {
+                preset.SelectedIndex = index;
+                check(editor.Settings == (overlap with { Resolution = scale }) && preset.SelectedIndex == index,
+                    $"The {scale}% preset restores one pass and keeps look, trust and timing settings");
+            }
             ((Button)editor.Controls.Find("RemoveNeuralRuntime", true).Single()).PerformClick();
-            check(editor.Settings is { Live: false, Folder: null, Sha256: null, AllowUnverified: false },
+            check(!pipeline.Enabled && editor.Settings is { Live: false, Folder: null, Sha256: null, AllowUnverified: false },
                 "Removing the runtime turns off live rendering and clears trust");
         }
         finally

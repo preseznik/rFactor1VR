@@ -54,6 +54,8 @@ internal sealed partial class ModernWindow : Window
     private readonly TextBlock runtimeSummary = Ui.TextLabel("");
     private readonly Tick comfort = Ui.Check("VrComfort", "Turn off head movement, look-ahead and vibration (recommended)");
     private readonly Tick desktopMirror = Ui.Check("DesktopMirror", "Show the left eye in the game window");
+    private readonly Tick appsEnabled = Ui.Check("Apps", "Show in-game apps while driving");
+    private readonly ComboBox appsEdge = Ui.Combo("AppsEdge");
     private readonly ComboBox mirrors = Ui.Combo("Mirrors");
     private readonly Tick mirrorsOnce = Ui.Check("MirrorsOnce", "Draw the mirrors once per frame (faster; no depth between the eyes)");
     private readonly Tick shadowsOnce = Ui.Check("ShadowsOnce", "Draw the shadows once per frame (faster)");
@@ -187,6 +189,7 @@ internal sealed partial class ModernWindow : Window
         BuildVideoPage();
         BuildVrPage();
         BuildControlsPage();
+        BuildAppsPage();
         BuildAdvancedPage();
         BuildLogsPage();
 
@@ -492,6 +495,22 @@ internal sealed partial class ModernWindow : Window
         };
     }
 
+    private void BuildAppsPage()
+    {
+        var page = Page("Apps", "Settings", "Apps", 980);
+        Section(page, "In-game menu");
+        page.Add(appsEnabled);
+        for (var i = 0; i < Choices.Edges.Length; i++) appsEdge.Items.Add(new Option(i.ToString(), Choices.Edges[i]));
+        Field(page, "Reveal edge", appsEdge);
+        page.Add(Ui.Hint("Move the pointer to this edge of the game window and pause briefly. Click an app to open it. Press Esc or click outside to close. In VR, use the mouse in the game window."));
+        Section(page, "Available apps");
+        page.Add(Ui.Hint("Filters    Browse your library and compare a look with Original."));
+        page.Add(Ui.Hint("Seat & HUD    Adjust your view and instruments. Save to the active car or mod preset, or cancel to undo."));
+        page.Add(Ui.Hint("Graphics    Tune materials, wetness and lights. To adjust DLSS 5, enable live rendering in Video before starting a desktop drive."));
+        page.Add(Ui.Hint("Controls    Reassign a keyboard control to a free key. Use the launcher for wheel, controller and permanent bindings."));
+        page.Add(Ui.Hint("Apps use D3D9On12. Filter, graphics and keyboard changes last until the game closes."));
+    }
+
     private void BuildAdvancedPage()
     {
         var page = Page("Advanced", "Settings", "Advanced", 980);
@@ -587,6 +606,8 @@ internal sealed partial class ModernWindow : Window
             FillInstalls();
             Ui.SelectValue(runtime, choices.Runtime);
             Ui.SelectValue(mirrors, choices.Mirrors.ToString());
+            appsEnabled.Checked = choices.Apps;
+            Ui.SelectValue(appsEdge, choices.AppsEdge.ToString());
             comfort.Checked = choices.VrComfort;
             cockpitNear.Value = choices.CockpitNearCm;
             vrResolution.Value = choices.VrResolutionPercent;
@@ -612,6 +633,8 @@ internal sealed partial class ModernWindow : Window
         var current = choices with
         {
             Runtime = Ui.Selected(runtime) ?? OpenXrRuntimes.Default,
+            Apps = appsEnabled.Checked,
+            AppsEdge = Math.Clamp(appsEdge.SelectedIndex, 0, 3),
             RecenterKey = recenterKey.Key,
             RecenterModifiers = recenterKey.Modifiers,
             RecenterButton = recenterDevice,

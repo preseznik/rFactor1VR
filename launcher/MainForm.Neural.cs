@@ -7,6 +7,8 @@ internal sealed partial class MainForm
     {
         private readonly Label status = TextLabel("");
         private readonly CheckBox live = Check("NeuralLive", "Enable live rendering while driving on desktop");
+        private readonly CheckBox pipelined = Check("NeuralPipelined", "Overlap processing with the next game frame (experimental)");
+        private readonly ComboBox preset = Combo("NeuralPreset");
         private readonly Button clear = Button("Remove runtime", "RemoveNeuralRuntime");
         private readonly ComboBox style = Combo("NeuralStyle"), foveation = Combo("NeuralFoveation");
         private readonly ValueSlider strength = new("NeuralStrength", "Strength", 0, 200, suffix: "%");
@@ -20,7 +22,7 @@ internal sealed partial class MainForm
 
         internal NeuralSettings Settings => draft with
         {
-            Live = live.Checked, Style = style.SelectedIndex, Strength = strength.Value, Tone = tone.Value,
+            Live = live.Checked, Pipelined = pipelined.Checked, Style = style.SelectedIndex, Strength = strength.Value, Tone = tone.Value,
             Detail = detail.Value, Passes = passes.Value, Mix = mix.Value, Resolution = resolution.Value,
             Foveation = foveation.SelectedIndex == 0 ? 0 : foveation.SelectedIndex + 29
         };
@@ -36,7 +38,7 @@ internal sealed partial class MainForm
             var work = Screen.FromControl(this).WorkingArea;
             MinimumSize = new Size(Math.Min(work.Width, 480), Math.Min(work.Height, 360));
             ClientSize = new Size(Math.Min(LauncherAppearance.Px(this, 740), work.Width - 32),
-                Math.Min(LauncherAppearance.Px(this, input is null ? 810 : 730), work.Height - 70));
+                Math.Min(LauncherAppearance.Px(this, input is null ? 820 : 740), work.Height - 70));
             Padding = new Padding(16);
             var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
             var page = new VerticalStack { Padding = new Padding(0, 0, 8, 0) };
@@ -62,8 +64,15 @@ internal sealed partial class MainForm
             page.Controls.Add(status);
             page.Controls.Add(live);
             live.Checked = draft.Live;
+            pipelined.Checked = draft.Pipelined;
+            pipelined.Enabled = live.Checked;
+            live.CheckedChanged += (_, _) => pipelined.Enabled = live.Checked;
             ShowRuntime();
-            if (input is null) page.Controls.Add(Hint("Live processing may lower the frame rate and add latency. VR and showroom captures always bypass it."));
+            if (input is null)
+            {
+                page.Controls.Add(pipelined);
+                page.Controls.Add(Hint("Live rendering can lower frame rate and add latency. Overlap uses the last frame’s lighting on unchanged areas. Fast motion can weaken the effect. VR and showroom captures bypass it."));
+            }
             else VerticalStack.SetShown(live, false);
 
             style.Items.AddRange(["Standard", "Natural", "Cinematic"]);
@@ -77,8 +86,31 @@ internal sealed partial class MainForm
             foveation.Items.Add("Off");
             for (var n = 30; n <= 80; n++) foveation.Items.Add(n + "%");
             foveation.SelectedIndex = draft.Foveation == 0 ? 0 : draft.Foveation - 29;
-            foveation.Enabled = resolution.Value < 100;
-            resolution.ValueChanged += (_, _) => foveation.Enabled = resolution.Value < 100;
+            preset.Items.Add("Custom");
+            foreach (var p in NeuralSettings.Presets) preset.Items.Add($"{p.Label} · {p.Resolution}%");
+            bool refreshing = false;
+            void RefreshPreset()
+            {
+                foveation.Enabled = resolution.Value < 100;
+                refreshing = true;
+                preset.SelectedIndex = passes.Value == 1 && foveation.SelectedIndex == 0
+                    ? 1 + Array.FindIndex(NeuralSettings.Presets, p => p.Resolution == resolution.Value) : 0;
+                refreshing = false;
+            }
+            preset.SelectedIndexChanged += (_, _) =>
+            {
+                if (refreshing || preset.SelectedIndex <= 0) return;
+                var selected = NeuralSettings.Presets[preset.SelectedIndex - 1];
+                passes.Value = 1;
+                foveation.SelectedIndex = 0;
+                resolution.Value = selected.Resolution;
+                RefreshPreset();
+            };
+            passes.ValueChanged += (_, _) => RefreshPreset();
+            resolution.ValueChanged += (_, _) => RefreshPreset();
+            foveation.SelectedIndexChanged += (_, _) => RefreshPreset();
+            RefreshPreset();
+            Field(page, "Processing preset", preset);
             Field(page, "Style", style);
             Field(page, "Strength", strength);
             Field(page, "Local tone", tone);
@@ -87,7 +119,7 @@ internal sealed partial class MainForm
             Field(page, "Mix with original", mix);
             Field(page, "Resolution", resolution);
             Field(page, "Foveated centre", foveation);
-            page.Controls.Add(Hint("Lower resolution to reduce GPU work. Below 100%, you can render the centre again at full resolution for more detail."));
+            page.Controls.Add(Hint("Presets use one pass. Lower resolution reduces GPU work. Below 100%, you can render the centre again at full resolution for more detail."));
 
             FormClosing += (_, e) => { if (!ok.Enabled && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
             ok.Click += async (_, _) =>

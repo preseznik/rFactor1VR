@@ -52,14 +52,64 @@ uses these settings in place of rFactor's Video Setup dialog. VR and showroom ca
 windowed mode. If the selected fullscreen mode is unavailable, the launcher opens the game in
 a window and reports the fallback.
 
+### In-game apps
+
+In **Settings → Apps** (Classic has an **Apps** tab), turn on **Show in-game apps
+while driving**. Pick Top, Bottom, Left or Right. The default is Top. Start a drive
+and pause the pointer at that edge of the focused game window. Click an app in the
+bar. In VR the same menu appears in front of you, independently of the HUD. Use the
+mouse in the game window. Press **Esc**, click **×** or click outside to close.
+The game continues to run while you adjust settings.
+
+- **Filters** lists the looks available at launch, including custom filters.
+  Compare with Original and restore the last look. Filter hotkeys are optional.
+- **Seat & HUD** moves the camera and instruments in centimetres. On desktop,
+  increasing HUD distance or reducing width makes the HUD smaller. Use the wheel
+  over a value or click **−** and **+**. **Reset** returns to launch values.
+  **Save** updates the same car or mod presets used in VR. **Cancel**, switching
+  apps or leaving the cockpit discards edits since opening this app.
+- **Graphics** controls material shading, wet roads, reflections and lighting.
+  For **DLSS 5**, first configure and enable live rendering in Video for a desktop
+  drive. You can then bypass it or adjust strength, local tone, detail and blend.
+  The app cannot select or authorize a runtime.
+- **Controls** lists actions that already have a unique keyboard key. Click a key,
+  then press a free key. **Esc** cancels capture. Reset one binding or all of them.
+  Use the launcher for permanent assignments, unbound actions, wheels and controllers.
+
+Apps use D3D9On12 and are off by default. Filter, graphics and key changes last
+until the game closes. Only an explicit **Seat & HUD → Save** writes presets.
+
 ### Post-processing filters
 
 In **Video → Filters**, choose a **Desktop filter** and a **VR filter** for each game folder.
-**Original** skips post-processing. Try **Natural** for a little sharpening, **Vivid** for
+**Original** skips the colour filter. Try **Natural** for a little sharpening, **Vivid** for
 stronger colours, **Muted** for softer contrast, **Cinematic** for adaptive exposure or
 **Classic** for a warm tint. **Clear VR** favours cockpit detail, **Golden Hour** warms the
 sunlight and **Endurance** balances bright skies with darker interiors. Changes apply on the next launch. The HUD,
 menus and showroom previews stay unchanged.
+
+Five more presets are tuned for different conditions.
+
+| Preset | Where to start |
+|---|---|
+| **Pure Natural** | Neutral daylight, gentle highlight desaturation and light atmospheric haze |
+| **Photographic** | Brighter highlights, a stronger tone curve and star-shaped glare |
+| **Golden Sunset** | Warm late-afternoon light, low haze and pronounced sun shafts |
+| **Endurance Pro** | Metering around the road, quick adjustment to bright exits and slower shadow recovery |
+| **Crystal VR** | Cockpit clarity with a custom tone curve and restrained bloom |
+
+These are native rFactor presets. They require no Assetto Corsa installation. Golden Sunset
+changes the lighting treatment and leaves the session clock alone.
+
+Enable **Switch filters while driving** before starting a session. With the game in focus,
+press **Ctrl+Shift+F** for the next look and **Ctrl+Shift+C** to compare with Original.
+Press the comparison shortcut again to restore the look. Both eyes change together in VR.
+The shortcuts change the active preset for this drive. Neural rendering stays as configured.
+The launcher takes up to 64 looks from your library at launch. If a shortcut
+conflicts with a driving control, the game keeps the binding and the session log explains why.
+Desktop uses D3D9On12 if the selected look or live library needs scene depth.
+Comparing with Original also removes the active preset's sunlight and atmosphere.
+Separate lighting, shadow, ambient occlusion and haze settings remain active.
 
 Open **Manage filters…** to compare the effect on your latest screenshot. Drag the divider
 with the slider or choose another JPG, BMP or PNG. With no screenshot, you get a colour chart.
@@ -74,6 +124,10 @@ Choose **Use on desktop** or **Use in VR**, then **Done** and **Save settings**.
 - **Colour** adjusts vibrance, tint and colour temperature in kelvin.
 - **Tone** adjusts black and white points, softens bright highlights with a filmic shoulder
   and lets you warm or cool shadows and highlights separately. Vignette applies only on desktop.
+  Choose Original for the original filmic control, Reinhard for gentle compression, ACES fitted
+  for stronger contrast, AgX-inspired for softer colour near white, or Hable for a film-like
+  response. Custom exposes toe, midpoint and shoulder. The game supplies a display-encoded
+  scene. Detail already clipped to white cannot be recovered.
 - **Grade** imports a 3D `.cube` file with 2 to 65 samples per axis. The preset embeds a
   resampled 16³ table. Day and Night have separate strengths. Twilight day bias changes
   how long the Day look lasts around sunrise and sunset in Automatic mode.
@@ -81,15 +135,114 @@ Choose **Use on desktop** or **Use in VR**, then **Done** and **Save settings**.
   A larger soft knee makes the threshold more gradual.
 - **Exposure** can favour the centre, protect highlights and react at different speeds
   to light and dark. Set Darken to zero to use the same speed for both directions.
+- **Metering** sets the size and position of the area used for adaptive exposure. Reduce
+  its height to give the dashboard and sky less influence. Adjust gamma, contrast and
+  saturation as exposure changes. Both eyes use the same exposure.
+- **Daylight** adjusts brightness at dawn, noon, dusk and night in Automatic mode.
+  Sun glow and light shafts use the track's sun direction and each eye's view and depth.
+  They fade out at the edge of the view and stop behind opaque obstructions.
+- **Lens** controls star streaks and how exposure affects bloom. On desktop, add ghosts,
+  diffraction rings or lens dirt. The preset embeds a 128 × 128 greyscale mask from your
+  image. White admits the most glare. Removing the image restores the built-in pattern.
+- **Atmosphere** adds distance haze that changes colour with the sun, horizon scattering,
+  distant desaturation and low fog relative to the camera. Check it and the sun controls
+  in the cockpit. Still previews have no scene depth, camera orientation or time of day.
 
 Custom presets are shared across game folders in `%LOCALAPPDATA%\rFactor1VR\filters`.
 **Export…** and **Import…** share `.rf1vrfilter.json` files. Import creates a new copy.
-Version 1 presets still open. New saves use version 2.
+Versions 1 and 2 still open. New saves use version 3.
 
 **Import AC…** reads an Assetto Corsa post-processing INI. Review the conversion before
-saving. The launcher maps supported colour values and estimates exposure, gamma, white
-balance, tone mapping and glare for rFactor. It skips scripts, external assets, weather
-logic and CSP or Pure extensions. Both times of day start with the same imported look.
+saving. The report lists mapped, estimated and skipped settings. Exposure bounds and delay,
+metering, gamma, white balance, tone mapping, bloom, star streaks and sun shafts use the
+closest supported controls. The launcher skips scripts, external assets, weather logic and
+CSP or Pure extensions. Both times of day start with the same imported look.
+
+### Materials, lighting and shadows
+
+In **Video**, open **Desktop effects…** or **VR effects…**, then **Apply** and save settings.
+All effects start off. Each game folder remembers separate desktop and VR choices.
+
+- **Sky and weather** adds a moving sky driven by the track clock and sun direction.
+  Pick **Clear**, **Broken cloud**, **Overcast** or **Changing**. Changing cycles through
+  lighter and heavier cloud cover every ten minutes of simulated time. **Atmospheric
+  scattering** controls the glow near the sun and how quickly distant scenery fades.
+  Start at 55%. Select **Original** to leave the track's sky alone. These visual
+  settings use D3D9On12 and leave race weather and grip unchanged. Enable enhanced
+  materials as well to see sunlight on supported surfaces change with the clouds.
+- **Layered sky** adds streaks of high cloud above a lower deck with sunlit edges.
+  **Cloud shadows** projects the moving lower deck onto the track and cars. Try
+  **Broken cloud** with 65% shadows. Shadows fade out near the cockpit and stop
+  below the horizon. Clear skies keep your shadow setting for the next cloudy drive.
+- **Enhanced materials** changes how supported surfaces respond to light before the
+  selected filter runs. Try the default 65% settings with **Original** first. Adjust
+  **Asphalt detail** for contrast and sheen on neutral track surfaces, **Paint clear coat**
+  for glints on reflective materials, **Reflections** for the angle-dependent strength
+  of existing environment maps and **Sunlight** for warmer direct light. Some objects
+  share these materials. A slider at zero removes that adjustment. Turn off the option
+  to restore the previous lighting mode.
+- With **Enhanced materials**, try **Road grain** at 45% for fine texture on supported
+  asphalt and **Metallic paint** at 55% for a coloured sheen under the clear coat.
+  For **Live sky reflections**, also select a sky other than Original. Start at 60%.
+  Look at the bodywork as the clouds move. Both eyes share one sky map and sample it
+  from their own viewing angles.
+- **Scene reflections** adds visible cars and track scenery to supported reflective
+  surfaces. Try 60% with **Enhanced materials**. Each eye traces reflections against
+  its own scene depth. Nearby paint can also reflect a narrow strip behind the car
+  when rFactor draws a rear mirror. On desktop, use Custom quality with mirrors
+  enabled. Unseen areas retain their existing environment and sky. Thin objects,
+  screen edges and the rear camera's different viewpoint can still cause breaks.
+- **Wet road** darkens supported asphalt and adds a patchy reflective film. Try 70%.
+  Wetness uses the same visible scene independently of the paint reflection setting.
+  Road textures and geometry vary by track. This effect leaves grip, tyres, physics
+  and race weather unchanged.
+- **Driving beams** adds two overlapping low beams at dusk. Start at 55%. They follow
+  the driving camera before VR head movement. Enable **Follow the car’s headlight
+  switch** to use the game's light state, including daytime use and automatic overrides.
+  An unavailable state falls back to dusk lighting. Beams light visible surfaces
+  without casting new shadows.
+- **Night lighting** lifts dim surfaces and adds a halo to visible lights. Try 35%,
+  especially if the selected filter also has bloom. Both controls work without
+  enhanced materials or sky replacement. For a night race,
+  set the time of day in the Drive tab’s race settings.
+- **Scene-linear HDR** is a desktop experiment. Enable **Enhanced materials** and set
+  **Desktop anti-aliasing** to **None**. Supported opaque surfaces use a floating-point
+  buffer that retains highlights above white before tone mapping. Other draws and
+  display output stay SDR. This can reduce frame rate, especially at high resolutions.
+  MSAA pauses HDR without changing your saved choices. If the buffer is unavailable,
+  the renderer keeps enhanced materials in SDR.
+  **HDR bloom** spreads light from values above white in that buffer before the
+  selected post-processing filter runs. Try 40% with the Original filter. If your
+  filter also adds bloom, reduce one of the two amounts.
+
+- **Soft diffuse lighting** rolls off bright sunlight on supported opaque surfaces before
+  the game's normal colour limit. Try it on a sunlit road or car. It works independently
+  of the selected filter, including Original.
+- **2× dynamic shadows** draws supported vehicle shadow silhouettes at twice their normal
+  width and height, up to 512 × 512. Turn shadows on in rFactor. Look at wheel and wing
+  edges on a race grid. This adds draw calls and may reduce frame rate.
+  **Shadow softness** smooths these edges. Try 60%, or keep 0% for sharp silhouettes.
+
+Road and paint finishes, vehicle shadows and desktop HDR work with native D3D9 and D3D9On12.
+Sky effects, scene reflections, wet roads and both night controls use D3D9On12.
+These effects can reduce frame rate, particularly at high eye resolutions. They leave game files
+and shader archives alone. The renderer keeps the game's lighting on unrecognised materials,
+including custom shaders. It keeps the game's shadows for unsupported or distant objects
+and when all eight extra maps are in use. VR can reuse the first eye's maps for the second.
+To compare a scene effect with the original, turn it off and launch another session.
+Switching filters during a drive leaves these effects in place.
+
+- **Ambient occlusion** darkens small gaps and contact areas around the cockpit and track.
+  Set the strength, the radius in centimetres and the distance where shading fades out.
+  Low, Medium and High take 8, 12 and 16 depth samples. Start with Medium.
+- **Atmospheric haze** blends distant scenery towards your chosen colour. Set the amount,
+  the starting distance and how many more metres it takes to reach half that amount.
+
+Occlusion and haze use the cockpit scene's depth before the HUD is drawn. Desktop uses
+D3D9On12 when either is active. VR uses each eye's own depth. Clear sky pixels are skipped.
+Mirrors have depth at the glass, so objects in the reflection have no separate distance.
+Views without a usable camera projection skip the effects. A screenshot alone has no depth,
+so check these settings while driving.
 
 ### DLSS 5 Neural Rendering on desktop
 
@@ -101,11 +254,20 @@ Only choose a runtime you trust. The NVIDIA runtime is not included.
 
 Try **Screenshots → DLSS 5 copy…** first. It saves a separate PNG and processes everything
 in the screenshot, including any HUD. To process the 3D scene while driving, enable
-**live rendering** and save settings. The desktop renderer uses D3D9On12 and waits for
-the same frame to return from a 64-bit helper before applying your filter and drawing the HUD.
+**live rendering** and save settings. The desktop renderer uses D3D9On12. By default it
+waits for the 64-bit helper to finish the current frame before applying the filter and HUD.
 VR and showroom sessions bypass neural rendering.
 
-Start with one pass. Lower **Resolution** to reduce GPU work. Live rendering can reduce
+Start with **Balanced** (67%). **Performance** (50%), **Quality** (85%) and **Native** (100%)
+trade GPU work for detail. Each preset selects one pass. At reduced resolution you can
+also process the centre at full resolution for extra detail.
+
+**Overlap processing with the next game frame** is experimental. It keeps the current
+scene and applies the previous frame's lighting changes where the image still matches.
+Fast motion and camera cuts can weaken the effect. If processing falls behind, the renderer
+discards late results and can switch back to matching frames.
+
+Live rendering can reduce
 frame rate and increase input latency. GPU, driver and runtime compatibility varies.
 If processing fails during a drive, the game continues with the ordinary scene and your
 chosen filter. Check `neural-helper.log` and `proxy.log` in that session's logs.

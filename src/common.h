@@ -40,6 +40,16 @@ struct Config {
     unsigned crashTest{};   // RF1VR_CRASH_TEST=N: dev tests only, crash on purpose N s after the first present
     bool keepActive{};      // RF1VR_KEEP_ACTIVE (default: on with RF1VR_VR): withhold window focus loss
     bool shadowsOnce{true}; // RF1VR_SHADOWS_ONCE (default 1): stereo draws the shadow maps in the first eye only
+    bool softLighting{}, detailedShadows{}; // opt-in opaque diffuse lighting and 2x dynamic shadow masks
+    bool materials{}, sceneHdr{};
+    float materialStrength[4]{}; // road detail, clear coat, environment reflections, sunlight
+    unsigned weather{}; // 0 stock, 1 clear, 2 broken cloud, 3 overcast, 4 changing (visual only)
+    float scattering{}, shadowSoftness{}, hdrBloom{};
+    bool layeredSky{};
+    float cloudShadows{}, skyReflections{}, roadGrain{}, metallicPaint{};
+    float sceneReflections{}, wetRoad{}, headlights{}, nightLighting{};
+    unsigned appsEdge{};   // 0 disabled, 1 top, 2 bottom, 3 left, 4 right
+    bool followHeadlights{};
     bool rearviewOnce{true}; // RF1VR_REARVIEW_ONCE (default 1): stereo draws the rear-view mirror in the first eye only
     bool mirror{true};      // RF1VR_MIRROR (default 1): the game window shows the left eye in the cockpit
     ChaseMouse chaseMouse{ChaseMouse::Right};
@@ -71,6 +81,7 @@ struct Config {
     wchar_t logDir[MAX_PATH]{}; // RF1VR_LOG_DIR, else %LOCALAPPDATA%\rFactor1VR\logs\proxy-<time>
 };
 const Config& GetConfig() noexcept;
+Config& Effects() noexcept; // Render-thread copy, edited only between frames.
 
 void Log(const char* format, ...) noexcept;
 void LogFlush() noexcept;

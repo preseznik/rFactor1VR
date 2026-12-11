@@ -109,7 +109,43 @@ Config LoadConfig() {
     if(!c.active) return c;
     c.on12 = EnvFlag(L"RF1VR_D3D9ON12");
     c.vr = EnvFlag(L"RF1VR_VR");
+    c.softLighting = EnvFlag(L"RF1VR_SOFT_LIGHTING");
+    c.detailedShadows = EnvFlag(L"RF1VR_DETAILED_SHADOWS");
+    if(EnvFloats(L"RF1VR_MATERIALS", c.materialStrength, 4)) {
+        c.materials = true;
+        for(auto& value : c.materialStrength) {
+            if(value < 0 || value > 100) c.materials = false;
+            value *= .01f;
+        }
+        c.sceneHdr = c.materials && !c.vr && EnvFlag(L"RF1VR_SCENE_HDR");
+    }
     if(c.vr) c.on12 = true;
+    const auto percent = [](const wchar_t* name) {
+        const unsigned n = EnvNumber(name,0);
+        return n <= 100 ? n * .01f : 0.f;
+    };
+    const auto weatherMode = EnvNumber(L"RF1VR_WEATHER",0);
+    if(c.on12 && weatherMode && weatherMode <= 4) {
+        c.weather = weatherMode;
+        c.scattering = percent(L"RF1VR_SCATTERING");
+        c.layeredSky = EnvFlag(L"RF1VR_LAYERED_SKY");
+        if(weatherMode != 1) c.cloudShadows = percent(L"RF1VR_CLOUD_SHADOWS");
+        if(c.materials) c.skyReflections = percent(L"RF1VR_SKY_REFLECTIONS");
+    }
+    if(c.materials) {
+        c.roadGrain = percent(L"RF1VR_ROAD_GRAIN");
+        c.metallicPaint = percent(L"RF1VR_METALLIC_PAINT");
+    }
+    if(c.on12) {
+        c.headlights = percent(L"RF1VR_HEADLIGHTS");
+        c.nightLighting = percent(L"RF1VR_NIGHT_LIGHTING");
+        if(c.materials) {
+            c.sceneReflections = percent(L"RF1VR_SCENE_REFLECTIONS");
+            c.wetRoad = percent(L"RF1VR_WET_ROAD");
+        }
+    }
+    if(c.detailedShadows) c.shadowSoftness = percent(L"RF1VR_SHADOW_SOFTNESS");
+    if(c.sceneHdr) c.hdrBloom = percent(L"RF1VR_HDR_BLOOM");
     c.dumpImage = EnvFlag(L"RF1VR_DUMP_IMAGE");
     c.traceFrame = EnvNumber(L"RF1VR_TRACE_FRAME", 0);
     c.traceFrames = EnvNumber(L"RF1VR_TRACE_COUNT", 1);
@@ -215,6 +251,13 @@ Config LoadConfig() {
     c.startMode = EnvNumber(L"RF1VR_START", 0);
     if(c.startMode > 2) c.startMode = 0;
     c.stereoTest = EnvNumber(L"RF1VR_STEREO_TEST", 0);
+    if(c.on12 && !c.showroomPreview && !c.stereoTest) {
+        c.appsEdge = EnvNumber(L"RF1VR_APPS",0);
+        if(c.appsEdge > 4) c.appsEdge = 0;
+        if(c.appsEdge && !c.materials)
+            for(auto& strength : c.materialStrength) strength = .65f;
+        c.followHeadlights = EnvFlag(L"RF1VR_FOLLOW_HEADLIGHTS");
+    }
     const DWORD dirLength = GetEnvironmentVariableW(L"RF1VR_LOG_DIR", c.logDir, MAX_PATH);
     if(!dirLength || dirLength >= MAX_PATH) {
         c.logDir[0] = 0;
@@ -299,6 +342,11 @@ bool LooksLikeReturn(uintptr_t r, uintptr_t begin) {
 const Config& GetConfig() noexcept {
     static const Config config = LoadConfig();
     return config;
+}
+
+Config& Effects() noexcept {
+    static Config values = GetConfig();
+    return values;
 }
 
 const Host& GetHost() noexcept {

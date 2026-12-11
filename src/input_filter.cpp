@@ -1,4 +1,6 @@
 #include "seat_panel.h"
+#include "apps.h"
+#include "live_bindings.h"
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
 #include <MinHook.h>
@@ -15,7 +17,8 @@
 //
 // DirectInput's devices share one implementation, so its GetDeviceState and GetDeviceData are hooked
 // where they live, found from a keyboard device made here once (ANSI and Unicode interfaces). In them:
-//   keyboard (256-byte state): the blocked keys read as up; buffered events of blocked keys are dropped.
+//   keyboard (256-byte state): suppress panel keys, apply session bindings to state and events.
+//   mouse: over an app, keep movement but withhold the buttons and wheel.
 //   controllers (DIJOYSTATE / DIJOYSTATE2): while blocked, buttons read as up and hats as centred;
 //     an Xbox controller (XInput, "IG_" in its device path) also keeps its sticks and triggers where
 //     they were when the panel opened, so the triggers that size the HUD do not reach the pedals.
@@ -30,7 +33,7 @@ GetDataFn realGetData[2]{};
 KeyboardStateFn realKeyboardState{};
 BYTE dikOf[256][2]{}; // DirectInput key codes of each virtual key (0 none)
 
-enum Kind : BYTE { Unknown, Keyboard, Controller, XboxController, Other };
+enum Kind : BYTE { Unknown, Keyboard, Controller, XboxController, Mouse, Other };
 struct Device {
     void* device;
     Kind kind;
@@ -61,7 +64,8 @@ Device* Find(IDirectInputDevice8A* device) {
     if(SUCCEEDED(device->GetCapabilities(&caps))) {
         const BYTE type = GET_DIDEVICE_TYPE(caps.dwDevType);
         if(type == DI8DEVTYPE_KEYBOARD) kind = Keyboard;
-        else if(type != DI8DEVTYPE_MOUSE && type != DI8DEVTYPE_SCREENPOINTER) kind = Controller;
+        else if(type == DI8DEVTYPE_MOUSE) kind = Mouse;
+        else if(type != DI8DEVTYPE_SCREENPOINTER) kind = Controller;
     }
     if(kind == Controller) {
         DIPROPGUIDANDPATH path{};
@@ -96,12 +100,12 @@ Device* Find(IDirectInputDevice8A* device) {
         }
     }
     found->kind = kind;
-    static const char* names[] = {"unknown", "keyboard", "controller", "Xbox controller", "other"};
+    static const char* names[] = {"unknown", "keyboard", "controller", "Xbox controller", "mouse", "other"};
     Log("input filter: device %p is a %s (type %02x)", static_cast<void*>(device), names[kind], unsigned(GET_DIDEVICE_TYPE(caps.dwDevType)));
     return found;
 }
 
-void FilterKeyboard(BYTE* state) {
+void MaskPanel(BYTE* state) {
     for(unsigned vk = 1; vk < 256; ++vk)
         if(BlocksKey(vk))
             for(BYTE dik : dikOf[vk])
@@ -140,10 +144,18 @@ void ScaleSteering(const Device& device, BYTE* data) {
 template<int Wide> HRESULT STDMETHODCALLTYPE HookGetState(IDirectInputDevice8A* self, DWORD size, LPVOID data) {
     const HRESULT result = realGetState[Wide](self, size, data);
     if(FAILED(result) || !data) return result;
-    if(size == 256 || size == sizeof(DIJOYSTATE) || size == sizeof(DIJOYSTATE2)) {
+    const bool joystick = size == sizeof(DIJOYSTATE) || size == sizeof(DIJOYSTATE2);
+    const bool mouse = (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) && GetConfig().appsEdge;
+    if(size == 256 || joystick || mouse) {
         if(Device* d = Find(self)) {
-            if(d->kind == Keyboard && size == 256) FilterKeyboard(static_cast<BYTE*>(data));
-            else if((d->kind == Controller || d->kind == XboxController) && size != 256) {
+            if(d->kind == Keyboard && size == 256) {
+                auto* state = static_cast<BYTE*>(data);
+                bindings::FilterState(state,MaskPanel);
+                if(apps::BlocksEscape()) state[DIK_ESCAPE] = 0;
+            } else if(d->kind == Mouse && mouse && apps::PointerOver()) {
+                constexpr auto wheel = offsetof(DIMOUSESTATE,lZ);
+                memset(static_cast<BYTE*>(data)+wheel,0,size-wheel);
+            } else if((d->kind == Controller || d->kind == XboxController) && joystick) {
                 ScaleSteering(*d, static_cast<BYTE*>(data));
                 FilterController(*d, static_cast<BYTE*>(data), size);
             }
@@ -152,18 +164,24 @@ template<int Wide> HRESULT STDMETHODCALLTYPE HookGetState(IDirectInputDevice8A* 
     return result;
 }
 
-// Buffered keyboard events of blocked keys are dropped (the array is compacted).
+// Compact the caller's buffer, preserving its stride, timestamps and sequence numbers.
 template<int Wide> HRESULT STDMETHODCALLTYPE HookGetData(IDirectInputDevice8A* self, DWORD objectSize, LPDIDEVICEOBJECTDATA events,
                                                          LPDWORD count, DWORD flags) {
     const HRESULT result = realGetData[Wide](self, objectSize, events, count, flags);
-    if(FAILED(result) || !events || !count || !*count || objectSize < sizeof(DIDEVICEOBJECTDATA_DX3) || (flags & DIGDD_PEEK)) return result;
+    if(FAILED(result) || !events || !count || !*count || objectSize < sizeof(DIDEVICEOBJECTDATA_DX3)) return result;
+    if((flags & DIGDD_PEEK) && !GetConfig().appsEdge) return result;
     Device* d = Find(self);
-    if(!d || d->kind != Keyboard) return result;
+    if(!d || (d->kind != Keyboard && !(d->kind == Mouse && apps::PointerOver()))) return result;
     auto* bytes = reinterpret_cast<BYTE*>(events);
     DWORD kept = 0;
     for(DWORD i = 0; i < *count; ++i) {
-        const auto* event = reinterpret_cast<const DIDEVICEOBJECTDATA*>(bytes + size_t(i) * objectSize);
-        if(BlockedDik(event->dwOfs)) continue;
+        auto* event = reinterpret_cast<DIDEVICEOBJECTDATA*>(bytes + size_t(i) * objectSize);
+        if(d->kind == Keyboard) {
+            const auto key = bindings::FilterEvent(event->dwOfs,(event->dwData & 128) != 0,
+                                                    (flags & DIGDD_PEEK) != 0,event->dwTimeStamp);
+            if(!key || BlockedDik(event->dwOfs) || (key == DIK_ESCAPE && apps::BlocksEscape())) continue;
+            event->dwOfs = key;
+        } else if(event->dwOfs == DIMOFS_Z || (event->dwOfs >= DIMOFS_BUTTON0 && event->dwOfs <= DIMOFS_BUTTON7)) continue;
         if(kept != i) memmove(bytes + size_t(kept) * objectSize, event, objectSize);
         ++kept;
     }
@@ -175,7 +193,7 @@ BOOL WINAPI HookKeyboardState(PBYTE state) {
     const BOOL result = realKeyboardState(state);
     if(result && state)
         for(unsigned vk = 1; vk < 256; ++vk)
-            if(BlocksKey(vk)) state[vk] = 0;
+            if(BlocksKey(vk) || bindings::BlocksKey(vk) || (vk == VK_ESCAPE && apps::BlocksEscape())) state[vk] = 0;
     return result;
 }
 
@@ -229,6 +247,7 @@ void InstallInputFilter() noexcept {
     const bool keys = keyboardState && Hook(keyboardState, reinterpret_cast<void*>(&HookKeyboardState), reinterpret_cast<void**>(&realKeyboardState));
     Log("input filter: %u DirectInput hooks (%s), GetKeyboardState %s", hooked,
         states[0] && states[0] == states[1] ? "ANSI and Unicode share them" : "ANSI and Unicode", keys ? "hooked" : "NOT hooked");
+    if(hooked) bindings::Start();
 }
 
 } // namespace rf1vr::panel

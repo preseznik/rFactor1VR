@@ -1,5 +1,10 @@
 #include "stereo.h"
+#include "apps.h"
+#include "seat_panel.h"
+#include "scene_lighting.h"
+#include "depth_effects.h"
 #include "depth_probe.h"
+#include "depth_scene.h"
 #include "filters.h"
 #include "neural.h"
 #include "vr_screen.h"
@@ -10,6 +15,9 @@
 #include <algorithm>
 #include <iterator>
 #include <vector>
+#include <wrl/client.h>
+
+using Microsoft::WRL::ComPtr;
 
 // Addresses are Steam 1.255's; the 2007 build's engine is the same code at other addresses (kSceneRender,
 // build::kGlobals), so the view offsets below hold for both.
@@ -90,8 +98,19 @@ int savedRadiusCount = 0;
 BYTE* shadowView{};              // main camera whose shadow pass is skipped in the second eye
 unsigned skippedShadowPasses = 0;
 BYTE* rearView{};                // the game's REARVIEW view during the eye pass, if enabled
+float rearProjection[16]{};      // current rear update only, cleared by AfterViewUpdate
 unsigned rearUpdates[2]{}, rearFrames = 0, skippedRearPasses = 0;
 unsigned stereoFrames = 0, adjustedUpdates = 0, adjustedProjections = 0;
+
+DepthScene eyeScenes[2];
+struct DesktopScene {
+    IDirect3DDevice9* device{};
+    ComPtr<IDirect3DSurface9> back, depth;
+    D3DSURFACE_DESC desc{};
+    DepthScene world;
+};
+DesktopScene* desktop{}; // only during the main desktop Scene::Render
+bool skyPass{};
 
 // Harness.
 IDirect3DSurface9* testEyes[2]{};
@@ -161,6 +180,8 @@ void RenderVrEyes(IDirect3DDevice9* device, void* scene, void* edx, int arg) {
     }
     for(int index = 0; index < 2; ++index) {
         eye = index;
+        rearProjection[0] = 0;
+        eyeScenes[index] = {};
         device->SetRenderTarget(0, vrEyes[index].target);
         device->SetDepthStencilSurface(vrEyes[index].depth);
         const bool skipRear = index == 1 && rearFlags && GetConfig().rearviewOnce;
@@ -170,7 +191,12 @@ void RenderVrEyes(IDirect3DDevice9* device, void* scene, void* edx, int arg) {
                 Log("stereo: second eye reuses the first eye's rear-view mirror (view %p, target %08x)", rearView,
                     *reinterpret_cast<const unsigned*>(rearView + 0x318));
         }
+        lighting::Begin(device, index);
         realSceneRender(scene, edx, arg);
+        lighting::End();
+        depth_effects::FinishRear(device, index, skipRear);
+        if(depth_effects::Enabled() && eyeScenes[index].Projection())
+            depth_effects::Camera(index,keptView == eyeScenes[index].camera ? keptMatrix : nullptr,baseMatrix);
         RestoreKeptView();
         if(skipRear) *rearFlags |= 8;
     }
@@ -243,24 +269,76 @@ void RenderTestEyes(IDirect3DDevice9* device, void* scene, void* edx, int arg) {
     if(++doubledFrames == 1) Log("stereo test: first doubled scene render");
 }
 
+// The depth bound on entry may belong to a gauge or mirror texture. Keep the one
+// paired with the back buffer at the world clear, even if the game later unbinds it.
+bool DesktopClear() {
+    DesktopScene& d = *desktop;
+    ComPtr<IDirect3DSurface9> target;
+    if(FAILED(d.device->GetRenderTarget(0, &target)) || target.Get() != d.back.Get()) return false;
+    D3DSURFACE_DESC desc{};
+    D3DVIEWPORT9 viewport{};
+    if(d.depth || FAILED(d.device->GetDepthStencilSurface(&d.depth)) || !d.depth ||
+       FAILED(d.depth->GetDesc(&desc)) || desc.Width != d.desc.Width || desc.Height != d.desc.Height ||
+       desc.MultiSampleType != d.desc.MultiSampleType || desc.MultiSampleQuality != d.desc.MultiSampleQuality ||
+       FAILED(d.device->GetViewport(&viewport)) || viewport.X || viewport.Y || viewport.Width != desc.Width ||
+       viewport.Height != desc.Height || viewport.MinZ != 0 || viewport.MaxZ != 1)
+        d.world.invalid = true;
+    return true;
+}
+
+void RenderDesktopWorld(IDirect3DDevice9* device, void* scene, void* edx, int arg) {
+    DesktopScene d{device};
+    if(SUCCEEDED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &d.back)) && SUCCEEDED(d.back->GetDesc(&d.desc))) {
+        backWidth = d.desc.Width;
+        backHeight = d.desc.Height;
+        desktop = &d;
+        rearProjection[0] = 0;
+        if(Effects().materials && Effects().sceneReflections && depth_effects::Enabled())
+            rearView = FindView(static_cast<const BYTE*>(scene) + 0x1AC, "REARVIEW");
+        lighting::Begin(device, -1);
+    }
+    realSceneRender(scene, edx, arg);
+    lighting::End();
+    depth_effects::FinishRear(device, 0, false);
+    rearView = nullptr;
+    desktop = nullptr;
+    const bool depth = depth_effects::Enabled() && d.depth && d.world.Projection();
+    if(depth) depth_effects::Camera(0,reinterpret_cast<const float*>(static_cast<const BYTE*>(d.world.camera)+0x174),
+                                    keptView && keptView == d.world.camera ? baseMatrix : nullptr);
+    RestoreKeptView();
+    if(!depth) return;
+    ComPtr<IDirect3DSurface9> saved;
+    const HRESULT hr = device->GetDepthStencilSurface(&saved);
+    if(FAILED(hr) && hr != D3DERR_NOTFOUND) return;
+    const bool bound = saved.Get() == d.depth.Get();
+    if(bound && FAILED(device->SetDepthStencilSurface(nullptr))) return;
+    depth_effects::Desktop(device, d.back.Get(), d.depth.Get(), d.world.Projection());
+    if(bound && FAILED(device->SetDepthStencilSurface(saved.Get()))) Log("depth: failed to restore desktop depth surface");
+}
+
 void __fastcall HookSceneRender(void* scene, void* edx, int arg) {
     IDirect3DDevice9* device = ObservedDevice();
-    if(eye >= 0 || !device || scene != *reinterpret_cast<void* const*>(globals->scene)) {
+    if(eye >= 0 || desktop || !device || scene != *reinterpret_cast<void* const*>(globals->scene)) {
         realSceneRender(scene, edx, arg);
         return;
     }
+    const bool cockpit = InCockpit();
+    if(cockpit && !GetConfig().stereoTest) filters::Update();
     LARGE_INTEGER start{}, end{};
     QueryPerformanceCounter(&start);
-    if(GetConfig().vr && InCockpit() && vr::GetStereoEyes(device, vrEyes)) {
+    if(GetConfig().vr && cockpit && vr::GetStereoEyes(device, vrEyes)) {
         RenderVrEyes(device, scene, edx, arg);
     } else if(GetConfig().stereoTest) {
         RenderTestEyes(device, scene, edx, arg);
     } else {
-        realSceneRender(scene, edx, arg);
+        if(cockpit && !GetConfig().vr && (depth_effects::Enabled() || lighting::Requested()))
+            RenderDesktopWorld(device, scene, edx, arg);
+        else realSceneRender(scene, edx, arg);
         // The game's next scene draws the HUD. Leave it and the monitor/menu untouched.
-        if(!GetConfig().vr && InCockpit()) {
+        if(!GetConfig().vr && cockpit) {
             if(neural::Enabled()) neural::Desktop(device);
             if(filters::Enabled()) filters::Desktop(device);
+            if(GetConfig().appsEdge) apps::BeginHud(device);
         }
     }
     QueryPerformanceCounter(&end);
@@ -338,10 +416,15 @@ bool AdjustsView(const BYTE* view, unsigned bits) {
 
 } // namespace
 
+bool Cockpit() noexcept { return globals && InCockpit(); }
+
 void Install() noexcept {
     const build::Site* site = ForBuild(kSceneRender);
     globals = ForBuild(build::kGlobals);
-    if(!site || (!GetConfig().stereoTest && !GetConfig().vr && !filters::Enabled() && !neural::Enabled())) return;
+    if(!site || (!GetConfig().stereoTest && !GetConfig().vr && !filters::Required() && !neural::Enabled() &&
+                 !depth_effects::Enabled() && !lighting::Requested())) return;
+    if(!GetConfig().vr && (lighting::Requested() || depth_effects::Enabled() ||
+                           (GetConfig().on12 && filters::CanSwitch()))) InstallViewWatch();
     const auto target = reinterpret_cast<void*>(site->at);
     MH_STATUS status = globals->scene && build::Matches(*site)
                            ? MH_CreateHook(target, reinterpret_cast<void*>(&HookSceneRender),
@@ -363,6 +446,19 @@ void BeforeViewUpdate(BYTE* view, unsigned bits) noexcept {
             *flags |= 0x40;
             shadowView = nullptr;
         }
+    }
+    if(desktop && GetConfig().appsEdge && (bits & 2) && IsMainCamera(view) && view != rearView) {
+        float seat[3];
+        panel::SeatMetres(seat);
+        if(!seat[0] && !seat[1] && !seat[2]) return;
+        auto matrix = reinterpret_cast<float*>(view + 0x174);
+        if(keptView == view && !memcmp(matrix, keptMatrix, sizeof keptMatrix)) return;
+        RestoreKeptView();
+        keptView = view;
+        memcpy(baseMatrix, matrix, sizeof baseMatrix);
+        for(int i = 0; i < 3; ++i) matrix[12+i] -= seat[i];
+        memcpy(keptMatrix, matrix, sizeof keptMatrix);
+        return;
     }
     if(!AdjustsView(view, bits)) return;
     auto matrix = reinterpret_cast<float*>(view + 0x174);
@@ -401,6 +497,16 @@ void BeforeViewUpdate(BYTE* view, unsigned bits) noexcept {
 }
 
 void AfterViewUpdate(BYTE* view, unsigned bits) noexcept {
+    // REARVIEW's 0x118 binds the target. The non-sky 0x106 restores the
+    // mirrored world projection before the track and cars are drawn.
+    if(rearView && view == rearView) {
+        if(bits == 0x106 && rearProjection[0] < 0 && (*reinterpret_cast<const unsigned*>(view) & 0x8808) == 8) {
+            const auto* extent = reinterpret_cast<const UINT*>(view + 0x7C);
+            depth_effects::ObserveRear(ObservedDevice(), extent[0], extent[1],
+                                       reinterpret_cast<const float*>(view + 0x174), rearProjection);
+        }
+        rearProjection[0] = 0;
+    }
     if(!savedView || savedView != view) return;
     if(++adjustedUpdates <= 2) { // camera position of each eye, from the rebuilt camera matrix
         const auto w = reinterpret_cast<const float*>(view + 0x24C);
@@ -413,7 +519,21 @@ void AfterViewUpdate(BYTE* view, unsigned bits) noexcept {
 }
 
 void AfterBuildProjection(BYTE* view, float* m) noexcept {
-    if(eye < 0 || !vrPass || !m || !IsMainCamera(view)) return;
+    if(rearView && view == rearView && m && Effects().materials && Effects().sceneReflections && depth_effects::Enabled()) {
+        // The game requests D3DCREATE_PUREDEVICE. Read the matrices already
+        // available in the camera hooks instead of querying GetTransform.
+        if(*reinterpret_cast<const unsigned*>(view) & 0x800) rearProjection[0] = 0;
+        else std::memcpy(rearProjection, m, sizeof rearProjection);
+        return;
+    }
+    if((!desktop && (eye < 0 || !vrPass)) || !m || !IsMainCamera(view)) return;
+    const bool sky = (*reinterpret_cast<const unsigned*>(view) & 0x800) != 0;
+    skyPass = sky;
+    const float zn = *reinterpret_cast<const float*>(view + 0x24), zf = *reinterpret_cast<const float*>(view + 0x28);
+    if(desktop) {
+        if(!sky) desktop->world.World(view, m, zn, zf, zn);
+        return;
+    }
     const vr::Eye& e = vrEyes[eye];
     if(++adjustedProjections <= 2)
         Log("stereo: eye %d projection, view %p flags %08x game m00 %.4f m11 %.4f m20 %.4f m21 %.4f m22 %.4f m32 %.4f", eye, view,
@@ -423,14 +543,41 @@ void AfterBuildProjection(BYTE* view, float* m) noexcept {
     m[8] = (e.tanLeft + e.tanRight) / (e.tanLeft - e.tanRight);
     m[9] = (e.tanUp + e.tanDown) / (e.tanDown - e.tanUp);
     // World pass (not the sky's 1..10000 with its flag 0x800 rewrite): nearer clip, same far.
-    const float zn = *reinterpret_cast<const float*>(view + 0x24), zf = *reinterpret_cast<const float*>(view + 0x28);
     const float n = GetConfig().nearClip;
-    if(!(*reinterpret_cast<const unsigned*>(view) & 0x800) && zn > n && zn < 0.5f && zf > zn) {
+    if(!sky && zn > n && zn < 0.5f && zf > zn) {
         m[10] = zf / (zf - n);
         m[14] = -n * zf / (zf - n);
         if(++nearProjections == 1) Log("stereo: near clip of the cockpit view %.3f -> %.3f m (far %.0f m)", zn, n, zf);
     }
-    depth_probe::Projection(eye, m, (*reinterpret_cast<const unsigned*>(view) & 0x800) != 0, zn, zf);
+    if(!sky && (depth_effects::Enabled() || lighting::activeDevice))
+        eyeScenes[eye].World(view, m, zn, zf, std::min(zn, n));
+    depth_probe::Projection(eye, m, sky, zn, zf);
+}
+
+const float* EyeProjection(int index) noexcept {
+    return index >= 0 && index < 2 ? eyeScenes[index].Projection() : nullptr;
+}
+
+bool WorldOrigin(float* origin) noexcept {
+    if(!desktop && (!vrPass || eye < 0)) return false;
+    const auto& world = desktop ? desktop->world : eyeScenes[eye];
+    return world.Projection() && CameraOrigin(reinterpret_cast<const float*>(
+        static_cast<const BYTE*>(world.camera) + 0x174),origin);
+}
+
+bool WorldTarget(IDirect3DDevice9* device) noexcept {
+    if(skyPass || (!desktop && (!vrPass || eye < 0))) return false;
+    const auto& world = desktop ? desktop->world : eyeScenes[eye];
+    if(!world.Projection()) return false;
+    const auto* target = desktop ? desktop->back.Get() : vrEyes[eye].target;
+    const auto* depth = desktop ? desktop->depth.Get() : vrEyes[eye].depth;
+    ComPtr<IDirect3DSurface9> rt, ds;
+    D3DVIEWPORT9 vp{};
+    return depth && SUCCEEDED(device->GetRenderTarget(0, &rt)) && (rt.Get() == target || hdr::IsLayer(rt.Get())) &&
+        SUCCEEDED(device->GetDepthStencilSurface(&ds)) && ds.Get() == depth &&
+        SUCCEEDED(device->GetViewport(&vp)) && !vp.X && !vp.Y && vp.MinZ == 0 && vp.MaxZ == 1 &&
+        vp.Width == (desktop ? backWidth : vrEyes[eye].width) &&
+        vp.Height == (desktop ? backHeight : vrEyes[eye].height);
 }
 
 IDirect3DSurface9* FilterRenderTarget(DWORD index, IDirect3DSurface9* surface) noexcept {
@@ -466,13 +613,24 @@ const D3DVIEWPORT9* FilterViewport(const D3DVIEWPORT9* viewport, D3DVIEWPORT9& s
     scratch.Y = DWORD(std::lround(double(viewport->Y) * e.height / backHeight));
     scratch.Width = (std::min)(DWORD(std::lround(double(viewport->Width) * e.width / backWidth)), e.width - scratch.X);
     scratch.Height = (std::min)(DWORD(std::lround(double(viewport->Height) * e.height / backHeight)), e.height - scratch.Y);
+    if(scratch.Width == e.width && scratch.Height == e.height && (scratch.MinZ != 0 || scratch.MaxZ != 1))
+        eyeScenes[eye].invalid = true;
     depth_probe::Viewport(eye, scratch);
     return &scratch;
 }
 
 // The world pass clears its viewport rectangle (back buffer coordinates); scaled like viewports.
 const D3DRECT* FilterClearRects(DWORD count, const D3DRECT* rects, D3DRECT (&scratch)[8], DWORD flags, float z) noexcept {
-    if(eye >= 0 && vrPass && targetIsEye && (flags & D3DCLEAR_ZBUFFER)) depth_probe::Clear(eye, count, z);
+    const bool eyeClear = eye >= 0 && vrPass && targetIsEye && (flags & D3DCLEAR_ZBUFFER);
+    if(eyeClear) depth_probe::Clear(eye, count, z);
+    if((eyeClear && (depth_effects::Enabled() || lighting::activeDevice)) ||
+       (desktop && (flags & D3DCLEAR_ZBUFFER) && DesktopClear())) {
+        DepthScene& scene = desktop ? desktop->world : eyeScenes[eye];
+        const bool full = !count || (count == 1 && rects && !rects[0].x1 && !rects[0].y1 &&
+                                     rects[0].x2 == LONG(backWidth) && rects[0].y2 == LONG(backHeight));
+        if(scene.cleared || z != 1 || !full) scene.invalid = true;
+        scene.cleared = true;
+    }
     if(eye < 0 || !vrPass || !targetIsEye || !rects || !count || !backWidth || !backHeight) return rects;
     if(count > std::size(scratch)) return nullptr; // clear the whole eye rather than a corner
     const vr::Eye& e = vrEyes[eye];
@@ -484,6 +642,7 @@ const D3DRECT* FilterClearRects(DWORD count, const D3DRECT* rects, D3DRECT (&scr
 }
 
 void OnReset() noexcept {
+    eyeScenes[0] = eyeScenes[1] = {};
     for(auto*& surface : testEyes)
         if(surface) { surface->Release(); surface = nullptr; }
     backWidth = backHeight = 0;

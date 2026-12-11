@@ -66,7 +66,57 @@ internal sealed class FilterGrade
                         pixels[index++] = 255;
                     }
         }
+        // Alpha is unused by the RGB lookup. Pack the 128x128 mask into the first 16 rows.
+        if (preset.Day.Dirt > 0 || preset.Night.Dirt > 0)
+        {
+            var dirt = DecodeDirt(preset.DirtMap);
+            for (int i = 0; i < dirt.Length; i++) pixels[4*i+3] = dirt[i];
+        }
         return pixels;
+    }
+
+    internal static string ReadDirt(string path)
+    {
+        using var file = File.OpenRead(path);
+        if (file.Length > 16*1024*1024) throw new IOException("Choose a lens mask smaller than 16 MB.");
+        try
+        {
+            using var image = Image.FromStream(file);
+            if ((long)image.Width*image.Height > 32_000_000) throw new IOException("Choose a smaller lens mask.");
+            using var small = new Bitmap(image, 128, 128);
+            var mask = new byte[128*128];
+            for (int i = 0; i < mask.Length; ++i)
+            {
+                var c = small.GetPixel(i%128, i/128);
+                mask[i] = (byte)((54*c.R + 183*c.G + 19*c.B)*c.A/(255*256));
+            }
+            return Convert.ToBase64String(mask);
+        }
+        catch (Exception e) when (e is ArgumentException or OutOfMemoryException)
+        { throw new IOException("Choose a valid lens mask image.", e); }
+    }
+
+    internal static byte[] DecodeDirt(string? value)
+    {
+        var mask = new byte[128*128];
+        if (value != null)
+        {
+            if (!Convert.TryFromBase64String(value, mask, out int used) || used != mask.Length)
+                throw new IOException("Invalid embedded lens mask.");
+            return mask;
+        }
+        var random = new Random(721);
+        for (int i = 0; i < 320; i++)
+        {
+            int cx = random.Next(128), cy = random.Next(128), r = random.Next(1, 5);
+            for (int y = Math.Max(0,cy-r); y <= Math.Min(127,cy+r); ++y)
+                for (int x = Math.Max(0,cx-r); x <= Math.Min(127,cx+r); ++x)
+                {
+                    float w = 1f - ((x-cx)*(x-cx)+(y-cy)*(y-cy))/(float)(r*r);
+                    mask[y*128+x] = Math.Max(mask[y*128+x], Byte(w*.65f));
+                }
+        }
+        return mask;
     }
 
     private static byte Byte(float v) => (byte)(Math.Clamp(v,0,1)*255 + .5f);

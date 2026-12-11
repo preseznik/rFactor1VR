@@ -12,7 +12,7 @@
     <AssemblyName>rFactor1VR</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\logo.ico</ApplicationIcon>
-    <Version>0.1.17</Version>
+    <Version>0.1.18</Version>
     <ReleaseChannel Condition="'$(ReleaseChannel)' == ''">Experimental</ReleaseChannel>
     <BuildUtc Condition="'$(BuildUtc)' == ''">Development build</BuildUtc>
     <BuildRevision Condition="'$(BuildRevision)' == ''">local</BuildRevision>

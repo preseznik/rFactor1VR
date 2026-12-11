@@ -1,4 +1,5 @@
 #include "seat_panel.h"
+#include "live_bindings.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -36,7 +37,7 @@ constexpr int seatLimit = 50, hudDistanceMin = 40, hudDistanceMax = 400, hudDrop
               hudWidthMax = 400, hudRightLimit = 100, widthStep = 5;
 
 // Render thread only, except the blocking flags below.
-bool configured{}, open{}, hudPage{}, sideways{}, padSeen{}, seatTouched{}, hudTouched{};
+bool configured{}, open{}, hudPage{}, sideways{}, padSeen{}, seatTouched{}, hudTouched{}, appEditing{};
 Placement initial{}, live{}, before{}, saved{};
 unsigned version = 1;
 unsigned held{};                        // actions held at the last poll (all inputs)
@@ -177,7 +178,7 @@ void Act(int action, bool repeat) {
 }
 
 // ---- inputs ----
-bool KeyDown(unsigned vk) { return vk && (GetAsyncKeyState(int(vk)) & 0x8000) != 0; }
+bool KeyDown(unsigned vk) { return vk && !bindings::BlocksKey(vk) && (GetAsyncKeyState(int(vk)) & 0x8000) != 0; }
 
 bool GameInFront() {
     DWORD process = 0;
@@ -278,7 +279,28 @@ void UpdateBlocking(bool cockpit) {
 
 } // namespace
 
+Placement Current() noexcept { Configure(); return live; }
+
+void BeginEdit() noexcept {
+    Configure();
+    if(open) return;
+    appEditing = true;
+    Act(Open, false);
+}
+
+void Edit(bool hud, Action action) noexcept {
+    if(!appEditing) return;
+    hudPage = hud;
+    Act(action, false);
+}
+
+void EndEdit(bool save) noexcept {
+    if(appEditing) Act(save ? Save : Cancel, false);
+    appEditing = false;
+}
+
 void Poll(bool cockpit) noexcept {
+    if(appEditing || bindings::Capturing()) return;
     Configure();
     const ULONGLONG now = GetTickCount64();
     if(open && !cockpit) {
@@ -316,7 +338,7 @@ void Poll(bool cockpit) noexcept {
 }
 
 bool Shown(View& view) noexcept {
-    if(!open) return false;
+    if(!open || appEditing) return false;
     const Config& c = GetConfig();
     view.version = version;
     view.hudPage = hudPage;
