@@ -44,9 +44,13 @@ internal sealed partial class MainForm
         EnableContentCheckButtons();
     }
 
-    private async Task CheckContent()
+    // Opening the tab starts a scan. A second caller must await that same result.
+    private Task contentScan = Task.CompletedTask;
+    private Task CheckContent() => checkingContent ? contentScan : contentScan = RunContentCheck();
+
+    private async Task RunContentCheck()
     {
-        if (content is not { } checking || checkingContent) return;
+        if (content is not { } checking) return;
         var version = contentVersion;
         var run = ++checkVersion;
         checkingContent = true;
@@ -56,7 +60,7 @@ internal sealed partial class MainForm
         string? failure = null;
         try { problems = await Task.Run(() => checking.CheckContent()); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { failure = error.Message; }
-        finally { checkingContent = false; }
+        finally { if (run == checkVersion) checkingContent = false; }
         if (WindowClosing || run != checkVersion) return;
         if (version != contentVersion) { contentSummary.Text = "The content changed while it was checked: open the tab again, or Check again."; EnableContentCheckButtons(); return; }
         checkedVersion = version;

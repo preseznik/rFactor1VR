@@ -47,6 +47,7 @@ internal static class SelfTests
             // A window exception fails the test.
             Application.ThreadException += (_, e) => { ++failures; Console.Error.WriteLine("FAIL (window): " + e.Exception); };
             FilterTests.Run(output, (condition, detail) => Check(condition, detail));
+            OpenRFactorTests.Run(output, (condition, detail) => Check(condition, detail));
             LiveBindingsTests.Run(output, (condition, detail) => Check(condition, detail));
             DepthTests.Run(output, (condition, detail) => Check(condition, detail));
             NeuralTests.Run(output, (condition, detail) => Check(condition, detail));

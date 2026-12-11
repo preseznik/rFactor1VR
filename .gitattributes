@@ -1,0 +1,2 @@
+# Keep the upstream patch portable. Blank context lines start with one space.
+openrfactor/integration.patch text eol=lf whitespace=-blank-at-eol

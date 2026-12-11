@@ -79,6 +79,11 @@ internal sealed partial class MainForm : LauncherForm
     private readonly TextBox logText = new() { Name = "LogText", Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Height = 320, Font = new Font(FontFamily.GenericMonospace, 9) };
 
     // Footer
+    private readonly ComboBox engine = Combo("Engine");
+    private TabPage[]? originalTabs, openTabs;
+    private Modern.OpenRFactorPages? openPages;
+    private bool OpenSelected => engine.SelectedIndex == 1;
+
     private readonly Button launchDesktop = Button("Launch", "Launch");
     private readonly Button launchVr = Button("Launch VR", "LaunchVR");
     private readonly Button save = Button("Save settings", "SaveSettings");
@@ -167,9 +172,9 @@ internal sealed partial class MainForm : LauncherForm
 
         launchDesktop.Click += (_, _) => Launch(false);
         launchVr.Click += (_, _) => Launch(true);
-        save.Click += (_, _) => { if (SaveChoices()) notice.Text = "Settings saved."; };
+        save.Click += (_, _) => { if (OpenSelected) openPages!.Save(); else if (SaveChoices()) notice.Text = "Settings saved."; };
         restore.Click += (_, _) => RestoreFiles();
-        openLogs.Click += (_, _) => OpenFolder(Installations.LogDirectory);
+        openLogs.Click += (_, _) => { if (OpenSelected) openPages!.OpenData(); else OpenFolder(Installations.LogDirectory); };
         endSession.Click += async (_, _) =>
         {
             if (previewBatch is not null) { StopPreviewBatch(); return; }
@@ -534,6 +539,7 @@ internal sealed partial class MainForm : LauncherForm
     // rFactor runs (it reads the same files) or the content is being read anyway. Refresh and F5 always.
     private async void RescanContent(bool asked)
     {
+        if (OpenSelected) return;
         if (IsDisposed || SelfTesting && !asked || SelectedInstall() is not { } game || content is not { } before) return;
         if (contentChecking || !asked && (supervisor is { HasExited: false } || DateTime.UtcNow - contentCheckedAt < TimeSpan.FromSeconds(5))) return;
         contentChecking = true;
@@ -675,6 +681,7 @@ internal sealed partial class MainForm : LauncherForm
     // ---- launch ----
     private void Launch(bool vr)
     {
+        if (OpenSelected) { _ = openPages!.Launch(vr); return; }
         if (SelectedInstall() is not { } game || content is null || Selected(profile) is not { } profileName) return;
         if (!SaveChoices()) return;
         try
@@ -734,10 +741,50 @@ internal sealed partial class MainForm : LauncherForm
         EnableActions();
     }
 
+    private void SwitchEngine(bool useOpen)
+    {
+        if (useOpen && openPages is null)
+        {
+            openPages = new(this, SelectedInstall());
+            openPages.ReturnToOriginal += () => engine.SelectedIndex = 0;
+            openPages.Changed += EnableActions;
+        }
+        originalTabs ??= Tabs.TabPages.Cast<TabPage>().ToArray();
+        if (useOpen && openTabs == null)
+        {
+            openTabs = openPages!.Pages.Select(item =>
+            {
+                var tab = new TabPage(item.Key) { Name = "Open" + item.Key + "Page" };
+                item.Value.Resources.MergedDictionaries.Add(new Modern.Theme());
+                tab.Controls.Add(new System.Windows.Forms.Integration.ElementHost { Dock = DockStyle.Fill, Child = item.Value });
+                return tab;
+            }).ToArray();
+        }
+        restore.Visible = !useOpen;
+        Tabs.SuspendLayout();
+        Tabs.TabPages.Clear();
+        Tabs.TabPages.AddRange(useOpen ? openTabs! : originalTabs);
+        Tabs.SelectedIndex = 0;
+        Tabs.ResumeLayout();
+        notice.Text = "";
+        EnableActions();
+    }
+
     private void EnableActions()
     {
         if (WindowClosing) return;
         var running = supervisor is not null || findingPreviews || previewBatch is not null;
+        engine.Enabled = !running;
+        if (OpenSelected && openPages is { } open)
+        {
+            launchDesktop.Enabled = !running && open.Ready;
+            launchVr.Enabled = !running && open.VrReady;
+            save.Enabled = open.CanSave;
+            restore.Enabled = refreshContent.Enabled = false;
+            notice.Text = open.Message;
+            return;
+        }
+        save.Enabled = true;
         var game = SelectedInstall();
         var ready = !running && game is not null && content is not null && profile.SelectedItem is not null && mod.SelectedItem is not null &&
                     car.SelectedItem is not null && track.SelectedItem is not null;
@@ -884,6 +931,7 @@ internal sealed partial class MainForm : LauncherForm
     private void RestoreWindow()
     {
         window = LauncherSettings.LoadWindow();
+        if (window.OpenEngine) engine.SelectedIndex = 1;
         var work = Screen.FromControl(this).WorkingArea;
         MinimumSize = new Size(Math.Min(LauncherAppearance.Px(this, 560), work.Width), Math.Min(LauncherAppearance.Px(this, 540), work.Height));
         var available = new Size(work.Width - (Width - ClientSize.Width), work.Height - (Height - ClientSize.Height));
@@ -898,6 +946,7 @@ internal sealed partial class MainForm : LauncherForm
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (e.CloseReason == CloseReason.UserClosing && openPages?.Busy == true) { e.Cancel = true; notice.Text = "Wait for Open-rFactor to close first."; return; }
         if (e.CloseReason == CloseReason.UserClosing && previewBatch is not null)
         {
             e.Cancel = true;
@@ -909,7 +958,7 @@ internal sealed partial class MainForm : LauncherForm
         {
             var maximized = WindowState == FormWindowState.Maximized;
             var size = maximized || WindowState == FormWindowState.Minimized ? RestoreBounds.Size - (Size - ClientSize) : ClientSize;
-            window = LauncherWindow.FromClientSize(size, DeviceDpi) with { Maximized = maximized, CollapsedSections = window.CollapsedSections };
+            window = LauncherWindow.FromClientSize(size, DeviceDpi) with { Maximized = maximized, CollapsedSections = window.CollapsedSections, OpenEngine = OpenSelected };
             try { LauncherSettings.SaveWindow(window); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
         // A running session's supervisor carries on and restores the files when rFactor closes.
@@ -920,6 +969,8 @@ internal sealed partial class MainForm : LauncherForm
     {
         // From here on, the handlers that tearing down the lists sets off fill nothing again.
         if (disposing) closingWindow = true;
+        if (disposing && originalTabs != null)
+            foreach (var tab in (OpenSelected ? originalTabs : openTabs!)) tab.Dispose();
         if (disposing) { sessionTimer.Dispose(); supervisor?.Dispose(); tips.Dispose(); drivePreviewMenu?.Dispose(); playerRowFont?.Dispose(); differsFont?.Dispose(); }
         base.Dispose(disposing);
     }

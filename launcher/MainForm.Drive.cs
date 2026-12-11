@@ -19,6 +19,10 @@ internal sealed partial class MainForm
     private void BuildDrivePage()
     {
         var page = Page(Tabs, "Drive");
+        engine.Items.AddRange([Modern.OpenRFactorPages.Original, Modern.OpenRFactorPages.Vulkan]);
+        engine.SelectedIndex = 0;
+        engine.SelectedIndexChanged += (_, _) => SwitchEngine(engine.SelectedIndex == 1);
+        Field(page, "Engine", engine);
         foreach (var selector in new[] { car, track, mod, profile, install })
         {
             selector.Tag = "drive-selection";

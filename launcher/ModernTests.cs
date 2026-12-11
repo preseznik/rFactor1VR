@@ -105,6 +105,20 @@ internal static class ModernTests
                 check(window.FindForTest<FrameworkElement>(name) is not null, $"the control {name} is there under its Classic name");
             check(window.FindForTest<Button>("LaunchVR") is { IsEnabled: false }, "without an install nothing can be launched");
 
+            window.ShowPage("Drive");
+            var engine = window.FindForTest<ComboBox>("Engine")!;
+            engine.SelectedIndex = 1;
+            check(window.PageKeys.SequenceEqual(["Drive", "Video", "VR"]) &&
+                  window.FindForTest<Modern.ValueSlider>("OpenClock") != null, "Open-rFactor uses the main window and time slider");
+            foreach (var page in window.PageKeys.ToArray())
+            {
+                window.ShowPage(page);
+                Pump(() => false, 50);
+                Render(window, Path.Combine(shots, "Open-" + page + ".png"));
+            }
+            window.ShowPage("Drive");
+            window.FindForTest<ComboBox>("Engine")!.SelectedIndex = 0;
+            check(window.PageKeys.SequenceEqual(Pages) && engine.SelectedIndex == 0, "Switching back restores all rFactor pages");
             var recording = window.SectionHeadings.Single(h => h.Title == "Recording");
             recording.Collapsed = true;
             check(window.WindowPreferences.Collapsed().Contains("Recording"), "a collapsed section is remembered");

@@ -26,10 +26,10 @@ internal sealed class LauncherFooter : Panel
             foreach (var button in Controls.OfType<Button>()) button.Size = button.GetPreferredSize(Size.Empty);
             var row = Controls.OfType<Button>().Max(b => b.Height);
             var ending = end is { Visible: true } ? end.Width + gap : 0;
-            var compact = Width < launch.Width + vr.Width + ending + save.Width + recover.Width + logs.Width + gap * 5;
+            var compact = Width < launch.Width + vr.Width + ending + save.Width + (recover.Visible ? recover.Width + gap : 0) + logs.Width + gap * 4;
             save.Location = Point.Empty;
             recover.Location = new Point(save.Right + gap, 0);
-            logs.Location = new Point(recover.Right + gap, 0);
+            logs.Location = new Point((recover.Visible ? recover.Right : save.Right) + gap, 0);
             var launchRow = compact ? row + gap : 0;
             vr.Location = new Point(Width - vr.Width, launchRow);
             launch.Location = new Point(vr.Left - gap - launch.Width, launchRow);

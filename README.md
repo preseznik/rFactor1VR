@@ -36,6 +36,35 @@ You need:
 The portable ZIP works the same way: extract it into your rFactor folder and run
 `rFactor1VR\rFactor1VR.exe`.
 
+### Open-rFactor · Vulkan and experimental OpenXR
+
+In either launcher interface, open **Drive → Engine** and select **Open-rFactor · Vulkan 64-bit**.
+The main window keeps the same **Launch** and **Launch VR** buttons. Select **rFactor · Direct3D 9**
+to bring back the original engine's pages. The launcher remembers your choice.
+
+1. Select your rFactor data under **Installation** on Drive. The launcher detects the included
+   `rfpc/rfpc.exe`. This [modified engine build](openrfactor/README.md) adds Quick Drive and native
+   OpenXR to [Open-rFactor, by retromodding90](https://github.com/retromodding90/Open-rFactor).
+   Stock 0.8.0 supports the desktop main menu with original game data.
+2. Choose **Read content**. The first scan copies UserData into the launcher's separate data folder.
+   If you have no profile, launch **Main menu**, create one and scan again.
+3. Choose **Practice** or **Race**, a profile, series, car and layout. Set time and weather on Drive.
+   Enable **Include loose mods** and scan again for content outside `Mods`.
+4. Choose graphics, filters and **Desktop mirrors** on **Video**. On **VR**, choose the per-eye
+   resolution, **VR mirrors** and whether to **Show driving HUD**. Adjust the panel width, distance
+   and height in centimetres.
+   For **Launch VR**, connect your headset and start its Windows OpenXR runtime first.
+   **Ctrl+Delete** recenters the seated view. **Open logs** opens the engine's isolated run directory.
+
+By default, desktop uses the car’s cockpit mirrors. VR also shows a centre virtual mirror above the
+driving instruments. The VR panel stays in front of the seat as you turn your head. You can keep the
+virtual mirrors visible with the HUD hidden, choose side mirrors, or turn mirrors off. **Use player
+profile** restores the engine’s mirror settings. These choices leave the original player file unchanged.
+Older Open-rFactor builds need the updated engine for these controls. The original renderer’s apps and
+DLSS integration remain specific to rFactor.
+
+### Classic Quick Drive
+
 Use **Browse** on either preview card to search by name or filename. The cards use artwork from
 your installed content when available. Use the card’s **⋯** menu to import a local image or restore
 the installed artwork. Use **Capture car preview** on Quick drive or **Generate preview** in a
@@ -544,8 +573,10 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.0` builds both from committed source and writes the installer
-(Inno Setup 7), the portable ZIP and `SHA256SUMS.txt` to `artifacts/packages`.
+`tools/package.ps1 -Version 0.1.20` builds the launcher and both engines from committed source.
+It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
+`SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
+list the additional toolchain requirements.
 
 ## Third-party software
 

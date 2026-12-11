@@ -83,6 +83,11 @@ internal sealed partial class ModernWindow : Window
     private readonly TextBox logText = new TextBox { Height = 380, TextWrapping = TextWrapping.NoWrap }.Named("LogText");
 
     // Footer and title bar
+    private readonly ComboBox engine = Ui.Combo("Engine");
+    private PageInfo[]? originalPages;
+    private OpenRFactorPages? openPages;
+    private bool OpenSelected => engine.SelectedIndex == 1;
+
     private readonly TextButton launchDesktop = Ui.Button("Launch", "Launch");
     private readonly TextButton launchVr = Ui.Button("Launch VR", "LaunchVR");
     private readonly TextButton save = Ui.Button("Save settings", "SaveSettings");
@@ -196,9 +201,9 @@ internal sealed partial class ModernWindow : Window
         endSession.Visibility = Visibility.Collapsed;
         launchDesktop.Click += (_, _) => Launch(false);
         launchVr.Click += (_, _) => Launch(true);
-        save.Click += (_, _) => { if (SaveChoices()) notice.Text = "Settings saved."; };
+        save.Click += (_, _) => { if (OpenSelected) openPages!.Save(); else if (SaveChoices()) notice.Text = "Settings saved."; };
         restore.Click += (_, _) => RestoreFiles();
-        openLogs.Click += (_, _) => OpenFolder(Installations.LogDirectory);
+        openLogs.Click += (_, _) => { if (OpenSelected) openPages!.OpenData(); else OpenFolder(Installations.LogDirectory); };
         endSession.Click += async (_, _) =>
         {
             if (previewBatch is not null) { StopPreviewBatch(); return; }
@@ -228,6 +233,7 @@ internal sealed partial class ModernWindow : Window
         ShowPage("Drive");
         LoadChoices();
         RestoreWindow();
+        if (windowPrefs.OpenEngine) engine.SelectedIndex = 1;
     }
 
     private static void AutomationPropertiesName(FrameworkElement element, string name) => System.Windows.Automation.AutomationProperties.SetName(element, name);
@@ -417,7 +423,7 @@ internal sealed partial class ModernWindow : Window
         if (currentPage == page.Key) return;
         currentPage = page.Key;
         pageHost.Content = page.Element;
-        PageShown?.Invoke(page.Key);
+        if (!OpenSelected) PageShown?.Invoke(page.Key);
     }
 
     // A collapsible section heading on a page; collapsed titles are remembered (launcher-window.json).
@@ -823,6 +829,7 @@ internal sealed partial class ModernWindow : Window
     // rFactor runs (it reads the same files) or the content is being read anyway. Refresh and F5 always.
     private async void RescanContent(bool asked)
     {
+        if (OpenSelected) return;
         if (closed || SelfTesting && !asked || SelectedInstall() is not { } game || content is not { } before) return;
         if (contentChecking || !asked && (supervisor is not null || DateTime.UtcNow - contentCheckedAt < TimeSpan.FromSeconds(5))) return;
         contentChecking = true;
@@ -965,6 +972,7 @@ internal sealed partial class ModernWindow : Window
     // ---- launch ----
     private void Launch(bool vr)
     {
+        if (OpenSelected) { _ = openPages!.Launch(vr); return; }
         if (SelectedInstall() is not { } game || content is null || Ui.Selected(profile) is not { } profileName) return;
         if (!SaveChoices()) return;
         try
@@ -1024,10 +1032,44 @@ internal sealed partial class ModernWindow : Window
         EnableActions();
     }
 
+    private void SwitchEngine(bool useOpen)
+    {
+        if (useOpen && openPages is null)
+        {
+            openPages = new(Owner32, SelectedInstall());
+            openPages.ReturnToOriginal += () => engine.SelectedIndex = 0;
+            openPages.Changed += EnableActions;
+        }
+        originalPages ??= pages.ToArray();
+        pages.Clear();
+        if (useOpen)
+            foreach (var (key, element) in openPages!.Pages)
+                AddPage(key, key == "Drive" ? "Drive" : "Settings", key == "Drive" ? "Quick drive" : key, element);
+        else pages.AddRange(originalPages);
+        foreach (var (group, button) in groupButtons) Ui.Shown(button, pages.Any(p => p.Group == group));
+        foreach (var control in new FrameworkElement[] { state, refreshContent, restore }) Ui.Shown(control, !useOpen);
+        currentGroup = currentPage = "";
+        lastPageOfGroup.Clear();
+        ShowPage("Drive");
+        notice.Text = "";
+        EnableActions();
+    }
+
     private void EnableActions()
     {
         if (closing) return;
         var running = supervisor is not null || findingPreviews || previewBatch is not null;
+        engine.IsEnabled = !running;
+        if (OpenSelected && openPages is { } open)
+        {
+            launchDesktop.IsEnabled = !running && open.Ready;
+            launchVr.IsEnabled = !running && open.VrReady;
+            save.IsEnabled = open.CanSave;
+            restore.IsEnabled = refreshContent.IsEnabled = false;
+            notice.Text = open.Message;
+            return;
+        }
+        save.IsEnabled = true;
         var game = SelectedInstall();
         var ready = !running && game is not null && content is not null && profile.SelectedItem is not null && mod.SelectedItem is not null &&
                     car.SelectedItem is not null && track.SelectedItem is not null;
@@ -1174,6 +1216,7 @@ internal sealed partial class ModernWindow : Window
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        if (openPages?.Busy == true) { e.Cancel = true; notice.Text = "Wait for Open-rFactor to close first."; return; }
         if (previewBatch is not null)
         {
             e.Cancel = true;
@@ -1188,7 +1231,7 @@ internal sealed partial class ModernWindow : Window
             var size = maximized || WindowState == WindowState.Minimized ? RestoreBounds.Size : new Size(ActualWidth, ActualHeight);
             if (size.Width > 0 && size.Height > 0)
             {
-                windowPrefs = new LauncherWindow((int)Math.Round(size.Width), (int)Math.Round(size.Height)) with { Maximized = maximized, CollapsedSections = windowPrefs.CollapsedSections };
+                windowPrefs = new LauncherWindow((int)Math.Round(size.Width), (int)Math.Round(size.Height)) with { Maximized = maximized, CollapsedSections = windowPrefs.CollapsedSections, OpenEngine = OpenSelected };
                 try { LauncherSettings.SaveWindow(windowPrefs); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
         }

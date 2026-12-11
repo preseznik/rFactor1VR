@@ -31,6 +31,10 @@ internal sealed partial class ModernWindow
     private void BuildDrivePage()
     {
         var page = Page("Drive", "Drive", "Quick drive", 1400);
+        engine.ItemsSource = new[] { OpenRFactorPages.Original, OpenRFactorPages.Vulkan };
+        engine.SelectedIndex = 0;
+        engine.SelectionChanged += (_, _) => SwitchEngine(engine.SelectedIndex == 1);
+        Field(page, "Engine", engine);
         driveCarCard = new DriveCard("Car", car, isTrack: false, keepTop: true);
         driveTrackCard = new DriveCard("Track", track, isTrack: true);
         captureCar = driveCarCard.CaptureButton;

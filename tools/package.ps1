@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-Builds an rFactor 1 VR release package: installer, portable ZIP and SHA256SUMS.txt.
+Builds the installer, portable ZIP, Open-rFactor source ZIP and SHA256SUMS.txt.
 
 .DESCRIPTION
 Builds the 32-bit renderer (d3d9.dll) in Release from source, publishes the launcher with its
 version, channel, build time and source revision stamped, and stages them as rFactor1VR\ with the
 README, CHANGELOG, third-party licenses and a package.json of SHA-256 hashes. It then writes
-rFactor1VR-<version>.zip, rFactor1VR-<version>-Setup.exe (Inno Setup 7) and SHA256SUMS.txt to
+rFactor1VR-<version>.zip, rFactor1VR-<version>-Setup.exe (Inno Setup 7), the engine source ZIP and SHA256SUMS.txt to
 artifacts\packages\<version>-<time>.
 
 The source must be committed: a package records its commit. -AllowDirty packages uncommitted
@@ -85,7 +85,10 @@ foreach ($required in @((Join-Path $openXr 'LICENSE'), (Join-Path $minHook 'LICE
 
 # Launcher, stamped for Help / About. Its renderer\d3d9.dll content item points at the Release build.
 $publish = Join-Path $build 'launcher'
-if (Test-Path -LiteralPath $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
+if (Test-Path -LiteralPath $publish) {
+    if ((Resolve-Path -LiteralPath $publish).Path -ne (Join-Path $root 'build\package\launcher')) { throw 'Unexpected publish directory.' }
+    Remove-Item -LiteralPath $publish -Recurse -Force
+}
 Invoke-Checked 'Launcher publish' {
     dotnet publish (Join-Path $root 'launcher\rFactor1VR.csproj') -c Release -o $publish --nologo -v q `
         "-p:Version=$Version" "-p:ReleaseChannel=$Channel" "-p:BuildUtc=$builtUtc" "-p:BuildRevision=$revision" "-p:NativeBin=$native\bin" "-p:InputBin=$native-input\bin"
@@ -101,6 +104,10 @@ Get-ChildItem -LiteralPath (Join-Path $openXr 'LICENSES') -File | Copy-Item -Des
 Copy-Item -LiteralPath (Join-Path $minHook 'LICENSE.txt') -Destination "$stage\licenses\MinHook\LICENSE.txt"
 Copy-Item -LiteralPath (Join-Path $root 'installer\licenses\SharpCompress-LICENSE.txt') -Destination "$stage\licenses\SharpCompress\LICENSE.txt"
 Copy-Item -LiteralPath (Join-Path $root 'installer\licenses\WebView2-LICENSE.txt') -Destination "$stage\licenses\WebView2\LICENSE.txt"
+
+$engineSource = Join-Path $output "rFactor1VR-$Version-Open-rFactor-source.zip"
+Invoke-Checked 'Open-rFactor Vulkan and OpenXR build' { pwsh -NoProfile -File (Join-Path $root 'tools\build-openrfactor.ps1') }
+Invoke-Checked 'Open-rFactor runtime and corresponding source' { python (Join-Path $root 'openrfactor\package.py') $stage $engineSource }
 
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $files = [ordered]@{}
@@ -127,7 +134,7 @@ Invoke-Checked 'Installer compilation' { & $InnoCompiler /Q "/DStage=$stage" "/D
 $setup = Join-Path $output "rFactor1VR-$Version-Setup.exe"
 if (-not (Test-Path -LiteralPath $setup)) { throw "The installer was not written: $setup" }
 # LF line endings: `sha256sum -c` reads a CR as part of the file name.
-$sums = Get-Item -LiteralPath $setup, $zip | ForEach-Object {
+$sums = Get-Item -LiteralPath $setup, $zip, $engineSource | ForEach-Object {
     (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name + "`n"
 }
 [IO.File]::WriteAllText((Join-Path $output 'SHA256SUMS.txt'), -join $sums, [Text.Encoding]::ASCII)
@@ -135,4 +142,5 @@ $sums = Get-Item -LiteralPath $setup, $zip | ForEach-Object {
 if ($dirty) { Write-Warning "Test package from uncommitted changes ($revision). Do not publish it." }
 Write-Output "Installer: $setup"
 Write-Output "Portable ZIP: $zip"
+Write-Output "Open-rFactor source: $engineSource"
 Write-Output "Checksums: $(Join-Path $output 'SHA256SUMS.txt')"

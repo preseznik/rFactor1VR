@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.20 (Experimental)
+
+- Choose **Open-rFactor · Vulkan 64-bit** in **Drive → Engine** to play on a monitor or in VR. The installer and portable ZIP include the engine. It uses your existing rFactor installation and keeps its profiles and settings in a separate folder.
+- Start practice or a race from the launcher. Choose your series, car, track, time and weather, then tune the Vulkan graphics and supported filter settings on **Video**.
+- Drive in stereo with head tracking through your headset’s 64-bit OpenXR runtime. Adjust the driving HUD’s width, distance and height, and press **Ctrl+Delete** to recenter. Headset testing is still in progress.
+- Choose cockpit mirrors separately for desktop and VR, even when your player profile has rearview disabled. Add a centre virtual mirror, side mirrors or all three. In VR you can keep the virtual mirrors visible with the HUD hidden.
+
+Built on [Open-rFactor, by retromodding90](https://github.com/retromodding90/Open-rFactor).
+
 ## 0.1.19 (Experimental)
 
 **Filters and lighting**

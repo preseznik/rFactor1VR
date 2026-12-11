@@ -1,0 +1,946 @@
+diff --git a/game/apps.c b/game/apps.c
+index 319f81e..8271ae3 100644
+--- a/game/apps.c
++++ b/game/apps.c
+@@ -8086,6 +8086,23 @@ int apps_test_series(const char *file) {
+     return 1;
+ }
+ 
++/* The desktop launcher sends exact catalog paths, never a partial label. */
++int apps_launch_pick(const char *vehicle, const char *track) {
++    char path[PATH_CAP * 3];
++    int i;
++    if (!g_cat) return 0;
++    for (i = 0; i < g_cat->visible_count; ++i) {
++        const char *car = g_cat->vehicles[g_cat->visible[i]].path;
++        if (!strcmp(path_to_system(car, path, sizeof(path)), vehicle) && content_select_vehicle(g_cat, car)) break;
++    }
++    if (i == g_cat->visible_count) return 0;
++    for (i = 0; i < g_cat->visible_track_count; ++i) {
++        const char *layout = g_cat->tracks[g_cat->visible_tracks[i]].path;
++        if (!strcmp(path_to_system(layout, path, sizeof(path)), track)) return apps_pick_track_at(i);
++    }
++    return 0;
++}
++
+ int apps_test_vehicle(const char *file) {
+     const CatalogItem *car = vehicle_named(file);
+     /* The series' list only: the car must be one the rFm shows. */
+diff --git a/game/display.c b/game/display.c
+index f9a740d..70cba4f 100644
+--- a/game/display.c
++++ b/game/display.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ #include "display.h"
++#include "rf_xr.h"
+ 
+ #include "common.h"
+ #include "fsutil.h"
+@@ -364,6 +365,7 @@ static uint64_t g_sleep_us;
+ static unsigned g_sleep_unfocused;
+ 
+ void display_loop_sleep(int focus) {
++    if (rf_xr_paced()) return; /* xrWaitFrame also paces an unfocused mirror. */
+     int ms;
+     if (focus) {
+         if (g_no_limiter) return;
+@@ -436,7 +438,7 @@ static void limit_frame(void) {
+     static uint64_t last;
+     uint64_t now;
+     int f;
+-    if (g_no_limiter || g_dedicated) return;
++    if (g_no_limiter || g_dedicated || rf_xr_paced()) return;
+     f = plr_int("Max Framerate", 0, INT_MIN + 1, INT_MAX);
+     now = thread_now_us();
+     if (f != 0 && last) {
+diff --git a/game/glview.c b/game/glview.c
+index df6d327..dc2f43d 100644
+--- a/game/glview.c
++++ b/game/glview.c
+@@ -6,6 +6,7 @@
+  * (gfx_vitagl.c on the Vita) has them.
+  */
+ #include "glview.h"
++#include "rf_xr.h"
+ #include "d3dxdxt.h"
+ #include "image.h"
+ #include "jobs.h"
+@@ -1337,7 +1338,34 @@ int glview_init(void) {
+     return 1;
+ }
+ 
++static GlTarget vr_hud;
++static int vr_hud_bound;
++
++int glview_vr_hud_begin(void) {
++    int w, h;
++    if (!rf_xr_stereo_drawn() || !rf_xr_hud_size(&w, &h)) return 0;
++    if (!vr_hud.fbo && !glview_target_create(&vr_hud, w, h, 0)) return 0;
++    if (!vr_hud_bound) {
++        glview_target_bind(&vr_hud, 0);
++        glview_ortho();
++        vr_hud_bound = 1;
++    }
++    if (!rf_xr_hud_target()) {
++        rf_xr_set_hud_target(vr_hud.fbo);
++        gfx_clear(GFX_CLEAR_COLOR, NULL);
++    }
++    return 1;
++}
++
++void glview_vr_hud_end(void) {
++    if (!vr_hud_bound) return;
++    glview_target_bind(NULL, 0);
++    glview_ortho();
++    vr_hud_bound = 0;
++}
++
+ void glview_shutdown(void) {
++    if (vr_hud.fbo) glview_target_free(&vr_hud);
+     gfx_shutdown();
+ }
+ 
+@@ -1431,6 +1459,7 @@ static void shot_write(void) {
+ }
+ 
+ void glview_swap(void) {
++    glview_vr_hud_end();
+     quad_flush();
+     shot_write();
+     shot_take();
+@@ -1669,6 +1698,8 @@ void glview_begin_scene(float x, float y, float w, float h, const GlviewScene *s
+                                         : half_h * (float)vw / (float)vh;
+         float sx = g_target_mirror ? -1.0f : 1.0f, sy = g_target_tex ? -1.0f : 1.0f;
+         float l = -half_w * sx, r = half_w * sx, b = -half_h * sy, t = half_h * sy, n = scene->near_plane, f = scene->far_plane;
++        const float *xr = g_target_tex ? NULL : rf_xr_tangents();
++        if (xr) { l = n * xr[0]; r = n * xr[1]; b = n * xr[2]; t = n * xr[3]; }
+         g_frus[0] = l;
+         g_frus[1] = r;
+         g_frus[2] = b;
+diff --git a/game/glview.h b/game/glview.h
+index 3243445..0fdd3c7 100644
+--- a/game/glview.h
++++ b/game/glview.h
+@@ -59,6 +59,8 @@ int glview_emulator(void);
+ void glview_shutdown(void);
+ void glview_begin(void);
+ void glview_swap(void);
++int glview_vr_hud_begin(void);
++void glview_vr_hud_end(void);
+ /* While a system dialog runs (the IME keyboard, textinput.c), each swap also updates it over the frame. */
+ void glview_common_dialog(int on);
+ void glview_ortho(void);
+diff --git a/game/hud.c b/game/hud.c
+index 4fa31e1..37035a1 100644
+--- a/game/hud.c
++++ b/game/hud.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ #include "hud.h"
++#include "rf_xr.h"
+ #include "net.h"
+ 
+ #include "ai.h"
+@@ -1681,6 +1682,8 @@ static void game_exit_box(const char *const *labels, int n, int sel, float scree
+    (sub_4BB8D0, the box's only input) and the box stays open, unseen. The port does the same; on the console the keys
+    of ~Exit Box Keys still pick a line. */
+ int hud_exit_menu_line(const char *const *labels, int n, float screen_w, float screen_h, float px, float py) {
++    int panel_w, panel_h;
++    if (rf_xr_hud_size(&panel_w, &panel_h)) { px *= panel_w / screen_w; py *= panel_h / screen_h; screen_w = panel_w; screen_h = panel_h; }
+     float x, y, w, h;
+     int i;
+     (void)labels;
+@@ -1694,6 +1697,8 @@ int hud_exit_menu_line(const char *const *labels, int n, float screen_w, float s
+ }
+ 
+ void hud_exit_menu(const char *const *labels, int n, int sel, float screen_w, float screen_h) {
++    int panel_w, panel_h;
++    if (rf_xr_hud_size(&panel_w, &panel_h)) { screen_w = panel_w; screen_h = panel_h; }
+     if (n <= 0 || !g_atlas.tex) return;
+     game_exit_box(labels, n, sel, screen_w, screen_h);
+ }
+@@ -1778,6 +1783,8 @@ void hud_frame(const HudInput *in, float dt, int visible, float screen_w, float
+     static float zone_w, zone_h;
+     RaceHud h;
+     PhysProbe pr;
++    int panel_w, panel_h;
++    if (rf_xr_hud_size(&panel_w, &panel_h)) { screen_w = (float)panel_w; screen_h = (float)panel_h; }
+     logo(screen_h);
+     if (race_instant_active()) {
+         if (g_loaded && (zone_w != screen_w || zone_h != screen_h)) {
+@@ -1815,7 +1822,8 @@ void hud_frame(const HudInput *in, float dt, int visible, float screen_w, float
+        Overlay 0 / 1 (the overlays themselves are the broadcast HUD's). */
+     if (in->toggle_labels) settings_put("Display Vehicle Labels", (float)((int)settings_value("Display Vehicle Labels", 2) ^ (net_active() ? 2 : 1)));
+     if (in->toggle_overlays) settings_put("Broadcast Overlay", settings_value("Broadcast Overlay", 1) != 0 ? 0.0f : 1.0f);
+-    labels_draw(screen_w, screen_h);
++    /* Car labels are projected into a scene eye, not into the seated instrument panel. */
++    if (!rf_xr_size(NULL, NULL)) labels_draw(screen_w, screen_h);
+     seating_draw();
+     /* Icons first; then, while the camera shows the HUD, the backgrounds and the three parts. */
+     icons(&h);
+diff --git a/game/main.c b/game/main.c
+index 3dff97b..ccb8b8c 100644
+--- a/game/main.c
++++ b/game/main.c
+@@ -20,6 +20,7 @@
+ #include "gamerand.h"
+ #include "garage.h"
+ #include "glview.h"
++#include "rf_xr.h"
+ #include "hud.h"
+ #include "mas.h"
+ #include "modfs.h"
+@@ -3209,6 +3210,7 @@ static void exit_box_over(void) {
+     const char *labels[4];
+     int sel = 0, n = race_exit_menu(labels, 4, &sel);
+     if (n <= 0) return;
++    glview_vr_hud_begin();
+     if (!port_on(PORT_EXIT_BOX_KEYS)) {
+         PlatMouse m;
+         plat_mouse(&m);
+@@ -3699,7 +3701,9 @@ static void exit_menu_frame(const PlatPad *pad) {
+     race_offscreen();
+     glview_begin();
+     race_draw(0, 0, SCREEN_W, SCREEN_H, 0);
++    race_virtual_mirrors();
+     hud_frame(&hi, 0, hud_camera_ok(), SCREEN_W, SCREEN_H);
++    glview_vr_hud_begin(); /* the exit menu remains available with the driving HUD hidden */
+     if (!port_on(PORT_EXIT_BOX_KEYS)) {
+         /* The game lights only the line under the pointer (sub_4BB770). */
+         PlatMouse m;
+@@ -8817,6 +8821,8 @@ static unsigned sessiontest_frame(int *cursor_x, int *cursor_y, int *tap) {
+     return keys;
+ }
+ 
++#include "rf1vr.h"
++
+ int main(void) {
+     Menu menu;
+     MasLibrary library;
+@@ -8916,6 +8922,7 @@ int main(void) {
+     if (root[0] && !ded_on()) srvcopy_menus(root);
+     if (root[0]) modfs_mount(root, (int)port_value(PORT_MOD_ARCHIVES), plat_mods_disabled(), log_line);
+     modfs_set_menus(port_on(PORT_MOD_MENUS));
++    if (root[0]) rf_prepare(root);
+     if (root[0] && modfs_count() > 0) {
+         /* The archive of the profile's series read first (modfs.h modfs_select), before the menus, the shaders and the
+            catalogue read their files; the game's open_mod chooses again at each series. */
+@@ -8998,7 +9005,7 @@ int main(void) {
+         autotest_read();
+         /* The first reading of the menus' file: the game's pictures of the start, faded from black (intro.h). The
+            dedicated program reads no menus' file (its Options::Setup returns at once) and plays no video: none. */
+-        if (ded_on()) {
++        if (ded_on() || rf_pending) {
+             movie_init(root, log_line);
+             movie_none();
+         } else {
+@@ -9882,6 +9889,7 @@ int main(void) {
+             }
+             /* The dedicated server's circuit (ded_request) likewise. */
+             if (!req) req = ded_request();
++            if (!req && rf_pending) req = rf_request();
+             /* Test mode: load the selected track half a second in, then the race and the car. */
+             if (g_auto.on) {
+                 if (g_auto.stage < 2) g_auto.frame++;
+@@ -10231,6 +10239,7 @@ int main(void) {
+                 g_rejoin.loading = 0;
+             } else {
+                 hud_unload();
++                if (rf_pending) rf_fail(track_status());
+                 log_line(track_status());
+                 apps_set_message(track_status());
+                 /* The kiosk's launch without a track: what it set is put back. */
+@@ -10244,6 +10253,11 @@ int main(void) {
+                 /* The menus leaving for a race of the championship: Championship.bik first (sub_4BC3B0, movie.h). */
+                 if (nav_game_mode() == GAME_MODE_CHAMPIONSHIP && race_session_is_race()) movie_championship_start();
+                 race_start_drive();
++                if (rf_pending == 3) {
++                    rf_pending = 0;
++                    if (!race_driving()) rf_fail("The car could not enter driving mode.");
++                    rf_status(race_session_is_race() ? "Driving race" : "Driving practice");
++                }
+             }
+             break;
+         case APPS_REQ_PLAY_REPLAY: {
+diff --git a/game/port.c b/game/port.c
+index 3dd14f8..962cbe0 100644
+--- a/game/port.c
++++ b/game/port.c
+@@ -318,6 +318,11 @@ static const char *const k_name[PORT_CHOICES] = {
+ /* The machine's values replaced for this run (port_override); NAN: the table's. */
+ static float g_override[PORT_CHOICES];
+ static int g_override_init;
++static unsigned char g_launch_choice[PORT_CHOICES];
++
++void port_launch_choice(PortChoice c) {
++    if ((unsigned)c < PORT_CHOICES) g_launch_choice[c] = 1;
++}
+ 
+ void port_override(PortChoice c, float v) {
+     int i;
+@@ -340,6 +345,8 @@ float port_fixed(PortChoice c) {
+ float port_value(PortChoice c) {
+     float v = port_fixed(c);
+     if ((unsigned)c >= PORT_CHOICES || !k_port[c].key) return v;
++    /* Explicit launcher graphics options are per-process and never overwrite saved profile options. */
++    if (g_launch_choice[c]) return v;
+     return settings_value(k_port[c].key, v);
+ }
+ 
+diff --git a/game/project.h b/game/project.h
+index 3e9b7dd..9161278 100644
+--- a/game/project.h
++++ b/game/project.h
+@@ -11,4 +11,4 @@
+ #define PROJECT_URL "https://github.com/retromodding90/Open-rFactor"
+ #define PROJECT_LICENCE "GPL-3.0-or-later, with the additional terms of its NOTICE"
+ /* Empty: the original. */
+-#define PROJECT_MODIFIED ""
++#define PROJECT_MODIFIED "rFactor1VR OpenXR integration 3"
+diff --git a/game/race.c b/game/race.c
+index 62de50d..fe9e9bd 100644
+--- a/game/race.c
++++ b/game/race.c
+@@ -12,6 +12,7 @@
+ #include "gamerand.h"
+ #include "garage.h"
+ #include "glview.h"
++#include "rf_xr.h"
+ #include "hud.h"
+ #include "lang.h"
+ #include "lights.h"
+@@ -587,7 +588,8 @@ static const int k_drive_cams[3] = {CAM_NOSE, CAM_COCKPIT, CAM_TV_COCKPIT};
+ /* "Starting View" 0 TV cockpit, 1 cockpit, 2 nosecam, 3 swingman, 4 track cameras in group 1 (the vehicle camera
+    kept is then the swingman). Applied when the session loads and every time the player gets in (spec_cameras 1.3). */
+ static void apply_starting_view(void) {
+-    int v = (int)settings_value("Starting View", 1);
++    /* Seat the headset in the car without changing the player's saved desktop view. */
++    int v = rf_xr_size(NULL, NULL) && !g_net_mode ? 1 : (int)settings_value("Starting View", 1);
+     /* Forced Driving View in multiplayer, the player driving his own car (sub_43B6A0): 1 keeps TV cockpit, cockpit or
+        nosecam (else cockpit), 2 cockpit or nosecam (else cockpit), 3 the cockpit, 4 the track's cameras. */
+     if (g_net_mode && g_net_forced_view > 0 && g_driving && !pl_ai()) {
+@@ -4585,6 +4587,7 @@ void race_cinema_prof_line(char *out, size_t cap, int frames) {
+ }
+ 
+ static int walkthrough(void) {
++    if (!g_net_mode && rf_xr_size(NULL, NULL)) return 0; /* no scripted fly-through in the headset */
+     return race_session_is_race() && settings_value("Grid Walkthrough", 1.0f) != 0;
+ }
+ 
+@@ -11295,11 +11298,31 @@ static void looks_of(const RaceInput *in) {
+    cockpit, swingman) with a rear view, Rearview of the player file goes 0 <-> 1 in the cockpit without Virtual Rearview
+    In Cockpit, else 0 -> 1 -> 2 -> 3 -> 0; the rear view on or off at once (written by race_commands_frame, its picture
+    cleared once when it goes off). */
++/* Launcher override for this process only. With Profile selected every game rule is unchanged. */
++extern int pc_setting_int(const char *key, int def);
++static int mirror_option(void) {
++    static int choice = -2;
++    if (choice == -2) choice = pc_setting_int("RF1VRMirrors", -1);
++    return choice;
++}
++static int mirror_session = -1;
++static int rearview_mode(void) {
++    int choice = mirror_option();
++    if (choice < 0) return (int)settings_value("Rearview", 1);
++    if (mirror_session >= 0) return mirror_session;
++    /* Off, cockpit only, centre, sides, all. The game's values for virtual mirrors are 2, 3, 1. */
++    return choice == 0 ? 0 : choice == 2 ? 2 : choice == 3 ? 3 : 1;
++}
++static int virtual_in_cockpit(void) {
++    int choice = mirror_option();
++    return choice < 0 ? settings_value("Virtual Rearview In Cockpit", 0) != 0 : choice >= 2;
++}
++
+ static void toggle_mirror(void) {
+-    int cam = view_cam(), v = g_rearview_set >= 0 ? g_rearview_set : (int)settings_value("Rearview", 1);
++    int cam = view_cam(), v = g_rearview_set >= 0 ? g_rearview_set : rearview_mode();
+     if (cam != CAM_COCKPIT && cam != CAM_NOSE && cam != CAM_TV_COCKPIT && cam != CAM_SWINGMAN) return;
+     if (!cockpit_has_mirror()) return;
+-    if (cam == CAM_COCKPIT && settings_value("Virtual Rearview In Cockpit", 0) < 0.5f) v = v ? 0 : 1;
++    if (cam == CAM_COCKPIT && !virtual_in_cockpit()) v = v ? 0 : 1;
+     else v = (v + 1) % 4;
+     g_rearview_set = v;
+ }
+@@ -11325,7 +11348,8 @@ static void commands_save(void) {
+         g_seat_unsaved = 0;
+     }
+     if (g_rearview_set >= 0) {
+-        settings_put("Rearview", (float)g_rearview_set);
++        if (mirror_option() < 0) settings_put("Rearview", (float)g_rearview_set);
++        else mirror_session = g_rearview_set;
+         if (g_rearview_set == 0) g_mirror_clear = 1;
+         g_rearview_set = -1;
+     }
+@@ -13992,8 +14016,9 @@ static int disp_mode_of(int cam) {
+    with Allow Rearview In Swingman; never an onboard or the track's cameras. */
+ static int rear_view_on(int cam) {
+     if (g_spectator || g_camera == CAM_TRACKSIDE) return 0;
+-    if (cam == CAM_NOSE || cam == CAM_COCKPIT || cam == CAM_TV_COCKPIT) return (int)settings_value("Rearview", 1.0f) != 0;
+-    if (cam == CAM_SWINGMAN) return settings_value("Allow Rearview In Swingman", 0.0f) != 0.0f;
++    if (cam == CAM_NOSE || cam == CAM_COCKPIT || cam == CAM_TV_COCKPIT) return rearview_mode() != 0;
++    if (cam == CAM_SWINGMAN) return (mirror_option() < 0 || rearview_mode() != 0) &&
++                                    settings_value("Allow Rearview In Swingman", 0.0f) != 0.0f;
+     return 0;
+ }
+ 
+@@ -14427,9 +14452,9 @@ void race_draw_prepare(float x, float y, float w, float h, int monitor) {
+            keeps the switches of the rear view drawn just before it; the virtual mirrors over the picture: the vehicle's
+            cameras, nosecam and TV cockpit, the swingman with Allow Rearview In Swingman, the cockpit with Virtual Rearview
+            In Cockpit, Rearview set, not looking back, the rear view there. */
+-        int rv = (int)settings_value("Rearview", 1.0f), vehicle = !g_spectator && g_camera != CAM_TRACKSIDE;
++        int rv = rearview_mode(), vehicle = !g_spectator && g_camera != CAM_TRACKSIDE;
+         int seen = cam == CAM_NOSE || cam == CAM_TV_COCKPIT || (cam == CAM_SWINGMAN && settings_value("Allow Rearview In Swingman", 0.0f) != 0.0f) ||
+-                   (cam == CAM_COCKPIT && settings_value("Virtual Rearview In Cockpit", 0.0f) != 0.0f);
++                   (cam == CAM_COCKPIT && virtual_in_cockpit());
+         g_dp.disp_mode = disp_mode_of(cam);
+         g_dp.watch_ai = g_follow_ai;
+         /* The car WORLDREF follows (spec_scene_reflets 5.4), from the display modes' changes. */
+@@ -14438,7 +14463,7 @@ void race_draw_prepare(float x, float y, float w, float h, int monitor) {
+            for a car whose front wheels are not drawn there. */
+         spin_set_susp_frame(rp_on(), vehicle && cam == CAM_COCKPIT);
+         g_dp.look_rear = vehicle && g_rear_look && g_dp.mirror;
+-        g_dp.vmirror = vehicle && seen && rv >= 1 && rv <= 3 && !g_rear_look && !monitor && g_dp.mirror ? rv : 0;
++        g_dp.vmirror = vehicle && seen && mirror_option() != 1 && rv >= 1 && rv <= 3 && !g_rear_look && !monitor && g_dp.mirror ? rv : 0;
+     }
+     g_dp.attached = g_dp.cockpit_view = g_dp.have_up = 0;
+     {
+@@ -14807,8 +14832,24 @@ void race_draw_execute(void) {
+     /* The world's part of the frame (~Tone Mapping: its picture of floating point, glview_world): the views, the
+        effects over them and their copies; the debug overlay and the HUD are the interface's. */
+     glview_world(1, g_dp.x, g_dp.y, g_dp.w, g_dp.h);
+-    for (k = 0; k < views; k++)
+-        view_draw(mv[k].rect[0], mv[k].rect[1], mv[k].rect[2], mv[k].rect[3], g_dp.eye, mv[k].target, mv[k].have_up ? mv[k].up : 0);
++    if (g_dp.mon_watch == -2 && rf_xr_driving()) {
++        float f[3], r[3], u[3], eye[3];
++        view_axes(g_dp.eye, g_dp.target, g_dp.have_up ? g_dp.up : 0, f, r, u);
++        views = 2;
++        for (k = 0; k < views; k++) {
++            float *rect = mv[k].rect;
++            rect[0] = k * g_dp.w * 0.5f;
++            rect[1] = 0;
++            rect[2] = g_dp.w * 0.5f;
++            rect[3] = g_dp.h;
++            rf_xr_eye(k, g_dp.eye, f, r, u, eye, mv[k].target, mv[k].up);
++            view_draw(rect[0], rect[1], rect[2], rect[3], eye, mv[k].target, mv[k].up);
++            rf_xr_eye_done();
++        }
++    } else {
++        for (k = 0; k < views; k++)
++            view_draw(mv[k].rect[0], mv[k].rect[1], mv[k].rect[2], mv[k].rect[3], g_dp.eye, mv[k].target, mv[k].have_up ? mv[k].up : 0);
++    }
+     if (g_dp.attached) spin_set_view(SPIN_VIEW_OUTSIDE);
+     /* The port's copies of the view just drawn for the next frame's wet reflections (~Wet Reflections), then its drops
+        on the screen in the cockpit view (~Raindrops On Screen), over it, before the 2D. */
+@@ -14820,7 +14861,7 @@ void race_draw_execute(void) {
+         lights_air_draw(views, air_rect);
+         track_scene_copy(g_dp.x, g_dp.y, g_dp.w, g_dp.h, 0);
+         /* the drops on the lens (~Rain Lens Drops) where they are drawn, else the drops on the screen */
+-        if (!lens_drops()) sky_drops_draw(g_dp.x, g_dp.y, g_dp.w, g_dp.h, g_dp.speed, g_dp.cockpit_view);
++        if (!rf_xr_stereo_drawn() && !lens_drops()) sky_drops_draw(g_dp.x, g_dp.y, g_dp.w, g_dp.h, g_dp.speed, g_dp.cockpit_view);
+     } else {
+         /* The monitor's view (a session watched, the replays) is a main view too: its copies for its next frame's
+            reflections (until 28 November 2026 it took none, and the wet ground of the monitor mirrored the horizon's
+@@ -14855,6 +14896,15 @@ void race_virtual_mirrors(void) {
+     RvQuad frame[3], pic[3];
+     unsigned tex = cockpit_mirror_tex();
+     int n, i;
++    UiZone hud_zone;
++    int stereo = rf_xr_stereo_drawn(), w, h;
++    if (stereo) {
++        if (!rf_xr_hud_enabled() && !(g_dp.vmirror && tex)) return;
++        if (!glview_vr_hud_begin()) return;
++        rf_xr_hud_size(&w, &h);
++        display_zone_for(w, h, display_keys()->widescreen_ui, &hud_zone);
++        z = &hud_zone;
++    }
+     if (!g_dp.vmirror || !tex) return;
+     /* the rear view is the world's (~Tone Mapping: drawn with it, through the same curve) */
+     glview_world(1, (float)z->x, (float)z->y, (float)z->w, (float)z->h);
+@@ -14867,6 +14917,7 @@ void race_virtual_mirrors(void) {
+     glview_flush();
+     gfx_blend(1);
+     glview_world(0, 0, 0, 0, 0);
++    if (stereo && !rf_xr_hud_enabled()) glview_vr_hud_end();
+ }
+ 
+ float race_speed_kph(void) {
+diff --git a/game/track.c b/game/track.c
+index 2bbf74c..9c3e9a2 100644
+--- a/game/track.c
++++ b/game/track.c
+@@ -10,6 +10,7 @@
+ #include "fsutil.h"
+ #include "gamerand.h"
+ #include "glview.h"
++#include "rf_xr.h"
+ #include "gmt.h"
+ #include "hat.h"
+ #include "lights.h"
+@@ -11945,12 +11946,13 @@ static void frustum_build(Frustum *fr, const float eye[3], const float f[3], con
+     /* Slightly wider than the projection so nothing at the screen edge is lost. */
+     float ty = tanf(fov_y * 0.5f * 3.14159265f / 180.0f) * 1.05f;
+     float tx = ty * aspect;
++    const float *xr = rf_xr_tangents();
+     int i, k;
+     for (k = 0; k < 3; k++) {
+-        fr->n[0][k] = f[k] * tx - r[k];
+-        fr->n[1][k] = f[k] * tx + r[k];
+-        fr->n[2][k] = f[k] * ty - u[k];
+-        fr->n[3][k] = f[k] * ty + u[k];
++        fr->n[0][k] = f[k] * (xr ?  xr[1] * 1.05f : tx) - r[k];
++        fr->n[1][k] = f[k] * (xr ? -xr[0] * 1.05f : tx) + r[k];
++        fr->n[2][k] = f[k] * (xr ?  xr[3] * 1.05f : ty) - u[k];
++        fr->n[3][k] = f[k] * (xr ? -xr[2] * 1.05f : ty) + u[k];
+         fr->n[4][k] = -f[k];
+     }
+     for (i = 0; i < 5; i++) {
+@@ -12824,7 +12826,7 @@ void track_draw(float x, float y, float w, float h, const float eye[3], const fl
+     /* A view begins: the cars' animated maps step once in it (spin.c). The wet ground's own view (~Wet Mirror View),
+        drawn just before the main view, takes the main view's serial: the maps step once for the two, as without it. */
+     if (g_serial_lent) g_serial_lent = 0;
+-    else g_view_serial++;
++    else if (!rf_xr_second_eye()) g_view_serial++;
+     if (g_wet_view) g_serial_lent = 1;
+     view_frame(eye, target, have_up ? up_use : 0, f, r, u);
+     memset(m, 0, sizeof(m));
+diff --git a/platforms/pc/CMakeLists.txt b/platforms/pc/CMakeLists.txt
+index d81c422..35e9465 100644
+--- a/platforms/pc/CMakeLists.txt
++++ b/platforms/pc/CMakeLists.txt
+@@ -181,6 +181,7 @@ add_library(rfpc_platform OBJECT
+   shared/orf_wheels.c
+   src/gfx/gfx_pc.c
+   src/gfx/gfx_null.c
++  src/vulkan/rf_xr.c
+   src/vulkan/vk_core.c
+   src/vulkan/vk_mem.c
+   src/vulkan/vk_frame.c
+diff --git a/platforms/pc/src/platform/plat_pc.c b/platforms/pc/src/platform/plat_pc.c
+index f548628..6f8d5f8 100644
+--- a/platforms/pc/src/platform/plat_pc.c
++++ b/platforms/pc/src/platform/plat_pc.c
+@@ -37,21 +37,23 @@
+ static struct {
+     char key[48];
+     char value[512];
++    int argument;
+ } g_set[SETTINGS_MAX];
+ static int g_set_n;
+ static char g_exe_dir[MAX_PATH * 3];
+ 
+-static void setting_put(const char *key, const char *value) {
++static int setting_put(const char *key, const char *value) {
+     int i;
+     for (i = 0; i < g_set_n; i++) {
+         if (_stricmp(g_set[i].key, key) == 0) break;
+     }
+     if (i == g_set_n) {
+-        if (g_set_n >= SETTINGS_MAX) return;
++        if (g_set_n >= SETTINGS_MAX) return -1;
+         g_set_n++;
+     }
+     snprintf(g_set[i].key, sizeof(g_set[i].key), "%s", key);
+     snprintf(g_set[i].value, sizeof(g_set[i].value), "%s", value);
++    return i;
+ }
+ 
+ const char *pc_setting(const char *key, const char *def) {
+@@ -124,7 +126,8 @@ static void settings_read_args(void) {
+         if (_stricmp(key, "root") == 0) key = "GameRoot";
+         else if (_stricmp(key, "run") == 0) key = "RunDir";
+         if (i + 1 < argc && wcsncmp(argv[i + 1], L"--", 2) != 0 && pc_utf8(argv[i + 1], value, sizeof(value))) {
+-            setting_put(key, value);
++            int j = setting_put(key, value);
++            if (j >= 0) g_set[j].argument = 1;
+             i++;
+         } else {
+             setting_put(key, "1");
+@@ -149,6 +152,10 @@ static void settings_port_choices(void) {
+             continue;
+         }
+         port_override((PortChoice)c, (float)atof(g_set[i].value));
++        if (g_set[i].argument && pc_setting_given("RF1VRSession")) {
++            extern void port_launch_choice(PortChoice);
++            port_launch_choice((PortChoice)c);
++        }
+         count++;
+         if (n < sizeof(line))
+             n += (size_t)snprintf(line + n, sizeof(line) - n, "%s%s %g", n ? ", " : "", g_set[i].key, (double)port_fixed((PortChoice)c));
+@@ -482,6 +489,11 @@ void plat_start(void) {
+     SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "0");
+     /* The dedicated program (+dedicated, spec_multijoueur 7.4) imports neither DirectInput nor Direct3D and opens no
+        sound output: none of SDL's gamepads, joysticks or sound here. */
++    /* The launcher catalog only reads files. Leave audio, controllers and Vulkan alone. */
++    if (!strcmp(pc_setting("RF1VRSession", ""), "catalog")) {
++        pc_userdata_setup();
++        return;
++    }
+     if (!SDL_Init(pc_dedicated() ? 0 : SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK | SDL_INIT_AUDIO))
+         pc_log("rfpc: SDL_Init: %s", SDL_GetError());
+     /* No GameRoot (rfpc.ini, --root) and rfpc.exe is not inside an installation: there is nothing to read, in a
+diff --git a/platforms/pc/src/platform/plat_pc_fs.c b/platforms/pc/src/platform/plat_pc_fs.c
+index 02d4f23..7083420 100644
+--- a/platforms/pc/src/platform/plat_pc_fs.c
++++ b/platforms/pc/src/platform/plat_pc_fs.c
+@@ -181,7 +181,7 @@ void pc_roots_init(void) {
+     if (!full_path(g_run, g_run_abs, sizeof(g_run_abs))) snprintf(g_run_abs, sizeof(g_run_abs), "%s", g_run);
+     snprintf(g_cache, sizeof(g_cache), "%s/cache", g_run);
+     plat_port_dir_make();
+-    if (g_game[0] && pc_copy_mark(g_game, mark, sizeof(mark))) {
++    if (!pc_setting_given("RF1VRSession") && g_game[0] && pc_copy_mark(g_game, mark, sizeof(mark))) {
+         g_copy = 1;
+         pc_log("rfpc: game %s (Open-rFactor's copy, OpenRFactor.install: %s; its installer, launcher and port may write in "
+                "it: the port uses its UserData, ReplayFridge and the folders its Config.ini names, as the game), own folder %s "
+diff --git a/platforms/pc/src/platform/plat_pc_input.c b/platforms/pc/src/platform/plat_pc_input.c
+index 01b1641..1418580 100644
+--- a/platforms/pc/src/platform/plat_pc_input.c
++++ b/platforms/pc/src/platform/plat_pc_input.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ #include "plat.h"
+ #include "pc.h"
++#include "rf_xr.h"
+ 
+ #define WIN32_LEAN_AND_MEAN
+ #include <windows.h>
+@@ -233,6 +234,9 @@ SDL_Window *pc_window_open(void) {
+     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, resizable != 0);
+     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, fullscreen);
++    /* Bounded Vulkan smoke runs still render and present, without taking desktop focus. */
++    if (pc_setting_int("RF1VRHidden", 0) && pc_setting_int("QuitAfter", 0) > 0)
++        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
+     w = SDL_CreateWindowWithProperties(props);
+     SDL_DestroyProperties(props);
+     if (!w) {
+@@ -380,6 +384,12 @@ static int g_mouse_test; /* moved by the test commands (window.txt): read withou
+ static void mouse_at(float x, float y) {
+     float d = g_window ? SDL_GetWindowPixelDensity(g_window) : 1.0f;
+     if (d <= 0.0f) d = 1.0f;
++    /* In VR the desktop stretches the full menu image to the mirror window. */
++    int w, h;
++    if (rf_xr_size(&w, &h) && g_surface_w > 0 && g_surface_h > 0) {
++        x *= (float)w / g_surface_w;
++        y *= (float)h / g_surface_h;
++    }
+     g_mouse_live.x = (int)(x * d);
+     g_mouse_live.y = (int)(y * d);
+ }
+@@ -425,7 +435,10 @@ int plat_mouse_warp(int x, int y) {
+     }
+     d = SDL_GetWindowPixelDensity(g_window);
+     if (d <= 0.0f) d = 1.0f;
+-    SDL_WarpMouseInWindow(g_window, (float)x / d, (float)y / d);
++    int w, h;
++    if (rf_xr_size(&w, &h) && g_surface_w > 0 && g_surface_h > 0)
++        SDL_WarpMouseInWindow(g_window, (float)x / w * g_surface_w / d, (float)y / h * g_surface_h / d);
++    else SDL_WarpMouseInWindow(g_window, (float)x / d, (float)y / d);
+     {
+         static int told;
+         if (!told++) pc_log("rfpc: menus: the gamepad points, the system's pointer (the game's cursor) taken to %d,%d", x, y);
+diff --git a/platforms/pc/src/vulkan/vk_core.c b/platforms/pc/src/vulkan/vk_core.c
+index 2c28f2b..91b3d40 100644
+--- a/platforms/pc/src/vulkan/vk_core.c
++++ b/platforms/pc/src/vulkan/vk_core.c
+@@ -7,6 +7,7 @@
+  * FSAA, spec_pc_video 1.5, 1.8, 7.2), the swapchain of the window and its present mode (VSync).
+  */
+ #include "vk_int.h"
++#include "rf_xr.h"
+ 
+ #include "../platform/pc.h"
+ 
+@@ -505,7 +506,7 @@ static int make_instance(int validation) {
+     ci.ppEnabledLayerNames = layers;
+     ci.enabledExtensionCount = n;
+     ci.ppEnabledExtensionNames = ext;
+-    r = vkCreateInstance(&ci, 0, &VC.instance);
++    r = pc_setting_int("RF1VRXR", 0) ? rf_xr_instance(vkGetInstanceProcAddr, &ci) : vkCreateInstance(&ci, 0, &VC.instance);
+     if (r != VK_SUCCESS) {
+         pc_log("vulkan: vkCreateInstance failed (%s)", vk_result_name(r));
+         return 0;
+@@ -562,6 +563,7 @@ static int pick_gpu(void) {
+         VkPhysicalDeviceProperties props;
+         VkQueueFamilyProperties fam[32];
+         uint32_t nf = 32, f, score;
++        if (!rf_xr_gpu(all[i])) continue;
+         vkGetPhysicalDeviceProperties(all[i], &props);
+         if (props.apiVersion < VK_API_VERSION_1_3 || !device_has(all[i], VK_KHR_SWAPCHAIN_EXTENSION_NAME)) continue;
+         vkGetPhysicalDeviceQueueFamilyProperties(all[i], &nf, fam);
+@@ -821,7 +823,7 @@ static int make_device(void) {
+     ci.pQueueCreateInfos = &q;
+     ci.enabledExtensionCount = next;
+     ci.ppEnabledExtensionNames = ext;
+-    r = vkCreateDevice(VC.gpu, &ci, 0, &VC.device);
++    r = pc_setting_int("RF1VRXR", 0) ? rf_xr_device(&ci) : vkCreateDevice(VC.gpu, &ci, 0, &VC.device);
+     if (r != VK_SUCCESS) {
+         pc_log("vulkan: vkCreateDevice failed (%s)", vk_result_name(r));
+         return 0;
+@@ -1042,6 +1044,7 @@ static int core_make(int validation, int fsaa) {
+     if (!pick_gpu()) return 0;
+     t3 = SDL_GetTicksNS();
+     if (!make_device()) return 0;
++    rf_xr_session();
+     t4 = SDL_GetTicksNS();
+     pc_log("vulkan: made in %.1f ms: instance %.1f, surface %.1f, GPU chosen %.1f, device %.1f", (double)(t4 - t0) / 1e6, (double)(t1 - t0) / 1e6,
+            (double)(t2 - t1) / 1e6, (double)(t3 - t2) / 1e6, (double)(t4 - t3) / 1e6);
+@@ -1084,6 +1087,7 @@ static void device_part_drop(void) {
+     if (VC.device) {
+         /* on a lost device it returns at once (VK_ERROR_DEVICE_LOST): nothing is waited for */
+         vkDeviceWaitIdle(VC.device);
++        rf_xr_close();
+         drop_swapchain_semaphores();
+         if (VC.swapchain) vkDestroySwapchainKHR(VC.device, VC.swapchain, 0);
+         vkDestroyDevice(VC.device, 0);
+@@ -1103,6 +1107,7 @@ static void device_part_drop(void) {
+ 
+ /* The rest: the surface, the messenger, the instance. */
+ static void instance_part_drop(void) {
++    rf_xr_close();
+     if (VC.instance) {
+         if (VC.surface) vkDestroySurfaceKHR(VC.instance, VC.surface, 0);
+         if (VC.messenger && vkDestroyDebugUtilsMessengerEXT) vkDestroyDebugUtilsMessengerEXT(VC.instance, VC.messenger, 0);
+@@ -1125,6 +1130,7 @@ void vk_core_drop(void) {
+ }
+ 
+ int vk_core_remake(void) {
++    if (pc_setting_int("RF1VRXR", 0)) rf_xr_fatal("Vulkan device lost, restart the session", 0);
+     int fsaa = VC.fsaa;
+     uint64_t t0 = SDL_GetTicksNS();
+     device_part_drop();
+diff --git a/platforms/pc/src/vulkan/vk_frame.c b/platforms/pc/src/vulkan/vk_frame.c
+index f877d0b..ca9e000 100644
+--- a/platforms/pc/src/vulkan/vk_frame.c
++++ b/platforms/pc/src/vulkan/vk_frame.c
+@@ -25,6 +25,7 @@
+  *     test) is a GLSL program of its own, its state kept here as OpenGL kept it.
+  */
+ #include "vk_int.h"
++#include "rf_xr.h"
+ 
+ #include "common.h"
+ #include "display.h"
+@@ -1796,7 +1797,10 @@ static int vkg_init(void) {
+        by rfpc.ini in gfx_init) and the option Tearing. */
+     w = pc_window_open();
+     if (!w) return 0;
+-    if (!vk_core_init(w, validation, keys->vsync != 0, pc_setting_int("Tearing", 0) != 0, keys->fsaa)) return 0;
++    if (!vk_core_init(w, validation, keys->vsync != 0, pc_setting_int("Tearing", 0) != 0, keys->fsaa)) {
++        if (pc_setting_int("RF1VRXR", 0)) rf_xr_fatal("cannot initialize Vulkan on the headset GPU", 0);
++        return 0;
++    }
+     memset(&F, 0, sizeof(F));
+     memset(&S, 0, sizeof(S));
+     memset(g_t, 0, sizeof(g_t));
+@@ -1818,7 +1822,11 @@ static int vkg_init(void) {
+     /* the screen's images, at the surface's size (a window shown minimised: its asked size until it has one) */
+     F.surface_n = plat_surface_size(&sw, &sh);
+     if (sw <= 0 || sh <= 0) pc_surface_default(&sw, &sh);
+-    if (!screen_make(sw, sh)) return 0;
++    rf_xr_size(&sw, &sh);
++    if (!screen_make(sw, sh)) {
++        if (rf_xr_size(NULL, NULL)) rf_xr_fatal("cannot allocate render targets, lower the resolution or MSAA", 0);
++        return 0;
++    }
+     frame_open();
+     /* OpenGL's first state */
+     S.color[0] = S.color[1] = S.color[2] = S.color[3] = 1.0f;
+@@ -1898,6 +1906,7 @@ static void vkg_screen_size(int *w, int *h) {
+ }
+ 
+ static void vkg_frame_begin(void) {
++    rf_xr_begin();
+     /* The screen, cleared black (colour and depth), all of it. */
+     rendering_end();
+     /* the interface's picture in place (the world's HDR picture cleared at its first pass) */
+@@ -1992,6 +2001,7 @@ static void vkg_frame_end(int system_dialog) {
+     if (!F.ready) return;
+     capture_poll();
+     if (!vk_live()) {
++        if (rf_xr_size(NULL, NULL)) rf_xr_fatal("Vulkan device lost", 0);
+         /* The device lost (during this frame or before): nothing is shown, the screen keeps its last picture and the
+            game goes on, as the game's presentation while its device is lost (spec_finitions_pc 6.3); the device is made
+            again here, at the frame's end. */
+@@ -2012,6 +2022,15 @@ static void vkg_frame_end(int system_dialog) {
+     memset(&shot, 0, sizeof(shot));
+     /* the screen's picture (resolved when multisampled) to the swapchain's */
+     final = screen_final(cb);
++    unsigned hud = rf_xr_hud_target();
++    if (hud && hud < TARGETS_MAX && g_t[hud].used) {
++        Target *t = &g_t[hud];
++        vk_barrier(cb, t->color, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, t->clayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
++                   VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
++        t->clayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++        rf_xr_copy(cb, final, t->color);
++    } else rf_xr_copy(cb, final, NULL);
+     if (F.capture_wait) {
+         VkBufferImageCopy rg;
+         shot = vk_arena((VkDeviceSize)s->w * (VkDeviceSize)s->h * 4u, 16);
+@@ -2033,7 +2052,7 @@ static void vkg_frame_end(int system_dialog) {
+        presentation "without waiting" (Direct3D's "still drawing"). MAILBOX and IMMEDIATE never wait: nothing to do.
+        Only a main loop's frame: the game presents its other pictures (loading screens, still pictures) waiting
+        (display_swap_may_drop, spec_pc_video 9.9). */
+-    no_wait = VC.present_fifo && display_swap_may_drop();
++    no_wait = rf_xr_paced() || (VC.present_fifo && display_swap_may_drop());
+     if (no_wait && F.presented == F.frame && vkGetFenceStatus(VC.device, F.fence[(F.frame - 1u) % VK_FRAMES]) == VK_NOT_READY) {
+         vk_stats.dropped++;
+     } else if (VC.test_surface_lost) {
+@@ -2089,6 +2108,8 @@ static void vkg_frame_end(int system_dialog) {
+     R.acc_us += thread_now_us() - F.t_open;
+     R.acc_frames++;
+     submit(1, image);
++    if (VC.lost && rf_xr_size(NULL, NULL)) rf_xr_fatal("Vulkan submission failed", 0);
++    rf_xr_end();
+     if (image != UINT32_MAX) {
+         VkPresentInfoKHR pi;
+         t0 = thread_now_us();
+@@ -2117,7 +2138,7 @@ static void vkg_frame_end(int system_dialog) {
+         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) VC.stale = 1;
+         vk_stats.present_us += thread_now_us() - t0;
+         F.presented = F.frame + 1u;
+-    } else if (minimised) {
++    } else if (minimised && !rf_xr_paced()) {
+         /* minimised: no picture to show, a frame's time instead */
+         SDL_Delay(16);
+     }
+@@ -2142,7 +2163,7 @@ static void vkg_frame_end(int system_dialog) {
+     }
+     frame_advance();
+     /* between this frame and the next: the screen follows the surface; a surface or a device lost is made again */
+-    screen_follow_surface();
++    if (!rf_xr_size(NULL, NULL)) screen_follow_surface();
+     device_after_frame();
+ }
+ 
+@@ -3625,6 +3646,7 @@ static int bind_pipeline(const VkPipeKey *key, VkPipelineLayout layout) {
+ static void key_init(VkPipeKey *k, int prog) {
+     memset(k, 0, sizeof(*k));
+     k->prog = (uint16_t)prog;
++    k->overlay = F.cur != 0 && (unsigned)F.cur == rf_xr_hud_target();
+     k->blend = S.st.blend;
+     k->src = S.st.blend ? S.st.src : 0;
+     k->dst = S.st.blend ? S.st.dst : 0;
+@@ -5633,7 +5655,7 @@ static void vkg_draw_2d(unsigned tex, const Gfx2DVert *v, int count) {
+     VkSpan sp;
+     VkPush pc;
+     GfxProg *was = S.prog;
+-    if (count <= 0 || !v) return;
++    if (count <= 0 || !v || (!F.cur && rf_xr_stereo_drawn())) return;
+     /* As OpenGL: the vertex buffer unbound, position, uv and colour arrays from client memory, the map on unit 0 and
+        texturing on; the arrays are switched off after. */
+     S.vbuf = 0;
+diff --git a/platforms/pc/src/vulkan/vk_int.h b/platforms/pc/src/vulkan/vk_int.h
+index bca4b62..aa1fd83 100644
+--- a/platforms/pc/src/vulkan/vk_int.h
++++ b/platforms/pc/src/vulkan/vk_int.h
+@@ -373,7 +373,7 @@ enum { VK_FMT_NONE, VK_FMT_F2, VK_FMT_F3, VK_FMT_F4, VK_FMT_SNORM4, VK_FMT_UNORM
+ /* What a pipeline is made for. Compared whole: zeroed before it is filled. */
+ typedef struct VkPipeKey {
+     uint16_t prog;      /* a program's number (1..), or 0x8000 | the basic program's variant */
+-    uint8_t blend, src, dst;
++    uint8_t blend, src, dst, overlay;
+     uint8_t depth;      /* the pass has a depth attachment */
+     uint8_t nattr, samples; /* samples: the pass's (1 for render targets, the screen's MSAA) */
+     uint8_t fmt;        /* the pass's colour: VK_COLOR_LDR, VK_COLOR_HDR, VK_COLOR_HDR_ALPHA (~Tone Mapping, vk_tone.c) */
+diff --git a/platforms/pc/src/vulkan/vk_prog.c b/platforms/pc/src/vulkan/vk_prog.c
+index 6bf6535..800fcbf 100644
+--- a/platforms/pc/src/vulkan/vk_prog.c
++++ b/platforms/pc/src/vulkan/vk_prog.c
+@@ -2852,6 +2852,12 @@ static VkPipeline pipeline_create(const VkPipeKey *k, VkResult *res) {
+     if (cba.dstColorBlendFactor == VK_BLEND_FACTOR_SRC_ALPHA_SATURATE) cba.dstColorBlendFactor = cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+     cba.colorBlendOp = cba.alphaBlendOp = VK_BLEND_OP_ADD;
+     cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
++    if (k->overlay) {
++        /* Source-over onto transparent black: keep coverage, not its square. An opaque mirror
++           writes RGB over its opaque frame; the rear-view texture's alpha is unused by the game. */
++        if (k->blend && k->src == GFX_SRC_ALPHA) cba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
++        if (!k->blend) cba.colorWriteMask &= ~VK_COLOR_COMPONENT_A_BIT;
++    }
+     memset(&cb, 0, sizeof(cb));
+     cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+     cb.attachmentCount = 1;
+diff --git a/platforms/pc/src/vulkan/vk_tone.c b/platforms/pc/src/vulkan/vk_tone.c
+index 75ea4d2..9572317 100644
+--- a/platforms/pc/src/vulkan/vk_tone.c
++++ b/platforms/pc/src/vulkan/vk_tone.c
+@@ -49,6 +49,7 @@
+  *     triangular noise of one 8-bit step) against the bands of an 8-bit screen. Black stays black (no dither).
+  */
+ #include "vk_int.h"
++#include "../platform/pc.h"
+ 
+ #include "plat.h"
+ #include "port.h"
+@@ -259,6 +260,20 @@ static const char k_bake_fs[] =
+    (VkPush.mv): [0] lo, span, N, and 1 for a view drawn over the page: the page's copy (pc.tex[2]) brought into the
+    picture under it (vk_tone_import); a pixel the world left as it found it (within the HDR picture's rounding of the
+    page's value) keeps the page, every sample (discarded). */
++/* Launcher's display grade after tone mapping, before dithering and the HUD. Both world passes
++   reserve mv[1] and mv[2] for it. No additional render targets or shader variants. */
++#define RF1VR_GRADE \
++    " if (pc.mv[1].w > 0.0) {\n" \
++    "  d = mix(vec3(dot(d, vec3(0.2126,0.7152,0.0722))), d, pc.mv[1].x);\n" \
++    "  d = (d - 0.5) * pc.mv[1].y + 0.5 + pc.mv[1].z;\n" \
++    "  d = pow(max(d * pc.mv[2].rgb, vec3(0.0)), vec3(pc.mv[1].w));\n" \
++    " }\n"
++
++static float rf_grade[7];
++static float rf_percent(const char *key, int def, int min_value, int max_value) {
++    int n = pc_setting_int(key, def);
++    return (float)(n >= min_value && n <= max_value ? n : def) / 100.0f;
++}
+ static const char k_pass_fs[] =
+     "#version 460\n"
+     "#extension GL_EXT_nonuniform_qualifier : require\n"
+@@ -290,6 +305,7 @@ static const char k_pass_fs[] =
+     " vec3 a = texture(sampler2D(T2D[TIX(tl)], SMP[SIX(tl)]), uv).rgb;\n"
+     " vec3 c = texture(sampler2D(T2D[TIX(tl)], SMP[SIX(tl)]), uv + vec2(1.0 / n, 0.0)).rgb;\n"
+     " vec3 d = exp2(mix(a, c, f));\n"
++    RF1VR_GRADE
+     " d += (tone_hash(uvec2(p), 1u) + tone_hash(uvec2(p), 2u) - 1.0) * (1.0 / 255.0);\n"
+     " outColor = vec4(d, 1.0);\n"
+     "}\n";
+@@ -325,6 +341,7 @@ static const char k_post_main[] =
+     "                      texture(sampler2D(T2D[TIX(tl)], SMP[SIX(tl)]), uvg + vec2(1.0 / n, 0.0)).g, ug - zg));\n"
+     "  d = post_after(d, gd);\n"
+     " }\n"
++    RF1VR_GRADE
+     " d += (tone_hash(uvec2(p), 1u) + tone_hash(uvec2(p), 2u) - 1.0) * (1.0 / 255.0);\n"
+     " outColor = vec4(d, 1.0);\n"
+     "}\n";
+@@ -371,6 +388,17 @@ int vk_tone_init(void) {
+         T.asked = 1;
+         T.gw[TG_CHROMA] = 1.0f;
+         T.on = port_on(PORT_TONE_MAPPING);
++        if (pc_setting_given("RF1VRSession") && pc_setting_given("RF1VRSaturation")) {
++            rf_grade[0] = rf_percent("RF1VRSaturation", 100, 0, 200);
++            rf_grade[1] = rf_percent("RF1VRContrast", 100, 0, 200);
++            rf_grade[2] = rf_percent("RF1VRBrightness", 0, -100, 100);
++            rf_grade[3] = 1.0f / rf_percent("RF1VRGamma", 100, 50, 200);
++            rf_grade[4] = rf_percent("RF1VRRed", 100, 0, 200);
++            rf_grade[5] = rf_percent("RF1VRGreen", 100, 0, 200);
++            rf_grade[6] = rf_percent("RF1VRBlue", 100, 0, 200);
++            pc_log("rFactor1VR grade: saturation %.2f contrast %.2f brightness %.2f inverse gamma %.2f RGB %.2f %.2f %.2f",
++                   rf_grade[0], rf_grade[1], rf_grade[2], rf_grade[3], rf_grade[4], rf_grade[5], rf_grade[6]);
++        }
+         T.exposure = port_value(PORT_TONE_EXPOSURE);
+         T.blend = port_value(PORT_TONE_BLEND);
+         T.fade0 = port_value(PORT_TONE_FADE_START);
+@@ -756,6 +784,7 @@ int vk_tone_pass(VkCommandBuffer cb, VkImageView ldr_view, int samples, unsigned
+     pc.mv[0] = TONE_LO;
+     pc.mv[1] = TONE_HI - TONE_LO;
+     pc.mv[2] = (float)TONE_N;
++    memcpy(pc.mv + 4, rf_grade, sizeof(rf_grade));
+     pc.tex[0] = VK_TEX_WORD(hi, VK_SAMPLER(0, 0));
+     pc.tex[1] = VK_TEX_WORD(li, VK_SAMPLER(0, 0));
+     if (pi >= 0) {
+@@ -877,6 +906,7 @@ int vk_tone_post_pass(VkCommandBuffer cb, VkImageView ldr_view, int samples, uns
+     pc.mv[1] = TONE_HI - TONE_LO;
+     pc.mv[2] = (float)TONE_N;
+     pc.p0 = post;
++    memcpy(pc.mv + 4, rf_grade, sizeof(rf_grade));
+     pc.tex[0] = VK_TEX_WORD(hi, VK_SAMPLER(0, 0));
+     pc.tex[1] = VK_TEX_WORD(li, VK_SAMPLER(0, 0));
+     vkCmdPushConstants(cb, vk_prog_layout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);

@@ -90,7 +90,7 @@ internal sealed partial class MainForm
         };
         Tabs.SelectedIndexChanged += (_, _) =>
         {
-            if (Tabs.SelectedTab?.Text != "Video" || videoDisplays is not null) return;
+            if (OpenSelected || Tabs.SelectedTab?.Text != "Video" || videoDisplays is not null) return;
             var pending = CurrentVideo();
             videoDisplays = VideoDisplays.Read();
             if (SelectedInstall() is { } game) LoadVideo(game, pending);
