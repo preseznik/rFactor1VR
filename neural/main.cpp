@@ -92,6 +92,7 @@ int Run(Shared& shared,HANDLE request,HANDLE done,HANDLE stop) {
         if(wcscmp(fault,L"exit")==0) return 3;
         if(wcscmp(fault,L"stall")==0) { WaitForSingleObject(stop,10000); return 4; }
         if(wcscmp(fault,L"late")==0 && previous==0) Sleep(40);
+        if(wcscmp(fault,L"miss-deadline")==0 && previous==0) Sleep(140);
 #endif
         if(inputLock->AcquireSync(1,100)!=S_OK) return fail(DXGI_ERROR_WAIT_TIMEOUT);
         if(outputLock->AcquireSync(0,100)!=S_OK) { inputLock->ReleaseSync(0); return fail(DXGI_ERROR_WAIT_TIMEOUT); }

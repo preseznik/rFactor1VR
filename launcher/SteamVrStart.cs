@@ -25,9 +25,9 @@ internal static class SteamVrStart
 
     // Does nothing unless the runtime is SteamVR and SteamVR is not running; true when it started it.
     // status shows in the launcher.
-    public static bool Ensure(string runtime, Action<string> note, Action<string> status)
+    public static bool Ensure(string runtime, Action<string> note, Action<string> status, bool x64 = false)
     {
-        if (OpenXrRuntimes.SteamVrFolder(OpenXrRuntimes.EffectiveManifest(runtime)) is not { } folder) return false;
+        if (OpenXrRuntimes.SteamVrFolder(OpenXrRuntimes.EffectiveManifest(runtime, x64)) is not { } folder) return false;
         if (Running()) { note("SteamVR is already running."); return false; }
         if (Starter(folder) is not { } starter)
         {

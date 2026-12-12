@@ -135,6 +135,7 @@ public:
     Neural(const rf1vr::bridge::Shared& shared,const std::filesystem::path& runtime,const std::filesystem::path& shim,FILE* log):
         width_(shared.width),height_(shared.height),format_(DXGI_FORMAT(shared.format)),log_(log) {
         Devices(shared.adapter);
+        if (GetEnvironmentVariableW(L"RF1VR_NEURAL_GPU_TIMES",nullptr,0)) InitializeTimings();
         Modules(runtime,shim);
         Resources();
         Initialize(runtime);
@@ -168,10 +169,17 @@ public:
             Check(device11_->CreateShaderResourceView(input,nullptr,&inputView_),"shared input view");
             Check(device11_->CreateRenderTargetView(output,nullptr,&output8Target_),"shared output target");
         }
+        const bool timing=timingReady_ && sequence_%120==1;
+        if(timing) {
+            context11_->Begin(disjoint_.Get());
+            context11_->End(stageTicks_[0].Get());
+        }
         for(auto& stage:stages_) Crop(stage);
+        if(timing) context11_->End(stageTicks_[1].Get());
         Check(context4_->Signal(inputFence11_.Get(),sequence_),"signal input");context11_->Flush();
         Check(queue_->Wait(inputFence12_.Get(),sequence_),"wait input");
         Check(allocator_->Reset(),"allocator reset");Check(list_->Reset(allocator_.Get(),nullptr),"list reset");
+        if(timing) list_->EndQuery(ticks12_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);
         for(auto& stage:stages_) {
             Barrier(stage.color12.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             Barrier(stage.output12.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -195,14 +203,24 @@ public:
             Barrier(stage.color12.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COMMON);
             Barrier(stage.output12.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COMMON);
         }
+        if(timing) {
+            list_->EndQuery(ticks12_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);
+            list_->ResolveQueryData(ticks12_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,2,tickReadback_.Get(),0);
+        }
         Check(list_->Close(),"list close");
         ID3D12CommandList* lists[]{list_.Get()};queue_->ExecuteCommandLists(1,lists);
         Check(queue_->Signal(outputFence12_.Get(),sequence_),"signal output");
         Check(context4_->Wait(outputFence11_.Get(),sequence_),"wait output");
+        if(timing) context11_->End(stageTicks_[2].Get());
         Compose(settings.mix);
+        if(timing) {
+            context11_->End(stageTicks_[3].Get());
+            context11_->End(disjoint_.Get());
+        }
         Check(context4_->Signal(completion_.Get(),sequence_),"signal completion");context11_->Flush();
         Check(completion_->SetEventOnCompletion(sequence_,event_),"completion event");
         if(WaitForSingleObject(event_,4000)!=WAIT_OBJECT_0)throw std::runtime_error("neural GPU timeout");
+        if(timing) LogTimings();
         // Frame cost (CPU wait for the whole round trip): the first frames after a change, then every 600.
         LARGE_INTEGER end{},frequency{};QueryPerformanceCounter(&end);QueryPerformanceFrequency(&frequency);
         const double ms=double(end.QuadPart-start.QuadPart)*1000/double(frequency.QuadPart);
@@ -212,6 +230,48 @@ public:
         }
     }
 private:
+    void InitializeTimings() {
+        D3D11_QUERY_DESC query{D3D11_QUERY_TIMESTAMP_DISJOINT,0};
+        if(FAILED(device11_->CreateQuery(&query,&disjoint_))) return;
+        query.Query=D3D11_QUERY_TIMESTAMP;
+        for(auto& tick:stageTicks_) if(FAILED(device11_->CreateQuery(&query,&tick))) return;
+        D3D12_QUERY_HEAP_DESC heap{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,2,0};
+        if(FAILED(device12_->CreateQueryHeap(&heap,IID_PPV_ARGS(&ticks12_))) ||
+           FAILED(queue_->GetTimestampFrequency(&frequency12_)) || !frequency12_) return;
+        D3D12_HEAP_PROPERTIES props{}; props.Type=D3D12_HEAP_TYPE_READBACK;
+        props.CreationNodeMask=props.VisibleNodeMask=1;
+        D3D12_RESOURCE_DESC buffer{};
+        buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER; buffer.Width=2*sizeof(UINT64);
+        buffer.Height=1; buffer.DepthOrArraySize=1; buffer.MipLevels=1; buffer.SampleDesc.Count=1;
+        buffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        timingReady_=SUCCEEDED(device12_->CreateCommittedResource(&props,D3D12_HEAP_FLAG_NONE,&buffer,
+            D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&tickReadback_)));
+    }
+    void LogTimings() {
+        // The normal compose fence already completed. Do not flush or wait to collect a sample.
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint{};
+        if(context11_->GetData(disjoint_.Get(),&disjoint,sizeof(disjoint),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK ||
+           disjoint.Disjoint || !disjoint.Frequency) return;
+        UINT64 times[4];
+        for(unsigned i=0;i<4;i++)
+            if(context11_->GetData(stageTicks_[i].Get(),&times[i],sizeof(times[i]),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK) return;
+        D3D12_RANGE range{0,2*sizeof(UINT64)};
+        void *mapped=nullptr;
+        if(FAILED(tickReadback_->Map(0,&range,&mapped))) return;
+        const auto *ticks=static_cast<const UINT64*>(mapped);
+        const double evaluation=(ticks[1]-ticks[0])*1000./frequency12_;
+        D3D12_RANGE empty{0,0}; tickReadback_->Unmap(0,&empty);
+        char line[160];
+        std::snprintf(line,sizeof(line),"GPU request %llu crop_ms %.3f evaluate_ms %.3f compose_ms %.3f",
+                      sequence_,(times[1]-times[0])*1000./disjoint.Frequency,evaluation,
+                      (times[3]-times[2])*1000./disjoint.Frequency);
+        Note(line);
+    }
+    bool timingReady_{};
+    UINT64 frequency12_{};
+    ComPtr<ID3D11Query> disjoint_,stageTicks_[4];
+    ComPtr<ID3D12QueryHeap> ticks12_;
+    ComPtr<ID3D12Resource> tickReadback_;
     struct Stage {
         UINT width{},height{};
         float rect[4]{0,0,1,1}; // Source area of the frame (uv).

@@ -57,10 +57,22 @@ internal sealed record RoundResult(string ResultFile, DateTimeOffset Started, st
         entry.Status.StartsWith("DQ", StringComparison.OrdinalIgnoreCase) || entry.Status.Contains("Disqualif", StringComparison.OrdinalIgnoreCase) ? "DQ" : "DNF";
 }
 
-internal sealed record ChampionshipRound(string Track, DateTimeOffset? Launched = null, RoundResult? Result = null);
+internal sealed record ChampionshipRound(string Track, DateTimeOffset? Launched = null, RoundResult? Result = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OpenRoundSettings? OpenSettings { get; init; }
+}
+
+internal sealed record OpenRoundSettings(int Minutes, int Weather, int Scale, int Opponents, int Laps, string Mount, RaceSettings? Rules = null)
+{
+    public static ChampionshipRound From(OpenDrive drive) => new(drive.Track) {
+        OpenSettings = new(drive.Minutes,drive.Weather,drive.Scale,drive.Opponents,drive.Laps,drive.TrackMount,drive.Rules)
+    };
+}
 
 internal sealed record PointsSystem(string Name, int[] Points)
 {
+    public override string ToString() => Name;
     public static readonly PointsSystem[] All =
     [
         new("Formula 1 since 2010: 25, 18, 15, 12, 10, 8, 6, 4, 2, 1", [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]),
@@ -87,6 +99,7 @@ internal sealed record Championship(string Name, string Mod, string Car, int[] P
     DateTimeOffset Created)
 {
     public const int NameLimit = 60, RoundLimit = 60;
+    public override string ToString() => Name;
 
     [JsonIgnore]
     public bool Valid => Name is { } name && name.Trim().Length is > 0 and <= NameLimit && name == name.Trim() && Mod is { Length: > 0 and <= 600 } &&
@@ -203,22 +216,24 @@ internal static class Championships
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     public static string PathFor => Path.Combine(LauncherSettings.DataDirectory, "championships.json");
 
-    public static List<Championship> Load()
+    public static List<Championship> Load() => Load(PathFor);
+    public static List<Championship> Load(string path)
     {
         try
         {
-            if (!File.Exists(PathFor) || new FileInfo(PathFor).Length > 16 << 20) return [];
-            var list = JsonSerializer.Deserialize<List<Championship>>(File.ReadAllText(PathFor), Options) ?? [];
+            if (!File.Exists(path) || new FileInfo(path).Length > 16 << 20) return [];
+            var list = JsonSerializer.Deserialize<List<Championship>>(File.ReadAllText(path), Options) ?? [];
             return Sorted(list.Where(c => c is { Valid: true }).GroupBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => g.Last()));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or NotSupportedException) { return []; }
     }
 
-    public static void Save(IEnumerable<Championship> championships)
+    public static void Save(IEnumerable<Championship> championships) => Save(championships,PathFor);
+    public static void Save(IEnumerable<Championship> championships,string path)
     {
         var list = championships.ToList();
         if (list.Any(c => !c.Valid)) throw new ArgumentException($"A championship needs a name of 1 to {Championship.NameLimit} characters, a series, a car and at most {Championship.RoundLimit} rounds.");
-        SafeFiles.WriteAtomically(PathFor, JsonSerializer.Serialize(list, Options) + Environment.NewLine);
+        SafeFiles.WriteAtomically(path, JsonSerializer.Serialize(list, Options) + Environment.NewLine);
     }
 
     private static List<Championship> Sorted(IEnumerable<Championship> list) => [.. list.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)];

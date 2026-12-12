@@ -177,6 +177,8 @@ internal sealed partial class MainForm : LauncherForm
         openLogs.Click += (_, _) => { if (OpenSelected) openPages!.OpenData(); else OpenFolder(Installations.LogDirectory); };
         endSession.Click += async (_, _) =>
         {
+            if (OpenSelected && openPages is { Running: true }) { openPages.EndSession(); return; }
+            if (OpenSelected && openPages is { Generating: true }) { openPages.StopGeneration(); endSession.Enabled = false; return; }
             if (previewBatch is not null) { StopPreviewBatch(); return; }
             if (sessionGame is not { } game) return;
             endSession.Enabled = false;
@@ -314,7 +316,10 @@ internal sealed partial class MainForm : LauncherForm
         folder.Click += (_, _) => OpenFolder(Installations.LogDirectory);
         page.Controls.Add(Row(refresh, folder));
         page.Controls.Add(logText);
-        Tabs.SelectedIndexChanged += (_, _) => { if (Tabs.SelectedTab?.Text == "Logs") ShowLastLog(); };
+        Tabs.SelectedIndexChanged += (_, _) => {
+            if (OpenSelected && Tabs.SelectedTab is {} tab) openPages?.PageShown(tab.Text);
+            else if (Tabs.SelectedTab?.Text == "Logs") ShowLastLog();
+        };
     }
 
     // ---- choices ----
@@ -539,7 +544,7 @@ internal sealed partial class MainForm : LauncherForm
     // rFactor runs (it reads the same files) or the content is being read anyway. Refresh and F5 always.
     private async void RescanContent(bool asked)
     {
-        if (OpenSelected) return;
+        if (OpenSelected) { openPages?.Refresh(); return; }
         if (IsDisposed || SelfTesting && !asked || SelectedInstall() is not { } game || content is not { } before) return;
         if (contentChecking || !asked && (supervisor is { HasExited: false } || DateTime.UtcNow - contentCheckedAt < TimeSpan.FromSeconds(5))) return;
         contentChecking = true;
@@ -745,14 +750,47 @@ internal sealed partial class MainForm : LauncherForm
     {
         if (useOpen && openPages is null)
         {
-            openPages = new(this, SelectedInstall());
+            openPages = new(this, SelectedInstall(), () => content);
+            openPages.SeatBindings.Content = seatBindingsHost;
+            openPages.Navigate += key => { if (openTabs?.FirstOrDefault(t => t.Text == key) is { } tab) Tabs.SelectedTab = tab; };
             openPages.ReturnToOriginal += () => engine.SelectedIndex = 0;
+            openPages.OriginalSelection = () => new("Direct3D 9", Selected(mod), Selected(car), Selected(track), Selected(start), CurrentRace());
+            openPages.Saving += () => {
+                var current = LauncherSettings.Load();
+                var updated = current with { SeatPanelKeys = PanelKeysChoice, SeatPanelPad = PanelPadChoice, SeatPanelWheel = PanelWheelChoice };
+                if (updated != current) LauncherSettings.Save(updated);
+            };
             openPages.Changed += EnableActions;
         }
+        else if (useOpen) openPages!.UseInstallation(SelectedInstall());
         originalTabs ??= Tabs.TabPages.Cast<TabPage>().ToArray();
+        if (openPages != null)
+        {
+            var parent = originalTabs.Single(t => t.Text == "Controls").Controls[0];
+            if (useOpen)
+            {
+                seatBindings.Tag = parent.Controls.GetChildIndex(seatBindings);
+                parent.Controls.Remove(seatBindings);
+                seatBindingsHost.Child = seatBindings;
+            }
+            else if (seatBindingsHost.Child != null)
+            {
+                seatBindingsHost.Child = null;
+                parent.Controls.Add(seatBindings);
+                parent.Controls.SetChildIndex(seatBindings, (int)seatBindings.Tag!);
+            }
+        }
         if (useOpen && openTabs == null)
         {
-            openTabs = openPages!.Pages.Select(item =>
+            var modern = Modern.Ui.Button("Switch to the Modern interface", "OpenSwitchInterface");
+            modern.Click += (_, _) => SwitchInterface();
+            ((Modern.PageStack)openPages!.Pages["Advanced"].Content).Add(modern);
+            var browser = Modern.Ui.Button("Get mods…", "OpenGetMods");
+            browser.Click += (_, _) => OpenGetMods();
+            ((Modern.PageStack)openPages.Pages["Mods"].Content).Add(browser);
+            string[] order = ["Drive","Times","Setups","Replays","Championships","Mods","Video","VR","Controls","Apps","Advanced","Logs",
+                "Statistics","Screenshots","Cars","Tracks"];
+            openTabs = openPages.Pages.OrderBy(item => Array.IndexOf(order, item.Key)).Select(item =>
             {
                 var tab = new TabPage(item.Key) { Name = "Open" + item.Key + "Page" };
                 item.Value.Resources.MergedDictionaries.Add(new Modern.Theme());
@@ -760,6 +798,7 @@ internal sealed partial class MainForm : LauncherForm
                 return tab;
             }).ToArray();
         }
+        if (!useOpen) { drivePresets = DrivePresets.Load(); FillDrivePresets(null); }
         restore.Visible = !useOpen;
         Tabs.SuspendLayout();
         Tabs.TabPages.Clear();
@@ -780,7 +819,11 @@ internal sealed partial class MainForm : LauncherForm
             launchDesktop.Enabled = !running && open.Ready;
             launchVr.Enabled = !running && open.VrReady;
             save.Enabled = open.CanSave;
-            restore.Enabled = refreshContent.Enabled = false;
+            engine.Enabled = !running && !open.Busy;
+            endSession.Visible = endSession.Enabled = open.Generating || open.Running;
+            endSession.Text = open.Generating ? "Cancel generation" : "End session";
+            refreshContent.Enabled = open.CanRefresh;
+            restore.Enabled = false;
             notice.Text = open.Message;
             return;
         }
@@ -1021,7 +1064,7 @@ internal sealed partial class MainForm : LauncherForm
     private void SwitchInterface()
     {
         if (supervisor is not null || previewBatch is not null) { notice.Text = "Wait for the session to end before switching the interface."; return; }
-        if (!SaveChoices()) return;
+        if (OpenSelected ? openPages!.CanSave && !openPages.SaveSettings() : !SaveChoices()) return;
         try
         {
             Program.StartInterface(classic: false);

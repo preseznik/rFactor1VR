@@ -203,6 +203,21 @@ internal sealed partial class MainForm
     private void ApplyDrivePreset()
     {
         if (FindDrivePreset(Selected(drivePreset)) is not { } preset || content is null) return;
+        ApplyDriveSelection(preset);
+    }
+
+    private void CopyOpenDrive()
+    {
+        if (content == null || openPages?.CurrentSelection is not { Mod: { } modFile } preset ||
+            !string.Equals(SelectedInstall(), openPages.Install.Game, StringComparison.OrdinalIgnoreCase) ||
+            !content.Cars(modFile).Any(item => item.Path.Equals(preset.Car, StringComparison.OrdinalIgnoreCase)) ||
+            !content.Tracks(modFile, preset.Car).Any(item => item.Path.Equals(preset.Track, StringComparison.OrdinalIgnoreCase)))
+        { notice.Text = "Choose a matching car, track and series in Open-rFactor first."; return; }
+        ApplyDriveSelection(preset);
+    }
+
+    private void ApplyDriveSelection(DrivePreset preset)
+    {
         var missing = new List<string>();
         if (preset.Mod is { } rfm)
         {

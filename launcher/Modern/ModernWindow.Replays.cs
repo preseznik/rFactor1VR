@@ -43,6 +43,9 @@ internal sealed partial class ModernWindow
     private int replaysUnreadable, replaysVersion;
     private string? replaysGame, replaysFolder, replayToSelect;
 
+    private readonly TextButton openPlay = Ui.Button("Play", "OpenPlayReplay");
+    private readonly TextButton openPlayVr = Ui.Button("Play in VR", "OpenPlayReplayVr");
+
     private void BuildReplaysPage()
     {
         var page = Page("Replays", "Media", "Replays", 1300);
@@ -51,6 +54,11 @@ internal sealed partial class ModernWindow
         page.Add(replaysSummary);
         replaysList.Height = 320;
         page.Add(replaysList);
+        var play = Ui.Row(openPlay, openPlayVr, Ui.Hint("F10 switches between the track and replay studio in VR."));
+        page.Add(play);
+        play.Loaded += (_, _) => Ui.Shown(play, OpenSelected);
+        openPlay.Click += async (_, _) => { if (OpenSelected && SelectedReplay() is { } replay) await openPages!.Play(replay.Path, false); };
+        openPlayVr.Click += async (_, _) => { if (OpenSelected && SelectedReplay() is { } replay) await openPages!.Play(replay.Path, true); };
         page.Add(Ui.Row(keepReplay, renameReplay, deleteReplay, importReplay, exportReplay, showReplay));
         leftoversRow = Ui.Row(leftoversText, deleteLeftovers);
         leftoversText.VerticalAlignment = VerticalAlignment.Center;
@@ -120,8 +128,14 @@ internal sealed partial class ModernWindow
     private async Task LoadReplaysAsync()
     {
         var version = ++replaysVersion;
-        var game = SelectedInstall();
-        var folder = game is null || Installations.Problem(game) is not null ? null : Replays.Folder(game);
+        var game = OpenSelected ? openPages?.MediaRoot : SelectedInstall();
+        var folder = game is null ? null : OpenSelected ? openPages!.ReplayDirectory :
+            Installations.Problem(game) is not null ? null : Replays.Folder(game);
+        if (replaysFolder != folder)
+        {
+            replays = []; replayLeftovers = []; replaysFolder = null; replaysGame = null;
+            FillReplays();
+        }
         (List<ReplayFile> Replays, int Unreadable, List<FileInfo> Leftovers) loaded = ([], 0, []);
         if (folder is not null)
         {
@@ -138,15 +152,16 @@ internal sealed partial class ModernWindow
         replayToSelect = null;
     }
 
-    private string ReplayTrackLabel(ReplayFile replay) => content?.ReplayTrack(replay.Scene)?.Label ?? Path.GetFileNameWithoutExtension(replay.Scene);
-    private string ReplayCarLabel(string vehicle) => content?.ReplayCar(vehicle) ?? Path.GetFileNameWithoutExtension(vehicle);
-    private bool ReplayAutoNamed(ReplayFile replay) => Replays.AutoNamed(replay.Name, content?.ReplayTrack(replay.Scene)?.TrackName);
+    private (string Label, string TrackName)? ReplayTrack(string scene) => OpenSelected ? openPages!.ReplayTrack(scene) : content?.ReplayTrack(scene);
+    private string ReplayTrackLabel(ReplayFile replay) => ReplayTrack(replay.Scene)?.Label ?? Path.GetFileNameWithoutExtension(replay.Scene);
+    private string ReplayCarLabel(string vehicle) => (OpenSelected ? openPages!.ReplayCar(vehicle) : content?.ReplayCar(vehicle)) ?? Path.GetFileNameWithoutExtension(vehicle);
+    private bool ReplayAutoNamed(ReplayFile replay) => Replays.AutoNamed(replay.Name, ReplayTrack(replay.Scene)?.TrackName);
 
     private void FillReplays()
     {
         var keep = replayToSelect ?? SelectedReplay()?.Path;
         var words = replaysFilter.Text.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var rows = replays.Select(r => (Replay: r, Track: ReplayTrackLabel(r), Mod: content?.ReplayMod(r.Mod) ?? Path.GetFileNameWithoutExtension(r.Mod),
+        var rows = replays.Select(r => (Replay: r, Track: ReplayTrackLabel(r), Mod: (OpenSelected ? openPages!.ReplayMod(r.Mod) : content?.ReplayMod(r.Mod)) ?? Path.GetFileNameWithoutExtension(r.Mod),
                 Car: r.Focus is { } focus ? ReplayCarLabel(focus.Vehicle) : ""))
             .Where(row => words.All(word => new[] { row.Replay.Name, row.Track, row.Mod, row.Car }.Concat(row.Replay.Drivers.Where(d => !d.SafetyCar).Select(d => d.Name))
                 .Any(f => f.Contains(word, StringComparison.CurrentCultureIgnoreCase))))
@@ -183,7 +198,9 @@ internal sealed partial class ModernWindow
     {
         if (WindowClosing) return;
         var replay = SelectedReplay();
-        var running = supervisor is not null;
+        var running = supervisor is not null || OpenSelected && openPages?.Busy == true;
+        openPlay.IsEnabled = replay != null && openPages?.CanPlay(false) == true;
+        openPlayVr.IsEnabled = replay != null && openPages?.CanPlay(true) == true;
         importReplay.IsEnabled = replaysGame is not null;
         exportReplay.IsEnabled = replay is not null;
         showReplay.IsEnabled = replay is not null || replaysFolder is not null && Directory.Exists(replaysFolder);
@@ -224,7 +241,7 @@ internal sealed partial class ModernWindow
     private Task KeepReplay()
     {
         if (SelectedReplay() is not { } replay || replaysFolder is null) return Task.CompletedTask;
-        var name = Replays.KeepName(replay, content?.ReplayTrack(replay.Scene)?.TrackName, replaysFolder);
+        var name = Replays.KeepName(replay, ReplayTrack(replay.Scene)?.TrackName, replaysFolder);
         return RenameReplay(replay, name, kept: true);
     }
 
@@ -341,9 +358,14 @@ internal sealed partial class ModernWindow
 
     private void LoadReplaySettings()
     {
+        if (openMediaPath != null) return;
         replayProfile = SelectedInstall() is { } game && Ui.Selected(profile) is { } driver
             ? ReplaySettings.FromPlayer(Installations.PlayerFilePath(game, driver)) : new ReplaySettings();
-        var p = replayProfile;
+        ShowReplaySettings(replayProfile);
+    }
+
+    private void ShowReplaySettings(ReplaySettings p)
+    {
         static void Box(Tick box, int? value) { box.IsEnabled = value is not null; box.Checked = value is 1; }
         static void Set(NumberBox box, int? value) { box.IsEnabled = value is not null; if (value is { } v) box.Value = Math.Clamp(v, box.Minimum, box.Maximum); }
         Box(replayRecord, p.Record);

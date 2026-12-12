@@ -74,6 +74,9 @@ internal sealed partial class ModernWindow
         Field(page, "Game folder", install);
         page.Add(Ui.Row(addInstall, removeInstall));
         Field(page, "Profile", profile);
+        var copyDrive = Ui.Button("Use Open-rFactor selection", "CopyOpenDrive");
+        copyDrive.Click += (_, _) => CopyOpenDrive();
+        page.Add(Ui.Row(copyDrive));
         page.Add(skipIntro);
         Ui.Tip(profile, "The selected rFactor driver profile supplies its settings, controls and career.");
 
@@ -129,7 +132,7 @@ internal sealed partial class ModernWindow
     private void PreviewsChanged(PreviewSource source)
     {
         ForgetPicture(source);
-        RefreshDrivePreviews(true);
+        if (!OpenSelected) RefreshDrivePreviews(true);
     }
 
     private void CaptureSelectedCar()

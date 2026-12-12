@@ -22,9 +22,10 @@ internal sealed partial class MainForm
     private int capturingPanelKey = -1;
     private bool applyingPanel;
 
+    private readonly VerticalStack seatBindings = new();
+    private readonly System.Windows.Forms.Integration.WindowsFormsHost seatBindingsHost = new();
     private void BuildPanelControls(Control page)
     {
-        Section(page, "In-game seat and HUD panel");
         var keyWidth = new Size(LogicalToDeviceUnits(124), 0); // one width per column, so the rows line up
         page.Controls.Add(Hint("Move the seat and the HUD from the cockpit, with the headset on. Each row: a keyboard key, an Xbox controller button and a wheel button; all three work."));
         for (var i = 0; i < PanelControls.Count; ++i)

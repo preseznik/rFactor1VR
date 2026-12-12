@@ -8,6 +8,7 @@ namespace RFactor1VR;
 
 internal sealed record PreviewSource(string ContentPath, bool IsTrack, string? Team = null)
 {
+    internal string? ArchivedImage { get; init; }
     private static readonly string[] Extensions = [".png", ".jpg", ".jpeg", ".tga", ".bmp"];
 
     internal string OverridePath(string game)
@@ -34,6 +35,7 @@ internal sealed record PreviewSource(string ContentPath, bool IsTrack, string? T
             try { return Read(file); }
             catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or ExternalException) { }
         }
+        if (ArchivedImage is { } path && File.Exists(path)) return Read(path);
         return null;
     }
 
@@ -64,7 +66,7 @@ internal sealed record PreviewSource(string ContentPath, bool IsTrack, string? T
         finally { File.Delete(temporary); }
     }
 
-    private static Bitmap Read(string file)
+    internal static Bitmap Read(string file)
     {
         using var stream = File.OpenRead(file);
         if (stream.Length is < 18 or > 32 * 1024 * 1024) throw new InvalidDataException("Invalid or oversized preview image.");

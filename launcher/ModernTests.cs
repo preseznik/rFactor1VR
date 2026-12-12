@@ -108,7 +108,7 @@ internal static class ModernTests
             window.ShowPage("Drive");
             var engine = window.FindForTest<ComboBox>("Engine")!;
             engine.SelectedIndex = 1;
-            check(window.PageKeys.SequenceEqual(["Drive", "Video", "VR"]) &&
+            check(window.PageKeys.SequenceEqual(Pages) &&
                   window.FindForTest<Modern.ValueSlider>("OpenClock") != null, "Open-rFactor uses the main window and time slider");
             foreach (var page in window.PageKeys.ToArray())
             {
@@ -116,9 +116,51 @@ internal static class ModernTests
                 Pump(() => false, 50);
                 Render(window, Path.Combine(shots, "Open-" + page + ".png"));
             }
+            foreach (var name in new[] { "OpenCopyDrive", "OpenLiveFilters", "OpenPresetMirrors", "OpenRefresh", "OpenShader",
+                         "OpenLanguage", "OpenWidescreen", "OpenMultiView", "PanelKey0", "PanelPad9", "PanelWheel12",
+                         "OpenWet", "OpenAmbient", "OpenShadows", "OpenDirectNeural", "OpenFrameTrace",
+                         "OpenExposure", "OpenAppsEdge", "OpenMirrorControls", "OpenMirrorEye", "OpenTimeMode", "OpenNearClip",
+                         "OpenLoose", "OpenSpeed", "OpenWeather", "OpenDesktopMirrors", "OpenVrMirrors", "OpenHudWidth",
+                         "OpenHudDistance", "OpenHudHeight", "OpenRuntime", "OpenAdapter", "OpenResolution", "OpenSamples" })
+                check(window.FindForTest<FrameworkElement>(name) != null, $"The Open-rFactor setting {name} is still available");
+            var vulkanWet = window.FindForTest<Modern.Tick>("OpenWet")!;
+            var edge = window.FindForTest<ComboBox>("OpenAppsEdge")!;
+            vulkanWet.Checked = false;
+            edge.SelectedIndex = 3;
+            var narrow = window.Width;
+            foreach (var (theme, _) in Themes.All.Reverse())
+            {
+                window.FindForTest<RadioButton>("Theme-" + theme)!.IsChecked = true;
+                foreach (var width in new[] { narrow, 1480d })
+                {
+                    window.Width = width;
+                    foreach (var key in new[] { "Drive", "Video" })
+                    {
+                        window.ShowPage(key);
+                        Pump(() => false, 40);
+                        Render(window, Path.Combine(shots, $"Open-{key}-{theme}-{width:0}.png"));
+                    }
+                }
+            }
+            window.Width = narrow;
             window.ShowPage("Drive");
             window.FindForTest<ComboBox>("Engine")!.SelectedIndex = 0;
             check(window.PageKeys.SequenceEqual(Pages) && engine.SelectedIndex == 0, "Switching back restores all rFactor pages");
+            engine.SelectedIndex = 1;
+            check(!window.FindForTest<Modern.Tick>("OpenWet")!.Checked && window.FindForTest<ComboBox>("OpenAppsEdge")!.SelectedIndex == 3,
+                "Switching engines keeps unsaved Vulkan graphics and app choices");
+            engine.SelectedIndex = 0;
+            var installs = window.FindForTest<ComboBox>("Install")!;
+            var other = Path.Combine(shots, "second install");
+            Directory.CreateDirectory(Path.Combine(other, "GameData"));
+            Directory.CreateDirectory(Path.Combine(other, "UIData"));
+            File.WriteAllText(Path.Combine(other, "UIData", "UI.OSC"), "");
+            installs.SelectedIndex = installs.Items.Add(new Option(other, other));
+            engine.SelectedIndex = 1;
+            check(window.FindForTest<System.Windows.Controls.TextBox>("OpenGameData")?.Text == other,
+                "Modern refreshes the Open-rFactor folder after changing Direct3D installations");
+            engine.SelectedIndex = 0;
+            installs.Items.Clear();
             var recording = window.SectionHeadings.Single(h => h.Title == "Recording");
             recording.Collapsed = true;
             check(window.WindowPreferences.Collapsed().Contains("Recording"), "a collapsed section is remembered");

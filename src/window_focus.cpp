@@ -6,6 +6,7 @@
 #include "live_bindings.h"
 #include "pad_rumble.h"
 #include <MinHook.h>
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <cstring>
 
@@ -219,6 +220,22 @@ int __fastcall HookPump(void* self, void* edx) {
     return realPump(self, edx);
 }
 
+// The realtime view covers the client area and receives the clicks itself.
+LRESULT CALLBACK ViewProc(HWND view, UINT message, WPARAM key, LPARAM point, UINT_PTR id, DWORD_PTR) {
+    if(message == WM_NCDESTROY) RemoveWindowSubclass(view, ViewProc, id);
+    if(message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) {
+        LPARAM client = point;
+        if(message != WM_MOUSEWHEEL && message != WM_MOUSEHWHEEL) {
+            POINT p{static_cast<short>(LOWORD(point)),static_cast<short>(HIWORD(point))};
+            MapWindowPoints(view,window,&p,1);
+            client = MAKELPARAM(p.x,p.y);
+        }
+        if(GetConfig().appsEdge && apps::Message(message,key,client)) return 0;
+        if(chase::HandleMouse(window,message,key,client)) return 0;
+    }
+    return DefSubclassProc(view,message,key,point);
+}
+
 LRESULT CALLBACK GameWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     if(GetConfig().appsEdge && apps::Message(message, wParam, lParam)) return 0;
     if(chase::HandleMouse(hwnd, message, wParam, lParam)) return message == WM_SETCURSOR ? TRUE : 0;
@@ -345,6 +362,8 @@ void WatchGameWindow(HWND hwnd) noexcept {
             static_cast<void*>(hwnd), GetLastError());
         return;
     }
+    if(HWND view=FindWindowExW(hwnd,nullptr,L"CUBERealtime",nullptr))
+        if(!SetWindowSubclass(view,ViewProc,1,0)) Log("window: could not route realtime mouse input");
     Log("window: %p subclassed (%s, stock procedure %p): %s%s", static_cast<void*>(hwnd), unicode ? "unicode" : "ansi",
         reinterpret_cast<void*>(stockProc), closeInstalled ? "closing quits rFactor" : "closing does nothing",
         GetConfig().keepActive ? ", focus loss is withheld" : "");

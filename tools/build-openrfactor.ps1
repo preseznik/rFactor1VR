@@ -54,15 +54,22 @@ if ($Upstream) {
     $vulkan = Join-Path $source 'platforms\pc\src\vulkan'
     New-Item -ItemType Directory -Force "$vulkan\openxr" | Out-Null
     Copy-Item "$sdk\include\openxr\*.h" "$vulkan\openxr"
-    Copy-Item "$root\openrfactor\rf1vr.h","$root\openrfactor\rf_xr.h" "$source\game"
-    Copy-Item "$root\openrfactor\rf_xr.c" $vulkan
+    foreach ($name in 'rf1vr.h','rf_filter.h','rf_filter_app.h','rf_drive_apps.h','rf_weather_app.h','rf_filter_shader.h','rf_air_shader.h','rf_neural_gpu.h','rf_xr.h','rf_xr.c') {
+        $inputFile = Join-Path "$root\openrfactor" $name
+        $outputFile = if ($name -eq 'rf_xr.c') { Join-Path $vulkan $name } else { Join-Path "$source\game" $name }
+        if (!(Test-Path -LiteralPath $outputFile) -or (Get-FileHash $inputFile).Hash -ne (Get-FileHash $outputFile).Hash) {
+            Copy-Item -LiteralPath $inputFile -Destination $outputFile
+            # Copy-Item preserves source timestamps. Ninja must see a changed embedded shader.
+            (Get-Item -LiteralPath $outputFile).LastWriteTimeUtc = [DateTime]::UtcNow
+        }
+    }
 }
 & "$source\platforms\pc\build_pc.ps1"
 if ($LASTEXITCODE) { throw 'Open-rFactor build failed.' }
 $dist = Join-Path $source 'dist\rfpc'
 if (!$Upstream) {
     Copy-Item "$source\NOTICE","$source\LICENSE" $dist
-    Copy-Item "$root\openrfactor\integration.patch","$root\openrfactor\rf1vr.h" $dist
+    Copy-Item "$root\openrfactor\integration.patch","$root\openrfactor\rf_filter.h","$root\openrfactor\rf_filter_app.h","$root\openrfactor\rf_drive_apps.h","$root\openrfactor\rf_weather_app.h","$root\openrfactor\rf_filter_shader.h","$root\openrfactor\rf_air_shader.h","$root\openrfactor\rf_neural_gpu.h","$root\openrfactor\rf1vr.h" $dist
     Copy-Item "$root\openrfactor\rf_xr.c","$root\openrfactor\rf_xr.h","$xrBuild\src\loader\Release\openxr_loader.dll" $dist
     Copy-Item "$sdk\LICENSE" "$dist\OpenXR-Loader-LICENSE.txt"
     Write-Host "On Drive select Open-rFactor and choose $dist\rfpc.exe"

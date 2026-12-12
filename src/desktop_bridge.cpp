@@ -142,7 +142,7 @@ bool DesktopBridge::Prepare(ID3D11Texture2D* frame) {
     }
     if(pipelined_ && !correction_) {
         correction_=std::make_unique<Correction>();
-        if(!correction_->Init(device_.Get(),frame,input_.Get(),output_.Get())) {
+        if(!correction_->Init(device_.Get(),frame,input_.Get(),output_.Get(),recoverLate_)) {
             Note("pipeline shaders or textures unavailable, falling back to matching frames");
             correction_.reset();
             pipelined_=false;
@@ -151,12 +151,52 @@ bool DesktopBridge::Prepare(ID3D11Texture2D* frame) {
     return true;
 }
 
+void DesktopBridge::Retune(int strength,int tone,int detail,int blend,bool pipeline) {
+    // Drain any previous-look request through Prepare before changing transport.
+    // Its output still owns key 1, even when the new mode is synchronous.
+    if(inFlight_) {
+        pending_=true;
+        inFlight_=false;
+    }
+    resetHistory_=true;
+    if(correction_) correction_->historyTime=0;
+    neural_.intensity=strength*.01f;
+    neural_.tone=tone*.01f;
+    neural_.structure=detail*.01f;
+    neural_.mix=blend*.01f;
+    pipelined_=pipeline;
+}
+
 bool DesktopBridge::Submit(bool resetHistory) {
     shared_->requested=++sequence_;
     pendingSince_=GetTickCount64();
     shared_->neural=neural_;
     shared_->resetHistory=resetHistory;
     if(!ResetEvent(done_) || !SetEvent(request_)) return Fail("disabled: helper notification failed");
+    return true;
+}
+
+bool DesktopBridge::SharedSurfaces(HANDLE& input,HANDLE& output) const {
+    if (!shared_ || disabled_ || pipelined_) return false;
+    input=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(shared_->inputHandle));
+    output=reinterpret_cast<HANDLE>(static_cast<uintptr_t>(shared_->outputHandle));
+    return input && output;
+}
+
+bool DesktopBridge::ProcessShared(bool reset) {
+    if (!shared_ || pending_ || disabled_ || !Submit(reset || resetHistory_)) return false;
+    resetHistory_=false;
+    HANDLE waits[]{stop_,process_,done_};
+    DWORD waited=WaitForMultipleObjects(3,waits,FALSE,waitMilliseconds_);
+    if (waited==WAIT_TIMEOUT) {
+        pending_=resetHistory_=true;
+        if (++dropped_==1) Note("matching frame missed its deadline; drawing the current original scene");
+        return false;
+    }
+    if (waited!=WAIT_OBJECT_0+2 || shared_->completed!=sequence_ ||
+        InterlockedCompareExchange(&shared_->status,0,0)!=static_cast<LONG>(bridge::Status::Ready))
+        return Fail("disabled: direct helper failed or returned an unexpected frame");
+    if (++completed_==1) Note("direct matching-frame Vulkan/x64 GPU transport active");
     return true;
 }
 
@@ -175,17 +215,27 @@ bool DesktopBridge::Overlap(ID3D11Texture2D* frame,uint32_t present) {
         pendingReady_=signalled;
         inFlight_=false;
         ++dropped_;
-        if(completed_ || dropped_>=3) {
+        if(!recoverLate_ && (completed_ || dropped_>=3)) {
             pipelined_=false;
             correction_.reset();
             Note("pipeline deadline missed, discarding late output and switching to matching frames");
-        } else Note("discarding late pipeline warm-up");
+        } else if (dropped_==1) Note("discarding late pipeline result");
         return false;
     };
     bool apply=false;
     if(inFlight_) {
         HANDLE waits[]{stop_,process_,done_};
-        const auto waited=WaitForMultipleObjects(3,waits,FALSE,remaining());
+        // Open-rFactor can present its current world while the helper owns the previous pair.
+        const auto waited=WaitForMultipleObjects(3,waits,FALSE,recoverLate_ ? 0 : remaining());
+        if(waited==WAIT_TIMEOUT && recoverLate_ && GetTickCount64()-pendingSince_<=StallLimit()) {
+            if (resetHistory_ || !correction_->historyTime || present-correction_->historyFrame>6 ||
+                GetTickCount64()-correction_->historyTime>64) return false;
+            correction_->Draw(context_.Get(),true);
+            context_->CopyResource(frame,correction_->scratch.Get());
+            context_->Flush();
+            reused_=true;
+            return true;
+        }
         if(waited==WAIT_TIMEOUT) return late(false);
         if(waited!=WAIT_OBJECT_0+2 || InterlockedCompareExchange(&shared_->status,0,0)!=static_cast<LONG>(bridge::Status::Ready))
             return Fail("disabled: pipelined helper stopped, original frame retained");
@@ -195,9 +245,11 @@ bool DesktopBridge::Overlap(ID3D11Texture2D* frame,uint32_t present) {
         if(output!=S_OK) return Fail("disabled: pipelined output ownership unavailable");
         // A menu transition, missed Present or long hitch breaks continuity. Camera cuts
         // within adjacent frames are rejected on the GPU alongside local motion.
-        apply=present==lastPresent_+1 && GetTickCount64()-pendingSince_<=64;
+        const uint32_t age=present-lastPresent_;
+        apply=!resetHistory_ && age>=1 && age<=(recoverLate_ ? 6u : 1u) && GetTickCount64()-pendingSince_<=64;
         if(!apply) {
             resetHistory_=true;
+            correction_->historyTime=0;
             if(++stale_==1) Note("discarding discontinuous pipeline result, resetting history");
         }
     }
@@ -206,7 +258,10 @@ bool DesktopBridge::Overlap(ID3D11Texture2D* frame,uint32_t present) {
         return Fail("disabled: pipelined input ownership unavailable");
     }
     waitMs_+=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
-    if(apply) correction_->Draw(context_.Get());
+    if(apply) {
+        if(recoverLate_) correction_->Remember(context_.Get(),input_.Get(),output_.Get(),lastPresent_,pendingSince_);
+        correction_->Draw(context_.Get());
+    }
     // Read the old pair first, then submit the original current scene. Never feed the
     // corrected scene back to the model, and never present an old back buffer.
     context_->CopyResource(input_.Get(),frame);
@@ -228,6 +283,7 @@ bool DesktopBridge::Overlap(ID3D11Texture2D* frame,uint32_t present) {
 }
 
 bool DesktopBridge::Transfer(ID3D11Texture2D* frame,uint32_t present) {
+    reused_=false;
     if(!Prepare(frame)) return false;
     if(pipelined_) return Overlap(frame,present);
     // Timeout is a positive HRESULT, so SUCCEEDED is deliberately not used.
@@ -246,7 +302,8 @@ bool DesktopBridge::Transfer(ID3D11Texture2D* frame,uint32_t present) {
     const auto waited=WaitForMultipleObjects(3,waits,FALSE,remaining());
     if(waited==WAIT_TIMEOUT) {
         pending_=true; ++dropped_;
-        if(completed_ || dropped_>=3) return Fail("disabled: processing deadline missed; original frame retained");
+        resetHistory_=true;
+        if(!recoverLate_ && (completed_ || dropped_>=3)) return Fail("disabled: processing deadline missed; original frame retained");
         if(dropped_==1) Note("frame deadline missed; original retained, late output will be discarded");
         return false;
     }
@@ -257,14 +314,15 @@ bool DesktopBridge::Transfer(ID3D11Texture2D* frame,uint32_t present) {
     const auto acquiredOutput=outputLock_->AcquireSync(1,remaining());
     if(acquiredOutput==WAIT_TIMEOUT) {
         pending_=pendingReady_=true; ++dropped_;
-        if(completed_ || dropped_>=3) return Fail("disabled: output deadline missed; original frame retained");
+        resetHistory_=true;
+        if(!recoverLate_ && (completed_ || dropped_>=3)) return Fail("disabled: output deadline missed; original frame retained");
         return false;
     }
     if(acquiredOutput!=S_OK) return Fail("disabled: output ownership unavailable; original frame retained");
     context_->CopyResource(frame,output_.Get()); context_->Flush();
     if(outputLock_->ReleaseSync(0)!=S_OK) return Fail("disabled: output ownership release failed");
     ++completed_;
-    if(completed_==1) Note("matching-frame x86/x64 GPU transport active");
+    if(completed_==1) Note(sizeof(void*)==8 ? "matching-frame Vulkan/x64 GPU transport active" : "matching-frame x86/x64 GPU transport active");
     return true;
 }
 }

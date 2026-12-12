@@ -14,22 +14,12 @@ internal sealed partial class ModernWindow
     private readonly TextButton deletePreset = Ui.Button("Delete", "DeleteDrivePreset");
     private List<DrivePreset> drivePresets = DrivePresets.Load();
 
-    private readonly NumberBox raceOpponents = Ui.Number("RaceOpponents", 0, 60);
-    private readonly ComboBox raceEnd = Ui.Combo("RaceEnd");
-    private readonly NumberBox raceLaps = Ui.Number("RaceLaps", 1, 999);
-    private readonly NumberBox raceMinutes = Ui.Number("RaceMinutes", 1, 1440);
-    private readonly NumberBox raceStrength = Ui.Number("RaceAiStrength", 50, 120);
     private readonly ValueSlider startClock = new ValueSlider(0, 1439, tickEvery: 180, format: RaceSettings.TimeOfDay)
         { MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Stretch }.Named("RaceStartTime");
     private readonly ComboBox timeMode = Ui.Combo("TimeMode");
     private int? raceTime, practiceTime;
     private bool showingTime;
-    private readonly ComboBox raceFormation = Ui.Combo("RaceFormation");
-    private readonly ComboBox raceFlags = Ui.Combo("RaceFlags");
-    private readonly NumberBox raceDamage = Ui.Number("RaceDamage", 0, 200);
-    private readonly ComboBox raceFailures = Ui.Combo("RaceFailures");
-    private readonly NumberBox raceFuel = Ui.Number("RaceFuel", 0, 10);
-    private readonly NumberBox raceTires = Ui.Number("RaceTires", 0, 10);
+    private readonly RaceFields raceFields = new();
     private RaceSettings raceProfile = new(); // as the profile has them
 
     private FrameworkElement BuildPresetRow()
@@ -54,33 +44,10 @@ internal sealed partial class ModernWindow
     private void BuildRaceSection(PageStack page)
     {
         Section(page, "Race settings");
-        foreach (var (value, text) in new[] { (1, "Laps"), (2, "Time"), (3, "Laps or time, whichever comes first"), (0, "A share of the real race distance (set in rFactor)") })
-            raceEnd.Items.Add(new Option(value.ToString(), text));
-        foreach (var (value, text) in new[] { (0, "Standing start"), (1, "Formation lap, then a standing start"), (2, "Safety car lap, then a rolling start"),
-                     (4, "Fast rolling start"), (3, "The track's default") })
-            raceFormation.Items.Add(new Option(value.ToString(), text));
-        foreach (var (value, text) in new[] { (0, "None"), (1, "Penalties only"), (2, "Penalties and full-course yellows") })
-            raceFlags.Items.Add(new Option(value.ToString(), text));
-        foreach (var (value, text) in new[] { (0, "Off"), (1, "Normal"), (2, "Scaled with the race length") })
-            raceFailures.Items.Add(new Option(value.ToString(), text));
-
-        var first = new PageStack();
-        var second = new PageStack();
-        Field(first, "Opponents", raceOpponents);
-        Field(first, "Race ends after", raceEnd);
-        Field(first, "Laps", raceLaps);
-        Field(first, "Minutes", raceMinutes);
-        Field(first, "AI strength (%)", raceStrength);
-        Field(second, "Start", raceFormation);
-        Field(second, "Flag rules", raceFlags);
-        Field(second, "Damage (%)", raceDamage);
-        Field(second, "Mechanical failures", raceFailures);
-        Field(second, "Fuel use (×)", raceFuel);
-        Field(second, "Tyre wear (×)", raceTires);
-        page.Add(new Columns(first, second, 1000, 0.5, 30));
+        raceFields.AddTo(page);
         page.Add(Ui.Hint("rFactor's quick race settings of the selected profile, used by Race; damage, failures, fuel and tyre wear apply in practice too. " +
                          "What you change here is written into the profile when you launch, as the game's own menus would; the rest stays as rFactor has it."));
-        raceEnd.SelectionChanged += (_, _) => EnableRaceLength();
+        raceFields.End.SelectionChanged += (_, _) => EnableRaceLength();
     }
 
     // ---- race settings ----
@@ -108,20 +75,20 @@ internal sealed partial class ModernWindow
             if (profile is null || value is not { } v) { box.SelectedIndex = -1; return; }
             Ui.SelectValue(box, v.ToString());
         }
-        Set(raceOpponents, values.Opponents, p.Opponents);
-        Pick(raceEnd, values.RaceEnd, p.RaceEnd);
-        Set(raceLaps, values.Laps, p.Laps);
-        Set(raceMinutes, values.Minutes, p.Minutes);
-        Set(raceStrength, values.AiStrength, p.AiStrength);
+        Set(raceFields.Opponents, values.Opponents, p.Opponents);
+        Pick(raceFields.End, values.RaceEnd, p.RaceEnd);
+        Set(raceFields.Laps, values.Laps, p.Laps);
+        Set(raceFields.Minutes, values.Minutes, p.Minutes);
+        Set(raceFields.Strength, values.AiStrength, p.AiStrength);
         raceTime = p.StartTime is null ? null : values.StartTime;
         practiceTime = p.PracticeStartTime is null ? null : values.PracticeStartTime;
         ShowStartTime();
-        Pick(raceFormation, values.Formation, p.Formation);
-        Pick(raceFlags, values.Flags, p.Flags);
-        Set(raceDamage, values.Damage, p.Damage);
-        Pick(raceFailures, values.Failures, p.Failures);
-        Set(raceFuel, values.Fuel, p.Fuel);
-        Set(raceTires, values.Tires, p.Tires);
+        Pick(raceFields.Formation, values.Formation, p.Formation);
+        Pick(raceFields.Flags, values.Flags, p.Flags);
+        Set(raceFields.Damage, values.Damage, p.Damage);
+        Pick(raceFields.Failures, values.Failures, p.Failures);
+        Set(raceFields.Fuel, values.Fuel, p.Fuel);
+        Set(raceFields.Tires, values.Tires, p.Tires);
         EnableRaceLength();
     }
 
@@ -163,9 +130,9 @@ internal sealed partial class ModernWindow
 
     private void EnableRaceLength()
     {
-        var end = int.TryParse(Ui.Selected(raceEnd), out var value) ? value : (int?)null;
-        if (raceProfile.Laps is not null) raceLaps.IsEnabled = end is 1 or 3;
-        if (raceProfile.Minutes is not null) raceMinutes.IsEnabled = end is 2 or 3;
+        var end = int.TryParse(Ui.Selected(raceFields.End), out var value) ? value : (int?)null;
+        if (raceProfile.Laps is not null) raceFields.Laps.IsEnabled = end is 1 or 3;
+        if (raceProfile.Minutes is not null) raceFields.Minutes.IsEnabled = end is 2 or 3;
     }
 
     // What Quick drive shows; null where the profile has no such key.
@@ -174,9 +141,9 @@ internal sealed partial class ModernWindow
         static int? Number(NumberBox box, int? profile) => profile is null ? null : box.Value;
         static int? Choice(ComboBox box, int? profile) => profile is null || !int.TryParse(Ui.Selected(box), out var v) ? null : v;
         var p = raceProfile;
-        return new RaceSettings(Number(raceOpponents, p.Opponents), Choice(raceEnd, p.RaceEnd), Number(raceLaps, p.Laps), Number(raceMinutes, p.Minutes),
-            Number(raceStrength, p.AiStrength), raceTime, Choice(raceFormation, p.Formation), Choice(raceFlags, p.Flags),
-            Number(raceDamage, p.Damage), Choice(raceFailures, p.Failures), Number(raceFuel, p.Fuel), Number(raceTires, p.Tires), practiceTime);
+        return new RaceSettings(Number(raceFields.Opponents, p.Opponents), Choice(raceFields.End, p.RaceEnd), Number(raceFields.Laps, p.Laps), Number(raceFields.Minutes, p.Minutes),
+            Number(raceFields.Strength, p.AiStrength), raceTime, Choice(raceFields.Formation, p.Formation), Choice(raceFields.Flags, p.Flags),
+            Number(raceFields.Damage, p.Damage), Choice(raceFields.Failures, p.Failures), Number(raceFields.Fuel, p.Fuel), Number(raceFields.Tires, p.Tires), practiceTime);
     }
 
     private Dictionary<string, string> RaceChanges() => CurrentRace().Changes(raceProfile);
@@ -208,6 +175,21 @@ internal sealed partial class ModernWindow
     private void ApplyDrivePreset()
     {
         if (FindDrivePreset(Ui.Selected(drivePreset)) is not { } preset || content is null) return;
+        ApplyDriveSelection(preset);
+    }
+
+    private void CopyOpenDrive()
+    {
+        if (content == null || openPages?.CurrentSelection is not { Mod: { } modFile } preset ||
+            !string.Equals(SelectedInstall(), openPages.Install.Game, StringComparison.OrdinalIgnoreCase) ||
+            !content.Cars(modFile).Any(item => item.Path.Equals(preset.Car, StringComparison.OrdinalIgnoreCase)) ||
+            !content.Tracks(modFile, preset.Car).Any(item => item.Path.Equals(preset.Track, StringComparison.OrdinalIgnoreCase)))
+        { notice.Text = "Choose a matching car, track and series in Open-rFactor first."; return; }
+        ApplyDriveSelection(preset);
+    }
+
+    private void ApplyDriveSelection(DrivePreset preset)
+    {
         var missing = new List<string>();
         if (preset.Mod is { } rfm)
         {

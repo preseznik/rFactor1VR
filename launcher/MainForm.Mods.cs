@@ -89,7 +89,9 @@ internal sealed partial class MainForm
             getModsWindow.Activate();
             return;
         }
-        getModsWindow = new Modern.GetModsWindow(new Modern.ModBrowserHost(SelectedInstall, InstallArchiveFile, text => notice.Text = text));
+        getModsWindow = new Modern.GetModsWindow(new Modern.ModBrowserHost(
+            () => OpenSelected ? openPages!.PackageGame : SelectedInstall(),
+            file => OpenSelected ? Task.FromResult(openPages!.ConfirmPackage(file)) : InstallArchiveFile(file), text => notice.Text = text));
         new System.Windows.Interop.WindowInteropHelper(getModsWindow).Owner = Handle;
         System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(getModsWindow);
         getModsWindow.Closed += (_, _) => getModsWindow = null;

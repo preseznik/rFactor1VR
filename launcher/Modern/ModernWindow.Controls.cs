@@ -18,11 +18,7 @@ internal sealed partial class ModernWindow
     private ControlsContext? controlsContext;
 
     // ---- chase camera ----
-    private readonly NumberBox chaseMouseSensitivity = Ui.Number("ChaseMouseSensitivity", ChaseCameraSettings.MinSensitivity, ChaseCameraSettings.MaxSensitivity);
-    private readonly NumberBox chaseStickSensitivity = Ui.Number("ChaseStickSensitivity", ChaseCameraSettings.MinSensitivity, ChaseCameraSettings.MaxSensitivity);
-    private readonly Tick chaseInvertVertical = Ui.Check("ChaseInvertVertical", "Invert vertical for mouse and right stick");
-    private readonly Tick chaseHorizontalOnly = Ui.Check("ChaseHorizontalOnly", "Horizontal orbit only");
-    private readonly NumberBox chaseMaxDistance = Ui.Number("ChaseMaxDistance", 0, ChaseCameraSettings.MaxDistanceLimit);
+    private readonly ChaseCameraFields chase = new();
 
     // ---- recentre ----
     private readonly ShortcutBox recenterKey = new ShortcutBox { Width = 220 }.Named("RecenterShortcut");
@@ -80,7 +76,8 @@ internal sealed partial class ModernWindow
     private void BuildControlsPage()
     {
         var page = Page("Controls", "Settings", "Controls", 1100);
-        BuildChaseCameraControls(page);
+        Section(page, "Chase camera");
+        chase.AddTo(page);
 
         Section(page, "Recentre in VR");
         recenterKey.ShortcutChanged += (_, _) => RecenterChanged();
@@ -95,7 +92,10 @@ internal sealed partial class ModernWindow
         recenterBind.Click += (_, _) => BindRecenterButton();
         recenterClear.Click += (_, _) => { recenterDevice = null; RecenterChanged(); };
 
-        BuildPanelControls(page);
+        Section(page, "In-game seat and HUD panel");
+        BuildPanelControls(seatBindings);
+        page.Add(seatBindingsHost);
+        seatBindingsHost.Content = seatBindings;
 
         Section(page, "Driving controls");
         page.Add(bindingsEnabled);
@@ -147,32 +147,7 @@ internal sealed partial class ModernWindow
         PageShown += key => { if (key == "Controls") { controlsContext = null; RefreshControlsSummary(); } };
     }
 
-    private void BuildChaseCameraControls(PageStack page)
-    {
-        Section(page, "Chase camera");
-        page.Add(Ui.Hint("Hold the right mouse button to orbit or scroll to zoom. Release it to show the pointer."));
-        Field(page, "Mouse sensitivity (%)", chaseMouseSensitivity);
-        Field(page, "Right-stick sensitivity (%)", chaseStickSensitivity);
-        Field(page, "Maximum zoom out (m)", chaseMaxDistance);
-        page.Add(Ui.Hint("Use 0 for the car’s built-in zoom limit. Changes apply on the next launch in desktop or VR."));
-        page.Add(chaseInvertVertical);
-        page.Add(chaseHorizontalOnly);
-        chaseHorizontalOnly.CheckedChanged += (_, _) => chaseInvertVertical.IsEnabled = !chaseHorizontalOnly.Checked;
-    }
-
-    private void LoadChaseCameraControls()
-    {
-        var camera = (choices.ChaseCamera ?? new ChaseCameraSettings()).Normalized();
-        chaseMouseSensitivity.Value = camera.MouseSensitivity;
-        chaseStickSensitivity.Value = camera.StickSensitivity;
-        chaseInvertVertical.Checked = camera.InvertVertical;
-        chaseHorizontalOnly.Checked = camera.HorizontalOnly;
-        chaseInvertVertical.IsEnabled = !camera.HorizontalOnly;
-        chaseMaxDistance.Value = camera.MaxDistance;
-    }
-
-    private ChaseCameraSettings ChaseCameraChoice => new(chaseMouseSensitivity.Value,
-        chaseStickSensitivity.Value, chaseInvertVertical.Checked, chaseHorizontalOnly.Checked, chaseMaxDistance.Value);
+    private ChaseCameraSettings ChaseCameraChoice => chase.Value;
 
     private void LoadControls()
     {
@@ -192,7 +167,7 @@ internal sealed partial class ModernWindow
         LoadSteeringFields();
         RecenterChanged();
         LoadPanelControls();
-        LoadChaseCameraControls();
+        chase.Load(choices.ChaseCamera);
     }
 
     // The profile's controller file and the connected controllers (read when the page is shown).
@@ -341,9 +316,10 @@ internal sealed partial class ModernWindow
     // ---- in-game seat and HUD panel ----
     // Per action of the panel (src/seat_panel.cpp): a keyboard key (click, then press the key), an Xbox
     // controller button (a list) and a wheel or other controller button. All three work at once in the game.
+    private readonly PageStack seatBindings = new();
+    private readonly ContentControl seatBindingsHost = new();
     private void BuildPanelControls(PageStack page)
     {
-        Section(page, "In-game seat and HUD panel");
         page.Add(Ui.Hint("Move the seat and the HUD from the cockpit, with the headset on. Each row: a keyboard key, an Xbox controller button and a wheel button; all three work."));
         for (var i = 0; i < PanelControls.Count; ++i)
         {
@@ -390,7 +366,7 @@ internal sealed partial class ModernWindow
                          "Up and down move it up and down, back and forward move the seat back and forward or the HUD closer and further, sideways moves it left and right (on the keyboard also Shift with back and forward), " +
                          "and narrower / wider size the HUD; held, they repeat. Save and close keeps the changes for the next launches too, Cancel undoes them, Reset puts the page shown back to the defaults. " +
                          "They are saved like the VR page's Seat and HUD values: for the car when it has its own values there, otherwise for all cars of the mod. " +
-                         "While the panel is open rFactor sees neither its keys nor the Xbox controller's buttons; wheel buttons still reach the game, so bind ones it does not use. " +
+                         "Use buttons that do not operate the car. Open-rFactor also supports this panel on desktop. " +
                          "Click a key to change it (Backspace: none, for the optional ones). Wheel D-pad to move binds a connected wheel's D-pad to up, down, back and forward."));
         panelDefaults.Click += (_, _) =>
         {

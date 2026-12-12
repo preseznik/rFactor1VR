@@ -8,3 +8,8 @@ target_link_libraries(rFactor1VR-neural PRIVATE d3d11 d3d12 dxgi d3dcompiler bcr
 add_library(rf1vr-nr-caller SHARED third_party/nr-caller/caller_shim.cpp)
 set_target_properties(rf1vr-nr-caller PROPERTIES OUTPUT_NAME "nvngx.dll_rfactor1vr")
 add_dependencies(rFactor1VR-neural rf1vr-nr-caller)
+add_library(rf1vr-neural-surface SHARED openrfactor_surface.cpp ../src/desktop_bridge.cpp)
+target_compile_features(rf1vr-neural-surface PRIVATE cxx_std_20)
+target_compile_definitions(rf1vr-neural-surface PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(rf1vr-neural-surface PRIVATE /W4 /EHsc)
+target_link_libraries(rf1vr-neural-surface PRIVATE d3d11 dxgi d3dcompiler bcrypt)

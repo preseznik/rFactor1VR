@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.21 (Experimental)
+
+**Open-rFactor in the main launcher**
+
+- Switch between Direct3D 9 and Open-rFactor with the same Quick Drive cards, search, ratings and session controls. Open-rFactor starts with your usual game folder. Under **Installation and profile**, copy your selection in either direction when you want to use the same car and track.
+- Use championships, lap times, statistics, car previews, setups, replays and screenshots with your Open-rFactor profile. **Mods → Check content** helps find missing content. Cars and layouts that share a filename in different folders are now selectable separately.
+- Turn on **Settings → Controls → Mirror Direct3D 9 controls** to use your existing bindings. Turn it off to return to your separate 64-bit bindings. Swingman now supports right-button mouse orbit, wheel zoom and right-stick controls.
+
+**Filters and in-game apps**
+
+- Try **Pure Dynamic**, **Nordschleife**, **Motorsport TV**, **Midnight Racing** and **Crystal VR+** on Vulkan desktop and in VR. Tune 24 settings for day and night, compare with Original, save a copy or remember a filter for a track.
+- Move the pointer to your chosen screen edge to open **Filters**, **Seat & HUD**, **Graphics**, **Weather** and **Controls**. Adjust the view, change the sky and visual time, or rebind keys while driving. In VR, use the mouse in the game window.
+- Experimental desktop **DLSS 5** is available in Open-rFactor. Choose your own compatible 64-bit runtime and adjust the effect in the Graphics app. The NVIDIA runtime is not included.
+
+**VR and display**
+
+- Choose the default OpenXR runtime, SteamVR or VDXR for Open-rFactor. Adjust cockpit clipping, comfort, recentring and the desktop mirror. Save separate mirror choices by car or series.
+- Switching engines keeps your Vulkan settings, including HUD placement, weather, extended race limits and rendering options.
+- Fixed a white window that could appear when starting Direct3D 9 in windowed mode.
+
+VR testing for this build used an OpenXR test compositor. Physical headset testing is still pending.
+
+Built on [Open-rFactor, by retromodding90](https://github.com/retromodding90/Open-rFactor).
+
 ## 0.1.20 (Experimental)
 
 - Choose **Open-rFactor · Vulkan 64-bit** in **Drive → Engine** to play on a monitor or in VR. The installer and portable ZIP include the engine. It uses your existing rFactor installation and keeps its profiles and settings in a separate folder.

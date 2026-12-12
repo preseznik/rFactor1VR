@@ -12,7 +12,7 @@
     <AssemblyName>rFactor1VR</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\logo.ico</ApplicationIcon>
-    <Version>0.1.20</Version>
+    <Version>0.1.21</Version>
     <ReleaseChannel Condition="'$(ReleaseChannel)' == ''">Experimental</ReleaseChannel>
     <BuildUtc Condition="'$(BuildUtc)' == ''">Development build</BuildUtc>
     <BuildRevision Condition="'$(BuildRevision)' == ''">local</BuildRevision>
@@ -48,5 +48,6 @@
     <Content Condition="Exists('$(InputBin)\driving_input.dll')" Include="$(InputBin)\driving_input.dll" Link="driving_input.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <!-- The optional x64 desktop helper and MIT caller shim stay beside the launcher. -->
     <Content Condition="Exists('$(InputBin)\rFactor1VR-neural.exe')" Include="$(InputBin)\rFactor1VR-neural.exe;$(InputBin)\nvngx.dll_rfactor1vr.dll" Link="renderer\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Condition="Exists('$(InputBin)\rf1vr-neural-surface.dll')" Include="$(InputBin)\rf1vr-neural-surface.dll" Link="renderer\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 </Project>

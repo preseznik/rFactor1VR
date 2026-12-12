@@ -50,7 +50,7 @@ internal sealed class DrivingControlsForm : LauncherForm
         public BufferedListView() => DoubleBuffered = true; // the lit cells repaint without flicker
     }
 
-    public DrivingControlsForm(DrivingControls current, ControlsContext context)
+    public DrivingControlsForm(DrivingControls current, ControlsContext context, bool permanent = false)
     {
         settings = current.Copy();
         this.context = context;
@@ -72,7 +72,7 @@ internal sealed class DrivingControlsForm : LauncherForm
         layout.Controls.Add(enabled, 0, 0);
         var profileText = context.ProfileFile is null
             ? "The profile's controls could not be read (no profile chosen on the Drive tab, or rFactor has not created its controller file yet)."
-            : $"Controls you bind here replace the profile's ({context.Profile}) for launcher sessions only; the others keep the profile's, as set in rFactor's Controls menu. " +
+            : permanent ? $"Saved bindings are written to the Open-rFactor controller file for {context.Profile}." : $"Controls you bind here replace the profile's ({context.Profile}) for launcher sessions only; the others keep the profile's, as set in rFactor's Controls menu. " +
               "Controllers are found by name at each launch, so a re-plugged wheel keeps its bindings.";
         profileText += " Press a button or key, or move an axis, to see its bindings light up: bright where a launcher session uses them.";
         layout.Controls.Add(new Label { Text = profileText, AutoSize = true, MaximumSize = new(940, 0), Margin = new(0, 6, 0, 10), Tag = "hint", UseMnemonic = false }, 0, 1);

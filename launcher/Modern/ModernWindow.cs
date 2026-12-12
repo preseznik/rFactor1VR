@@ -206,6 +206,8 @@ internal sealed partial class ModernWindow : Window
         openLogs.Click += (_, _) => { if (OpenSelected) openPages!.OpenData(); else OpenFolder(Installations.LogDirectory); };
         endSession.Click += async (_, _) =>
         {
+            if (OpenSelected && openPages is { Running: true }) { openPages.EndSession(); return; }
+            if (OpenSelected && openPages is { Generating: true }) { openPages.StopGeneration(); endSession.IsEnabled = false; return; }
             if (previewBatch is not null) { StopPreviewBatch(); return; }
             if (sessionGame is not { } game) return;
             endSession.IsEnabled = false;
@@ -423,20 +425,43 @@ internal sealed partial class ModernWindow : Window
         if (currentPage == page.Key) return;
         currentPage = page.Key;
         pageHost.Content = page.Element;
-        if (!OpenSelected) PageShown?.Invoke(page.Key);
+        if (OpenSelected && openPages is { } open)
+        {
+            if (page.Key is "Times" or "Statistics") { open.RefreshResults(); FillTimes(); }
+            else if (page.Key is "Cars" or "Tracks") PageShown?.Invoke(page.Key);
+            else if (page.Key is "Replays" or "Screenshots" or "Setups")
+            {
+                if (page.Key != "Setups") PrepareOpenMedia(open);
+                PageShown?.Invoke(page.Key);
+            }
+            else if (page.Key == "GetMods") { if (!SelfTesting) _ = modBrowser!.Start(); }
+            else open.PageShown(page.Key);
+        }
+        else PageShown?.Invoke(page.Key);
     }
 
     // A collapsible section heading on a page; collapsed titles are remembered (launcher-window.json).
     private SectionHeading Section(PageStack page, string title)
     {
         var heading = new SectionHeading(title);
-        heading.CollapsedChanged += (_, _) =>
-        {
-            if (!applyingSections) windowPrefs = windowPrefs.WithCollapsed(sectionHeadings.Where(h => h.Collapsed).Select(h => h.Title).Distinct());
-        };
-        sectionHeadings.Add(heading);
+        RegisterHeading(heading);
         page.Add(heading);
         return heading;
+    }
+
+    private void RegisterHeading(SectionHeading heading)
+    {
+        if (sectionHeadings.FirstOrDefault(other => other.Title == heading.Title) is { } shared)
+        {
+            heading.SetBinding(SectionHeading.IsCheckedProperty, new System.Windows.Data.Binding("IsChecked") {
+                Source = shared, Mode = System.Windows.Data.BindingMode.TwoWay });
+            return;
+        }
+        heading.CollapsedChanged += (_, _) =>
+        {
+            if (!applyingSections) windowPrefs = windowPrefs.WithCollapsed(sectionHeadings.Where(h => h.Collapsed).Select(h => h.Title));
+        };
+        sectionHeadings.Add(heading);
     }
 
     private bool applyingSections;
@@ -508,14 +533,19 @@ internal sealed partial class ModernWindow : Window
         page.Add(appsEnabled);
         for (var i = 0; i < Choices.Edges.Length; i++) appsEdge.Items.Add(new Option(i.ToString(), Choices.Edges[i]));
         Field(page, "Reveal edge", appsEdge);
+        AddAppDescriptions(page);
+        page.Add(Ui.Hint("Apps use D3D9On12. Use Save as or Use on track to keep filter edits. Graphics and keyboard changes last for one drive."));
+    }
+
+    internal static void AddAppDescriptions(PageStack page)
+    {
         page.Add(Ui.Hint("Pause the pointer at the selected edge. The app bar runs vertically on the sides and horizontally at the top or bottom. Click an app to open it. Press Esc or click outside to close. In VR, use the mouse in the game window."));
-        Section(page, "Available apps");
+        page.Add(new SectionHeading("Available apps"));
         page.Add(Ui.Hint("Filters    Browse your library and compare a look with Original."));
         page.Add(Ui.Hint("Seat & HUD    Adjust your view and instruments. Save to the active car or mod preset, or cancel to undo."));
         page.Add(Ui.Hint("Graphics    Tune materials, wetness and lights. To adjust DLSS 5, enable live rendering in Video before starting a desktop drive."));
         page.Add(Ui.Hint("Weather    Change the sky, cloud shadows and visual time for this drive. The race clock and grip stay unchanged."));
         page.Add(Ui.Hint("Controls    Reassign a keyboard control to a free key. Use the launcher for wheel, controller and permanent bindings."));
-        page.Add(Ui.Hint("Apps use D3D9On12. Use Save as or Use on track to keep filter edits. Graphics and keyboard changes last for one drive."));
     }
 
     private void BuildAdvancedPage()
@@ -531,12 +561,18 @@ internal sealed partial class ModernWindow : Window
         openData.Click += (_, _) => OpenFolder(LauncherSettings.DataDirectory);
         page.Add(Ui.Row(restoreHere, openGame, openData));
 
+        AddAppearance(page);
+    }
+
+    private void AddAppearance(PageStack page)
+    {
         Section(page, "Appearance");
         var themes = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var (key, name) in Themes.All)
         {
-            var choice = new RadioButton { Content = Ui.Text(name), GroupName = "Theme", IsChecked = key == Themes.Current }.Named("Theme-" + key);
+            var choice = new RadioButton { Content = Ui.Text(name), GroupName = OpenSelected ? "OpenTheme" : "Theme", IsChecked = key == Themes.Current }.Named("Theme-" + key);
             choice.SetResourceReference(StyleProperty, "Segment");
+            choice.Loaded += (_, _) => choice.IsChecked = Themes.Current == key;
             choice.Checked += (_, _) => ChooseTheme(key);
             themes.Children.Add(choice);
         }
@@ -568,7 +604,11 @@ internal sealed partial class ModernWindow : Window
     private void SwitchInterface()
     {
         if (supervisor is not null || previewBatch is not null) { notice.Text = "Wait for the session to end before switching the interface."; return; }
-        if (!SaveChoices()) return;
+        if (OpenSelected)
+        {
+            if (openPages is not { Busy: false } open || open.CanSave && !open.SaveSettings()) return;
+        }
+        else if (!SaveChoices()) return;
         try
         {
             Program.StartInterface(classic: true);
@@ -829,7 +869,11 @@ internal sealed partial class ModernWindow : Window
     // rFactor runs (it reads the same files) or the content is being read anyway. Refresh and F5 always.
     private async void RescanContent(bool asked)
     {
-        if (OpenSelected) return;
+        if (OpenSelected)
+        {
+            if (asked) openPages?.Refresh();
+            return;
+        }
         if (closed || SelfTesting && !asked || SelectedInstall() is not { } game || content is not { } before) return;
         if (contentChecking || !asked && (supervisor is not null || DateTime.UtcNow - contentCheckedAt < TimeSpan.FromSeconds(5))) return;
         contentChecking = true;
@@ -1032,24 +1076,69 @@ internal sealed partial class ModernWindow : Window
         EnableActions();
     }
 
+    private void RegisterOpenSections(PageStack stack)
+    {
+        foreach (var child in stack.Children)
+        {
+            if (child is PageStack nested) RegisterOpenSections(nested);
+            // The folder picker must stay visible while the engine or its data is missing.
+            if (child is not SectionHeading heading || heading.Title == "Installation and profile") continue;
+            heading.Collapsed = windowPrefs.Collapsed().Contains(heading.Title);
+            RegisterHeading(heading);
+        }
+    }
+
+    private string originalStatus = "";
     private void SwitchEngine(bool useOpen)
     {
         if (useOpen && openPages is null)
         {
-            openPages = new(Owner32, SelectedInstall());
+            openPages = new(Owner32, SelectedInstall(), () => content);
+            foreach (var stack in openPages.Pages.Values.Select(p => (PageStack)p.Content))
+                RegisterOpenSections(stack);
+            AddAppearance((PageStack)openPages.Pages["Advanced"].Content);
+            openPages.Saving += SaveOpenMedia;
+            openPages.CatalogChanged += () => { if (OpenSelected) FillBrowsers(); };
+            openPages.Captured += ForgetPicture;
+            openPages.Navigate += ShowPage;
             openPages.ReturnToOriginal += () => engine.SelectedIndex = 0;
+            openPages.OriginalSelection = () => new("Direct3D 9", Ui.Selected(mod), Ui.Selected(car), Ui.Selected(track), Ui.Selected(start), CurrentRace());
+            openPages.Saving += () => {
+                var current = LauncherSettings.Load();
+                var updated = current with { SeatPanelKeys = PanelKeysChoice, SeatPanelPad = PanelPadChoice, SeatPanelWheel = PanelWheelChoice };
+                if (updated != current) LauncherSettings.Save(updated);
+            };
             openPages.Changed += EnableActions;
+        }
+        else if (useOpen) openPages!.UseInstallation(SelectedInstall());
+        if (openPages != null)
+        {
+            (useOpen ? seatBindingsHost : openPages.SeatBindings).Content = null;
+            (useOpen ? openPages.SeatBindings : seatBindingsHost).Content = seatBindings;
         }
         originalPages ??= pages.ToArray();
         pages.Clear();
-        if (useOpen)
-            foreach (var (key, element) in openPages!.Pages)
-                AddPage(key, key == "Drive" ? "Drive" : "Settings", key == "Drive" ? "Quick drive" : key, element);
-        else pages.AddRange(originalPages);
-        foreach (var (group, button) in groupButtons) Ui.Shown(button, pages.Any(p => p.Group == group));
-        foreach (var control in new FrameworkElement[] { state, refreshContent, restore }) Ui.Shown(control, !useOpen);
+        foreach (var page in originalPages)
+        {
+            // Keep one route table and one tab order. Only replace engine-specific content.
+            pages.Add(useOpen && page.Key is not ("Times" or "Statistics" or "GetMods" or "Replays" or "Screenshots" or "Setups" or "Cars" or "Tracks")
+                ? page with { Element = openPages!.Pages[page.Key] } : page);
+        }
+        ++replaysVersion;
+        ++screenshotsVersion;
+        ++setupsVersion;
+        FillBrowsers();
+        Ui.Shown(restore, !useOpen);
+        if (!useOpen)
+        {
+            drivePresets = DrivePresets.Load();
+            FillDrivePresets(null);
+            RestoreClassicMedia();
+            state.Text = originalStatus;
+            FillTimes();
+        }
+        else { originalStatus = state.Text; FillTimes(); }
         currentGroup = currentPage = "";
-        lastPageOfGroup.Clear();
         ShowPage("Drive");
         notice.Text = "";
         EnableActions();
@@ -1062,10 +1151,18 @@ internal sealed partial class ModernWindow : Window
         engine.IsEnabled = !running;
         if (OpenSelected && openPages is { } open)
         {
+            engine.IsEnabled = !running && !open.Busy;
+            endSession.Text = open.Generating ? "Cancel generation" : "End session";
+            endSession.Visibility = open.Generating || open.Running ? Visibility.Visible : Visibility.Collapsed;
+            endSession.IsEnabled = open.Generating || open.Running;
             launchDesktop.IsEnabled = !running && open.Ready;
             launchVr.IsEnabled = !running && open.VrReady;
             save.IsEnabled = open.CanSave;
-            restore.IsEnabled = refreshContent.IsEnabled = false;
+            foreach (var page in pages)
+                if (page.Key is "Setups" or "Replays" or "Screenshots" or "GetMods" or "Cars" or "Tracks") page.Element.IsEnabled = !open.Busy;
+            state.Text = open.Summary;
+            refreshContent.IsEnabled = open.CanRefresh;
+            restore.IsEnabled = false;
             notice.Text = open.Message;
             return;
         }

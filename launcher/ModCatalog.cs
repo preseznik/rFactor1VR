@@ -360,7 +360,7 @@ internal sealed class ModCatalog
         return new VehFacts(v[0] ?? "", v[1] ?? "", v[2] ?? "", v[3] ?? "", v[4] ?? "", v[5] ?? "");
     }
 
-    private static GdbFacts ReadGdb(string path)
+    internal static GdbFacts ReadGdb(string path)
     {
         var v = ReadKeys(path, GdbKeys, true, out var sceneName);
         return new GdbFacts(sceneName ?? Path.GetFileNameWithoutExtension(path), v[1] ?? "", v[2] ?? "", v[3] ?? "", v[0] ?? "", v[4] ?? "", RfText.Unquote(v[5] ?? ""));

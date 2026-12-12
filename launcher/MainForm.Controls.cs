@@ -77,7 +77,9 @@ internal sealed partial class MainForm
         recenterBind.Click += (_, _) => BindRecenterButton();
         recenterClear.Click += (_, _) => { recenterDevice = null; RecenterChanged(); };
 
-        BuildPanelControls(page);
+        Section(page, "In-game seat and HUD panel");
+        BuildPanelControls(seatBindings);
+        page.Controls.Add(seatBindings);
 
         Section(page, "Driving controls");
         page.Controls.Add(bindingsEnabled);

@@ -325,6 +325,7 @@ HRESULT STDMETHODCALLTYPE HookReset(IDirect3DDevice9* device, D3DPRESENT_PARAMET
     neural::OnReset();
     apps::OnReset();
     stereo::OnReset();
+    ResetWindowPresent();
     HRESULT hr = realReset(device, p);
     if(FAILED(hr) && alpha) {
         Log("Reset with A8R8G8B8 -> %08lx; again with the game's fmt %d (the VR HUD will be opaque)", hr, original);
@@ -363,7 +364,9 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
         }
     LARGE_INTEGER before{}, after{};
     QueryPerformanceCounter(&before);
-    const HRESULT hr = realPresent(device, a, b, w, r);
+    const bool presented = !a && !b && !w && !r && ManagedWindowedVideo() && !config.vr &&
+        !config.showroomPreview && GetCounters().on12Active && PresentWindow(device);
+    const HRESULT hr = presented ? D3D_OK : realPresent(device, a, b, w, r);
     QueryPerformanceCounter(&after);
     InterlockedIncrement(&GetCounters().presents);
     StallWatchPresent();

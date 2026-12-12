@@ -657,6 +657,9 @@ internal static class GameSession
         // passes Setup's __COMPAT_LAYER ("DetectorsAppHealth Installer") down. Layers set on rFactor.exe itself
         // (its Properties, Compatibility) still apply.
         start.Environment.Remove("__COMPAT_LAYER");
+        // Keep D3D9 presentation and mouse coordinates in back-buffer pixels on scaled displays.
+        if (video is { Windowed: true } && !request.Vr && !request.Showroom)
+            start.Environment["__COMPAT_LAYER"] = "HIGHDPIAWARE";
         if (Installations.Build(game) is { Steam: true })
         {
             start.Environment["SteamAppId"] = Installations.SteamAppId.ToString(CultureInfo.InvariantCulture);
@@ -669,6 +672,7 @@ internal static class GameSession
             start.Environment["RF1VR_SKIP_INTRO"] = request.SkipIntro ? "1" : "0";
             start.Environment["RF1VR_START"] = StartModes.RendererValue(request.Start);
             if (video is not null) start.Environment["RF1VR_VIDEO_MODE"] = video.NativeMode;
+            if (video is { VSync: true }) start.Environment["RF1VR_WINDOW_VSYNC"] = "1";
             if (request.Vr)
             {
                 start.Environment["RF1VR_VR"] = "1";

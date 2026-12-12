@@ -87,7 +87,12 @@ internal sealed partial class ModernWindow
 
     private bool WindowClosing => closing || closed;
 
+    private IReadOnlyList<SetupFolder> openSetupFolders = [];
+    private IReadOnlyList<SetupFolder> SetupFolders => OpenSelected ? openSetupFolders : content?.SetupFolders ?? [];
+    private string? SetupTrack => OpenSelected ? openPages?.SetupTrack : content?.SetupsFolder(Ui.Selected(track));
+
     private string? SetupsRoot() =>
+        OpenSelected ? openPages?.PlayerPath is { } ? Setups.SettingsRoot(openPages.Install.Run, openPages.ActiveProfile!) : null :
         SelectedInstall() is { } game && Ui.Selected(profile) is { } driver && Installations.ValidProfile(driver) ? Setups.SettingsRoot(game, driver) : null;
 
     private void LoadSetups() => _ = LoadSetupsAsync();
@@ -103,8 +108,16 @@ internal sealed partial class ModernWindow
     private async Task LoadSetupsAsync()
     {
         var version = ++setupsVersion;
-        var game = SelectedInstall();
-        var driver = Ui.Selected(profile);
+        var open = OpenSelected ? openPages : null;
+        var game = open == null ? SelectedInstall() : open.MediaRoot;
+        var driver = open == null ? Ui.Selected(profile) : open.ActiveProfile;
+        if (game != setupsGame || driver != setupsProfile)
+        {
+            setups = [];
+            setupsGame = setupsProfile = null;
+            setupsList.Fill([]);
+        }
+        if (open != null) openSetupFolders = open.SetupFolders();
         var root = SetupsRoot();
         (List<SetupFile> Setups, int Unreadable) loaded = ([], 0);
         if (root is not null)
@@ -128,7 +141,7 @@ internal sealed partial class ModernWindow
     private void FillSetupTracks()
     {
         var keep = Ui.Selected(setupsTrack);
-        var follow = content?.SetupsFolder(Ui.Selected(track));
+        var follow = SetupTrack;
         var wasFilling = filling;
         filling = true;
         try
@@ -136,7 +149,7 @@ internal sealed partial class ModernWindow
             setupsTrack.Items.Clear();
             setupsTrack.Items.Add(new Option("", "All tracks"));
             var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var folder in content?.SetupFolders ?? [])
+            foreach (var folder in SetupFolders)
             {
                 known.Add(folder.Name);
                 var count = setups.Count(s => s.Folder.Equals(folder.Name, StringComparison.OrdinalIgnoreCase));
@@ -163,7 +176,7 @@ internal sealed partial class ModernWindow
     }
 
     // What Quick drive has selected, for matching setups to the car.
-    private (string? File, string? Classes) DriveCar() => (DriveContent.ResultsCar(Ui.Selected(car)), content?.CarClasses(Ui.Selected(car)));
+    private (string? File, string? Classes) DriveCar() => OpenSelected ? (DriveContent.ResultsCar(openPages?.SetupCar), openPages?.SetupClasses) : (DriveContent.ResultsCar(Ui.Selected(car)), content?.CarClasses(Ui.Selected(car)));
 
     private void FillSetups()
     {
@@ -324,7 +337,7 @@ internal sealed partial class ModernWindow
     // same when the launcher has to create it, so those are not lost.
     private void PrepareSetupFolder(string root, string folder)
     {
-        var folders = content?.SetupFolders ?? [];
+        var folders = SetupFolders;
         var gdbs = folders.FirstOrDefault(f => f.Name.Equals(folder, StringComparison.OrdinalIgnoreCase))?.GdbPaths ?? [];
         Setups.EnsureFolder(root, folder, gdbs, Path.GetDirectoryName(Path.GetDirectoryName(root))!);
     }
@@ -345,10 +358,10 @@ internal sealed partial class ModernWindow
     private void CopySetupToTrack()
     {
         if (SelectedSetup() is not { } setup) return;
-        var choices = (content?.SetupFolders ?? []).Where(f => !f.Name.Equals(setup.Folder, StringComparison.OrdinalIgnoreCase))
+        var choices = (SetupFolders).Where(f => !f.Name.Equals(setup.Folder, StringComparison.OrdinalIgnoreCase))
             .Select(f => new Option(f.Name, SetupFolderLabel(f.Name, f.Layouts, 0))).ToList();
         if (choices.Count == 0) { notice.Text = "There is no other track to copy the setup to."; return; }
-        if (ModernDialog.Choose(this, "Copy setup", $"Copy {setup.Name} to the setups of:", choices, content?.SetupsFolder(Ui.Selected(track)), "Copy") is not { } folder) return;
+        if (ModernDialog.Choose(this, "Copy setup", $"Copy {setup.Name} to the setups of:", choices, SetupTrack, "Copy") is not { } folder) return;
         _ = CopySetup(setup, folder, setup.Name, confirm: true);
     }
 
@@ -427,7 +440,7 @@ internal sealed partial class ModernWindow
     private string DriveSetupsText()
     {
         if (setupsGame is null || setupsGame != SelectedInstall() || setupsProfile != Ui.Selected(profile)) return "";
-        var folder = content?.SetupsFolder(Ui.Selected(track));
+        var folder = SetupTrack;
         var (carFile, carClasses) = DriveCar();
         if (folder is null || carClasses is null) return "";
         var count = setups.Count(s => s.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase) && Setups.FitFor(s, carFile, carClasses) != Setups.Fit.OtherClass);

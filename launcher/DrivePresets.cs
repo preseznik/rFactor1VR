@@ -92,12 +92,15 @@ internal sealed record RaceSettings(
 
 // A Drive tab setup saved under a name: series, car, track, session and the race settings. Car and
 // track are player-file paths, the same in every install (DriveContent).
-internal sealed record DrivePreset(string Name, string? Mod = null, string? Car = null, string? Track = null, string? Start = null, RaceSettings? Race = null)
+internal sealed record DrivePreset(string Name, string? Mod = null, string? Car = null, string? Track = null, string? Start = null, RaceSettings? Race = null,
+    int? OpenWeather = null, int? OpenTimeScale = null, int? OpenOpponents = null, int? OpenLaps = null)
 {
     public const int NameLimit = 60;
 
     [JsonIgnore]
     public bool Valid => Name.Trim().Length is > 0 and <= NameLimit && Name == Name.Trim() && (Start is null || StartModes.Valid(Start)) &&
+                         (OpenWeather is null or >= 0 and <= 4) && (OpenTimeScale is null or >= 0 and <= 60) &&
+                         (OpenOpponents is null or >= 0 and <= 103) && (OpenLaps is null or >= 1 and <= 1500) &&
                          (Race?.Valid ?? true) && new[] { Mod, Car, Track }.All(v => v is null || v.Length <= 600);
 }
 
@@ -126,9 +129,20 @@ internal static class DrivePresets
     }
 
     // The list with this preset in place of one of the same name (any case), sorted by name.
-    public static List<DrivePreset> Replace(IEnumerable<DrivePreset> presets, DrivePreset preset) =>
-        [.. presets.Where(p => !p.Name.Equals(preset.Name, StringComparison.CurrentCultureIgnoreCase)).Append(preset)
+    public static List<DrivePreset> Replace(IEnumerable<DrivePreset> presets, DrivePreset preset)
+    {
+        var list = presets.ToList();
+        var previous = list.FirstOrDefault(p => p.Name.Equals(preset.Name, StringComparison.CurrentCultureIgnoreCase));
+        // A Direct3D editor cannot display every Vulkan choice. Keep the extra values when its capped fields didn't change.
+        if (previous != null && preset.OpenWeather == null)
+            preset = preset with {
+                OpenWeather = previous.OpenWeather, OpenTimeScale = previous.OpenTimeScale,
+                OpenOpponents = previous.Race?.Opponents == preset.Race?.Opponents ? previous.OpenOpponents : null,
+                OpenLaps = previous.Race?.Laps == preset.Race?.Laps ? previous.OpenLaps : null
+            };
+        return [.. list.Where(p => !p.Name.Equals(preset.Name, StringComparison.CurrentCultureIgnoreCase)).Append(preset)
             .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)];
+    }
 
     public static List<DrivePreset> Remove(IEnumerable<DrivePreset> presets, string name) =>
         [.. presets.Where(p => !p.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase))];

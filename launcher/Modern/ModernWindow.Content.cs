@@ -36,10 +36,19 @@ internal sealed partial class ModernWindow
     }
 
     // The install's content was read (again), or another install was chosen.
+    private string? BrowserFolder => OpenSelected ? openPages?.BrowserFolder : SelectedInstall();
+
     private void FillBrowsers()
     {
         if (WindowClosing) return;
         StopBrowserLoads();
+        if (OpenSelected && openPages is { } open)
+        {
+            carsBrowser?.Fill(open.BrowserFolder, open.Entries(false));
+            tracksBrowser?.Fill(open.BrowserFolder, open.Entries(true));
+            ShowDriveSelectionInBrowsers();
+            return;
+        }
         var game = SelectedInstall();
         carsBrowser?.Fill(game, content?.CarEntries.Select(e => BrowserEntry.Car(e, content)) ?? []);
         tracksBrowser?.Fill(game, content?.TrackEntries.Select(e => BrowserEntry.Track(e, content)) ?? []);
@@ -53,6 +62,7 @@ internal sealed partial class ModernWindow
     {
         try { Ratings.Set(value, isTrack, rating); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { notice.Text = "The rating could not be saved. " + error.Message; }
+        if (OpenSelected) openPages?.PictureChanged();
         driveCarCard?.ShowRating();
         driveTrackCard?.ShowRating();
         carsBrowser?.ShowRatings();
@@ -92,7 +102,8 @@ internal sealed partial class ModernWindow
     // A picture was imported, removed or captured: read it again where it is shown.
     private void ForgetPicture(PreviewSource source)
     {
-        if (SelectedInstall() is not { } game) return;
+        if (BrowserFolder is not { } game) return;
+        if (OpenSelected) openPages?.PictureChanged();
         thumbnails.Remove(PictureKey(game, source));
         (source.IsTrack ? tracksBrowser : carsBrowser)?.PictureChanged(source);
     }
@@ -112,6 +123,7 @@ internal sealed partial class ModernWindow
 
     private bool SelectForDrive(BrowserEntry entry)
     {
+        if (OpenSelected) return openPages!.SelectEntry(entry);
         if (content is null || SelectedInstall() is not { } game || supervisor is not null || previewBatch is not null) return false;
         var currentMod = Ui.Selected(mod);
         var currentCar = Ui.Selected(car);
@@ -164,7 +176,14 @@ internal sealed partial class ModernWindow
         string Relative(string path) => game is not null ? Path.GetRelativePath(game, path) : path;
         var series = entry.Series.Count == 0 ? "None: in no series, so it is driven with Series: None (any car on any track)."
             : string.Join(", ", entry.Series.Select(s => s.Label));
-        if (entry.CarInfo is { } c)
+        if (entry.Native is { } item)
+        {
+            if (item.Metadata.Length > 0) yield return ("Details", item.Metadata);
+            yield return ("Series", series);
+            if (item.Mount.Length > 0) yield return ("Mount", item.Mount);
+            yield return ("File", item.Id);
+        }
+        else if (entry.CarInfo is { } c)
         {
             if (c.Team.Length > 0) yield return ("Team", c.Team);
             if (c.Number.Length > 0) yield return ("Number", c.Number);
@@ -190,9 +209,10 @@ internal sealed partial class ModernWindow
     // Your best laps with the car (by track) or on the layout (by car), fastest first.
     private string BrowserBests(BrowserEntry entry)
     {
-        if (timesGame is null || timesGame != SelectedInstall() || bests.Count == 0) return "";
+        if (!OpenSelected && (timesGame is null || timesGame != SelectedInstall() || bests.Count == 0)) return "";
         List<PersonalBest> mine;
-        if (entry.CarInfo is { } c) mine = [.. bests.Where(b => b.VehFile.Equals(c.FileName, StringComparison.OrdinalIgnoreCase)).OrderBy(b => b.Track, StringComparer.CurrentCultureIgnoreCase)];
+        if (entry.Native is { } item) mine = openPages!.BestsFor(item, entry.IsTrack);
+        else if (entry.CarInfo is { } c) mine = [.. bests.Where(b => b.VehFile.Equals(c.FileName, StringComparison.OrdinalIgnoreCase)).OrderBy(b => b.Track, StringComparer.CurrentCultureIgnoreCase)];
         else if (content?.ResultsTrack(entry.Path) is { } layout) mine = [.. bests.Where(b => b.Track.Equals(layout, StringComparison.OrdinalIgnoreCase)).OrderBy(b => b.Time)];
         else return "";
         if (mine.Count == 0) return entry.IsTrack ? "No timed laps here yet." : "No timed laps with this car yet.";
@@ -203,7 +223,7 @@ internal sealed partial class ModernWindow
 
     private void SetBrowserPicture(BrowserEntry entry)
     {
-        if (SelectedInstall() is not { } game || entry.Source is not { } source) return;
+        if (BrowserFolder is not { } game || entry.Source is not { } source) return;
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
             Title = entry.IsTrack ? "Track preview image" : "Car preview image",
@@ -216,7 +236,7 @@ internal sealed partial class ModernWindow
 
     private void RemoveBrowserPicture(BrowserEntry entry)
     {
-        if (SelectedInstall() is not { } game || entry.Source is not { } source) return;
+        if (BrowserFolder is not { } game || entry.Source is not { } source) return;
         try { File.Delete(source.OverridePath(game)); PreviewsChanged(source); notice.Text = $"{entry.Label}: back to the mod's own picture."; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { notice.Text = error.Message; }
     }
@@ -247,6 +267,7 @@ internal sealed partial class ModernWindow
         public required bool Loose { get; init; }
         public required IReadOnlyList<DriveContent.ModItem> Series { get; init; }
         public required string Search { get; init; }
+        public OpenItem? Native { get; init; }
         public PreviewSource? Source { get; init; }
         public CarInfo? CarInfo { get; init; }
         public TrackInfo? TrackInfo { get; init; }
@@ -271,7 +292,7 @@ internal sealed partial class ModernWindow
     }
 
     // One picture tile: the preview, the name and a line under it; marked while it is on Quick drive.
-    private sealed class BrowserTile : Grid
+    internal sealed class BrowserTile : Grid
     {
         private readonly Image picture = new() { Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock placeholder = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
@@ -412,7 +433,10 @@ internal sealed partial class ModernWindow
             if (!isTrack)
             {
                 generate = Ui.Button(window.GenerationLabel, "CarsGeneratePreviews");
-                generate.Click += async (_, _) => await window.GenerateMissingPreviews();
+                generate.Click += async (_, _) => {
+                    if (window.OpenSelected) await window.openPages!.CapturePreviews();
+                    else await window.GenerateMissingPreviews();
+                };
                 top.Children.Add(Ui.Row(generate));
             }
             var left = new DockPanel();
@@ -453,8 +477,13 @@ internal sealed partial class ModernWindow
             if (!isTrack)
             {
                 capture = Ui.Button("Generate preview", "CarsCapturePreview");
-                capture.Click += (_, _) =>
+                capture.Click += async (_, _) =>
                 {
+                    if (window.OpenSelected && SelectedEntry is { } selected)
+                    {
+                        await window.openPages!.CapturePreviews(selected);
+                        return;
+                    }
                     if (SelectedEntry is { Source: { } source } entry)
                         window.BeginPreviewBatch([new PreviewCar(entry.Path, entry.Label, source)], false);
                 };
@@ -499,7 +528,7 @@ internal sealed partial class ModernWindow
             select.Click += (_, _) => { if (SelectedEntry is { } entry && window.SelectForDrive(entry)) window.ShowPage("Drive"); };
             show.Click += (_, _) =>
             {
-                var file = SelectedEntry is { } entry ? (entry.CarInfo?.Path ?? entry.TrackInfo?.GdbPath) : null;
+                var file = SelectedEntry is { } entry ? (entry.CarInfo?.Path ?? entry.TrackInfo?.GdbPath ?? entry.Source?.ContentPath) : null;
                 if (file is null) return;
                 try { Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { "/select," + file }, UseShellExecute = false })?.Dispose(); }
                 catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException) { window.notice.Text = error.Message; }
@@ -578,7 +607,7 @@ internal sealed partial class ModernWindow
             if (window.currentPage == key) LoadPictures();
         }
 
-        private string? DrivePath => isTrack ? Ui.Selected(window.track) : Ui.Selected(window.car);
+        private string? DrivePath => window.OpenSelected ? window.openPages?.SelectedKey(isTrack) : isTrack ? Ui.Selected(window.track) : Ui.Selected(window.car);
 
         private void MarkDriving()
         {
@@ -605,11 +634,11 @@ internal sealed partial class ModernWindow
             if (generate is not null)
             {
                 generate.Text = window.GenerationLabel;
-                generate.IsEnabled = window.generatePreviews.IsEnabled;
+                generate.IsEnabled = window.OpenSelected ? window.openPages?.CanCapture == true : window.generatePreviews.IsEnabled;
             }
-            if (capture is not null) capture.IsEnabled = entry?.Source is not null && window.launchDesktop.IsEnabled;
-            select.IsEnabled = entry is not null && !running && window.content is not null;
-            show.IsEnabled = entry is not null;
+            if (capture is not null) capture.IsEnabled = entry?.Source is not null && (window.OpenSelected ? window.openPages?.CanCapture == true : window.launchDesktop.IsEnabled);
+            select.IsEnabled = entry is not null && !running && (window.OpenSelected || window.content is not null);
+            show.IsEnabled = entry != null && (entry.Native == null || File.Exists(entry.Source?.ContentPath));
             setPicture.IsEnabled = !running && entry?.Source is not null && game is not null;
             removePicture.IsEnabled = entry?.Source is { } source && game is not null && File.Exists(source.OverridePath(game));
             Ui.Shown(removePicture, removePicture.IsEnabled);

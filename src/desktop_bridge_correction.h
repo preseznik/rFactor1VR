@@ -5,8 +5,8 @@
 
 namespace rf1vr::neural {
 
-// The keyed input and output already hold a matched pair. Use them in place while we own
-// both locks. Only one full-size scratch render target and a one-pixel cut mask are needed.
+// The keyed pair is only readable while we own both locks. Open-rFactor may
+// retain a local copy for the presents that occur while the helper is busy.
 struct DesktopBridge::Correction {
     static constexpr char shader[]=R"(
         Texture2D<float4> scene : register(t0);
@@ -47,11 +47,15 @@ struct DesktopBridge::Correction {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> scratch,mask;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target,cut;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> views[4];
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> history[2];
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> historyViews[2];
+    uint32_t historyFrame{};
+    ULONGLONG historyTime{};
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> cutPS,applyPS;
     D3D11_VIEWPORT viewport{};
 
-    bool Init(ID3D11Device* device,ID3D11Texture2D* frame,ID3D11Texture2D* input,ID3D11Texture2D* output) {
+    bool Init(ID3D11Device* device,ID3D11Texture2D* frame,ID3D11Texture2D* input,ID3D11Texture2D* output,bool retain) {
         D3D11_TEXTURE2D_DESC d{};
         frame->GetDesc(&d);
         viewport={0,0,float(d.Width),float(d.Height),0,1};
@@ -59,9 +63,15 @@ struct DesktopBridge::Correction {
         d.MiscFlags=0;
         if(FAILED(device->CreateTexture2D(&d,nullptr,&scratch)) ||
            FAILED(device->CreateRenderTargetView(scratch.Get(),nullptr,&target))) return false;
+        if (retain) {
+            d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+            for (int i=0;i<2;++i)
+                if (FAILED(device->CreateTexture2D(&d,nullptr,&history[i])) ||
+                    FAILED(device->CreateShaderResourceView(history[i].Get(),nullptr,&historyViews[i]))) return false;
+        }
         d.Width=d.Height=1;
         d.Format=DXGI_FORMAT_R8_UNORM;
-        d.BindFlags|=D3D11_BIND_SHADER_RESOURCE;
+        d.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
         if(FAILED(device->CreateTexture2D(&d,nullptr,&mask)) ||
            FAILED(device->CreateRenderTargetView(mask.Get(),nullptr,&cut))) return false;
         ID3D11Texture2D* textures[]{frame,input,output,mask.Get()};
@@ -78,12 +88,20 @@ struct DesktopBridge::Correction {
             SUCCEEDED(device->CreatePixelShader(a->GetBufferPointer(),a->GetBufferSize(),nullptr,&applyPS));
     }
 
-    void Draw(ID3D11DeviceContext* context) {
+    void Remember(ID3D11DeviceContext* context,ID3D11Texture2D* input,ID3D11Texture2D* output,uint32_t frame,ULONGLONG time) {
+        context->CopyResource(history[0].Get(),input);
+        context->CopyResource(history[1].Get(),output);
+        historyFrame=frame;
+        historyTime=time;
+    }
+
+    void Draw(ID3D11DeviceContext* context,bool previousPair=false) {
         // This immediate context belongs exclusively to the bridge.
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(vs.Get(),nullptr,0);
         const D3D11_VIEWPORT pixel{0,0,1,1,0,1};
-        ID3D11ShaderResourceView* inputs[]{views[0].Get(),views[1].Get(),views[2].Get(),views[3].Get()};
+        ID3D11ShaderResourceView* inputs[]{views[0].Get(),previousPair?historyViews[0].Get():views[1].Get(),
+                                          previousPair?historyViews[1].Get():views[2].Get(),views[3].Get()};
         context->PSSetShaderResources(0,2,inputs);
         context->RSSetViewports(1,&pixel);
         context->OMSetRenderTargets(1,cut.GetAddressOf(),nullptr);

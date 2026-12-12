@@ -31,6 +31,7 @@ struct Config {
     bool showroomPreview{}; // RF1VR_SHOWROOM_PREVIEW=1: one back-buffer capture at the main menu
     unsigned videoAdapter{}, videoWidth{}, videoHeight{}, videoRefresh{}, videoBits{}, videoSamples{};
     bool videoWindowed{};   // RF1VR_VIDEO_MODE, from the launcher's Video tab
+    bool windowVsync{};     // RF1VR_WINDOW_VSYNC for desktop DXGI presentation
     unsigned startMode{};   // RF1VR_START=1|2: from the main menu straight into the car, alone (1) or in a quick race (2)
     bool raceWatch{};       // RF1VR_RACE_WATCH=1: log AIW loads and failed game file opens (Steam 1.255)
     bool fullDump{};        // RF1VR_FULL_DUMP=1: a full-memory dump into the log folder when rFactor crashes (crash_watch.cpp)

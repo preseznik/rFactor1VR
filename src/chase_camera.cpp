@@ -193,10 +193,9 @@ void UpdateCursor() noexcept {
         return;
     }
     static const HCURSOR arrow = LoadCursor(nullptr, IDC_ARROW);
-    if(info.hCursor != arrow) {
-        SetCursor(arrow);
-        if(!GetCursorInfo(&info)) return;
-    }
+    // SetCursor changes the shape, not the ShowCursor count. Reusing the
+    // returned CURSORINFO fails on WOW64 because cbSize can come back zero.
+    if(info.hCursor != arrow) SetCursor(arrow);
     if(!(info.flags & CURSOR_SHOWING) && !(info.flags & CURSOR_SUPPRESSED) && cursorShows < 8) {
         if(ShowCursor(TRUE) <= 0) ++cursorShows;
         else ShowCursor(FALSE);

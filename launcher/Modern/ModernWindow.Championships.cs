@@ -25,17 +25,15 @@ internal sealed partial class ModernWindow
     private readonly ComboBox roundTrack = Ui.Combo("RoundTrack");
     private readonly TextButton addRound = Ui.Button("Add round", "AddRound");
     // The rounds' order is the championship's: not sorted by a heading.
-    private readonly SortableList roundsList = new("RoundsList", false, ("Round", 64), ("Track", 270), ("Winner", 190), ("You", 64), ("Your points", 90), ("Raced", 150));
+    private readonly SortableList roundsList = RoundsTable();
     private readonly TextButton removeRound = Ui.Button("Remove", "RemoveRound");
     private readonly TextButton roundUp = Ui.Button("Move up", "MoveRoundUp");
     private readonly TextButton roundDown = Ui.Button("Move down", "MoveRoundDown");
     private readonly TextButton clearRound = Ui.Button("Clear result", "ClearRoundResult");
 
-    private readonly SortableList championshipStandings = new("ChampionshipStandings", ("Pos", 50), ("Driver", 210), ("Car", 250), ("Points", 70),
-        ("Wins", 56), ("Podiums", 72), ("Races", 60), ("Best", 60));
+    private readonly SortableList championshipStandings = StandingsTable();
     private readonly TextBlock roundTitle = Ui.TextLabel("Select a raced round to see its result.");
-    private readonly SortableList roundResult = new("RoundResult", ("Pos", 50), ("Driver", 200), ("Car", 240), ("Laps", 56), ("Best lap", 86),
-        ("Result", 130), ("Points", 64));
+    private readonly SortableList roundResult = RoundTable();
 
     private List<Championship> championships = Championships.Load();
     // The round the running session was started for, by its launch time: once the session has
@@ -190,14 +188,7 @@ internal sealed partial class ModernWindow
             if (keepRound is { } keep) roundsList.SelectTag(t => t is int i && i == keep);
 
             var standings = c?.Standings() ?? [];
-            championshipStandings.Fill(standings.Select(s =>
-            {
-                var row = ListRow.Of(s, (s.Position.ToString(CultureInfo.CurrentCulture), s.Position), (s.Name, null), (s.Car, null),
-                    (s.Points.ToString(CultureInfo.CurrentCulture), s.Points), (s.Wins.ToString(CultureInfo.CurrentCulture), s.Wins),
-                    (s.Podiums.ToString(CultureInfo.CurrentCulture), s.Podiums), (s.Races.ToString(CultureInfo.CurrentCulture), s.Races), (s.BestText, s.Best ?? 999));
-                row.Bold = s.Player;
-                return row;
-            }));
+            championshipStandings.Fill(StandingRows(standings));
 
             championshipRace.Text = c is null ? "—" : RaceText(c.Race);
             championshipSummary.Text = ChampionshipSummary(c, standings, labels);
@@ -246,19 +237,30 @@ internal sealed partial class ModernWindow
             _ => "",
         });
         if (race.AiStrength is { } strength) parts.Add($"AI {strength}%");
-        if (Choice(raceFormation, race.Formation) is { } formation) parts.Add(formation.ToLower(CultureInfo.CurrentCulture));
+        if (Choice(raceFields.Formation, race.Formation) is { } formation) parts.Add(formation.ToLower(CultureInfo.CurrentCulture));
         if (race.StartTime is { } startTime) parts.Add("time of day: " + RaceSettings.TimeOfDay(startTime).ToLower(CultureInfo.CurrentCulture));
         if (race.Damage is { } damage) parts.Add($"damage {damage}%");
-        if (race.Flags is { } flags && Choice(raceFlags, flags) is { } flagText) parts.Add("flags: " + flagText.ToLower(CultureInfo.CurrentCulture));
+        if (race.Flags is { } flags && Choice(raceFields.Flags, flags) is { } flagText) parts.Add("flags: " + flagText.ToLower(CultureInfo.CurrentCulture));
         return string.Join("  ·  ", parts.Where(p => p.Length > 0)) + ".";
     }
 
-    private void ShowRoundResult()
+    internal static SortableList StandingsTable() => new("ChampionshipStandings", ("Pos", 50), ("Driver", 210), ("Car", 250), ("Points", 70),
+        ("Wins", 56), ("Podiums", 72), ("Races", 60), ("Best", 60));
+    internal static SortableList RoundTable() => new("RoundResult", ("Pos", 50), ("Driver", 200), ("Car", 240), ("Laps", 56), ("Best lap", 86),
+        ("Result", 130), ("Points", 64));
+    internal static SortableList RoundsTable() => new("RoundsList", false, ("Round", 64), ("Track", 270), ("Winner", 190), ("You", 64), ("Your points", 90), ("Raced", 150));
+
+    internal static IEnumerable<ListRow> StandingRows(IEnumerable<Standing> standings) => standings.Select(s =>
+            {
+                var row = ListRow.Of(s, (s.Position.ToString(CultureInfo.CurrentCulture), s.Position), (s.Name, null), (s.Car, null),
+                    (s.Points.ToString(CultureInfo.CurrentCulture), s.Points), (s.Wins.ToString(CultureInfo.CurrentCulture), s.Wins),
+                    (s.Podiums.ToString(CultureInfo.CurrentCulture), s.Podiums), (s.Races.ToString(CultureInfo.CurrentCulture), s.Races), (s.BestText, s.Best ?? 999));
+                row.Bold = s.Player;
+                return row;
+            });
+
+    internal static IEnumerable<ListRow> ResultRows(Championship? c, RoundResult? result)
     {
-        if (WindowClosing) return;
-        var c = SelectedChampionship();
-        var index = SelectedRoundIndex();
-        var result = c is not null && index is { } i && i < c.Rounds.Count ? c.Rounds[i].Result : null;
         var rows = new List<ListRow>();
         if (c is not null && result is not null)
             foreach (var entry in result.Entries)
@@ -273,7 +275,16 @@ internal sealed partial class ModernWindow
                 row.Bold = entry.Player;
                 rows.Add(row);
             }
-        roundResult.Fill(rows);
+        return rows;
+    }
+
+    private void ShowRoundResult()
+    {
+        if (WindowClosing) return;
+        var c = SelectedChampionship();
+        var index = SelectedRoundIndex();
+        var result = c is not null && index is { } i && i < c.Rounds.Count ? c.Rounds[i].Result : null;
+        roundResult.Fill(ResultRows(c, result));
         roundTitle.Text = c is null || index is not { } n || n >= c.Rounds.Count ? "Select a raced round to see its result."
             : result is null ? $"Round {n + 1} has not been raced yet."
             : $"Round {n + 1}: {RoundLabel(RoundTrackLabels(c), c.Rounds[n], result).Replace("  (not in this rFactor folder)", "")}, {result.Started.ToLocalTime():g}" + (result.Finished ? "." : ". The race was left before the finish; it counts as it stood.");

@@ -1,5 +1,5 @@
 // OpenXR runtime choice (VR → Headset → VR runtime), as GRIDAUTOSPORTVR: Default uses this PC's
-// 32-bit OpenXR runtime; VDXR and SteamVR use that runtime's own manifest for the game session only.
+// OpenXR runtime for the selected engine. Overrides are scoped to the game session.
 // The system default is never changed. rFactor is started by the launcher itself, so the choice
 // goes to the game process as XR_RUNTIME_JSON. With Default, an XR_RUNTIME_JSON already in the
 // launcher's environment (developer runs on xr-sim) is passed on unchanged.
@@ -19,20 +19,21 @@ internal static class OpenXrRuntimes
     public static string Label(string choice) => choice == Default ? DefaultLabel : choice;
 
     // The manifest a choice uses, or null for Default (the loader then finds the system runtime).
-    public static string? Manifest(string choice) => choice switch
+    public static string? Manifest(string choice, bool x64 = false) => choice switch
     {
-        Vdxr => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Virtual Desktop Streamer", "OpenXR", "virtualdesktop-openxr-32.json"),
-        SteamVr => SteamLibrary.SteamLibraries().Select(root => Path.Combine(root, "steamapps", "common", "SteamVR", "steamxr_win32.json"))
+        Vdxr => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Virtual Desktop Streamer", "OpenXR",
+            x64 ? "virtualdesktop-openxr.json" : "virtualdesktop-openxr-32.json"),
+        SteamVr => SteamLibrary.SteamLibraries().Select(root => Path.Combine(root, "steamapps", "common", "SteamVR",
+                       x64 ? "steamxr_win64.json" : "steamxr_win32.json"))
                        .FirstOrDefault(File.Exists),
         _ => null,
     };
 
-    // The 32-bit system runtime (what Default uses), for display.
-    public static string? SystemManifest()
+    public static string? SystemManifest(bool x64 = false)
     {
         try
         {
-            using var registry = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32);
+            using var registry = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, x64 ? RegistryView.Registry64 : RegistryView.Registry32);
             using var key = registry.OpenSubKey(@"SOFTWARE\Khronos\OpenXR\1");
             return key?.GetValue("ActiveRuntime") is string path ? Environment.ExpandEnvironmentVariables(path.Trim()) : null;
         }
@@ -40,8 +41,8 @@ internal static class OpenXrRuntimes
     }
 
     // The manifest the game loads for a choice: Default's is an inherited XR_RUNTIME_JSON, else this PC's runtime.
-    public static string? EffectiveManifest(string choice) =>
-        choice == Default ? Environment.GetEnvironmentVariable("XR_RUNTIME_JSON") is { Length: > 0 } inherited ? inherited : SystemManifest() : Manifest(choice);
+    public static string? EffectiveManifest(string choice, bool x64 = false) =>
+        choice == Default ? Environment.GetEnvironmentVariable("XR_RUNTIME_JSON") is { Length: > 0 } inherited ? inherited : SystemManifest(x64) : Manifest(choice, x64);
 
     // SteamVR's folder when a manifest is SteamVR's (steamxr_win32.json and steamxr_win64.json, in its
     // folder, or one that says VALVE_runtime_is_steamvr), else null.
@@ -64,18 +65,19 @@ internal static class OpenXrRuntimes
     }
 
     // Why a choice cannot be used, or null when it can.
-    public static string? Problem(string choice)
+    public static string? Problem(string choice, bool x64 = false)
     {
         if (!Valid(choice)) return "Choose OpenXR (system Default), VDXR or SteamVR as the VR runtime.";
-        var manifest = EffectiveManifest(choice);
+        var bits = x64 ? 64 : 32;
+        var manifest = EffectiveManifest(choice, x64);
         if (choice == Default && manifest is null)
-            return "No 32-bit OpenXR runtime is set as this PC's default. Install or start your headset's PC software (Meta Quest Link, SteamVR or Virtual Desktop), or choose VDXR or SteamVR.";
+            return $"No {bits}-bit OpenXR runtime is set as this PC's default. Install or start your headset's PC software (Meta Quest Link, SteamVR or Virtual Desktop), or choose VDXR or SteamVR.";
         if (manifest is null || !File.Exists(manifest))
             return choice switch
             {
-                Vdxr => "VDXR is not installed: Virtual Desktop Streamer's 32-bit OpenXR runtime was not found. Install Virtual Desktop Streamer or choose another VR runtime.",
+                Vdxr => $"Virtual Desktop Streamer's {bits}-bit OpenXR runtime was not found. Install Virtual Desktop Streamer or choose another VR runtime.",
                 SteamVr => "SteamVR is not installed in a Steam library. Install SteamVR or choose another VR runtime.",
-                _ => $"The default 32-bit OpenXR runtime's manifest is missing: {manifest}",
+                _ => $"The default {bits}-bit OpenXR runtime manifest is missing at {manifest}.",
             };
         try
         {
@@ -91,15 +93,15 @@ internal static class OpenXrRuntimes
         return null;
     }
 
-    public static string Describe(string choice) => choice switch
+    public static string Describe(string choice, bool x64 = false) => choice switch
     {
         Default when Environment.GetEnvironmentVariable("XR_RUNTIME_JSON") is { Length: > 0 } inherited => $"XR_RUNTIME_JSON from the launcher's environment: {inherited}",
-        Default => SystemManifest() is { } system ? $"This PC's 32-bit OpenXR runtime: {system}" : "No 32-bit OpenXR runtime is set as this PC's default.",
-        _ => Problem(choice) ?? $"{choice}: {Manifest(choice)}",
+        Default => SystemManifest(x64) is { } system ? $"This PC's {(x64 ? 64 : 32)}-bit OpenXR runtime: {system}" : $"No {(x64 ? 64 : 32)}-bit OpenXR runtime is set as this PC's default.",
+        _ => Problem(choice, x64) ?? $"{choice}: {Manifest(choice, x64)}",
     };
 
-    public static void Apply(ProcessStartInfo start, string choice)
+    public static void Apply(ProcessStartInfo start, string choice, bool x64 = false)
     {
-        if (choice != Default && Manifest(choice) is { } manifest) start.Environment["XR_RUNTIME_JSON"] = manifest;
+        if (choice != Default && Manifest(choice, x64) is { } manifest) start.Environment["XR_RUNTIME_JSON"] = manifest;
     }
 }

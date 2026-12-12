@@ -4,12 +4,30 @@ using System.Text.Json.Serialization;
 
 namespace RFactor1VR;
 
+// Only rendering choices travel with a profile. GPU selection, runtime approvals,
+// controller bindings, disabled packages and telemetry stay on the installation.
+internal sealed record VulkanGraphics(int Width, int Height, bool Shadows, bool Ambient, bool Wet, int Exposure,
+    int DesktopMirrors, int VrMirrors, bool Hud, int HudWidth, int HudDistance, int HudHeight,
+    bool DirectNeural, bool EngineFilter, bool EngineVrFilter, bool LiveFilters = true, bool InheritShader = false, bool InheritLanguage = false)
+{
+    internal static VulkanGraphics Capture(OpenDrive drive) => new(drive.Width, drive.Height, drive.Shadows,
+        drive.Ambient, drive.Wet, drive.Exposure, drive.DesktopMirrors, drive.VrMirrors, drive.VrHud,
+        drive.HudWidth, drive.HudDistance, drive.HudHeight, drive.DirectNeural, drive.Filter == "", drive.VrFilter == "", drive.LiveFilters,
+        drive.Shader == 0, drive.Language == null);
+
+    internal bool Valid => (Width,Height) is (0,0) or (>=640 and <=16384, >=480 and <=16384) &&
+        Exposure is >= -200 and <= 200 && DesktopMirrors is >= -1 and <= 4 && VrMirrors is >= -1 and <= 4 &&
+        HudWidth is >= 60 and <= 220 && HudDistance is >= 60 and <= 250 && HudHeight is >= -60 and <= 60;
+}
+
 // A portable set of graphics choices, independent of the drive preset and the
 // player's controls. Keep DLL paths, hashes and approvals local to the install.
 internal sealed record GraphicsProfile(string Name, VideoSettings Video, FilterPreset[] CustomFilters,
     int EyeScale, int NearCm, int Mirrors, bool MirrorsOnce, bool ShadowsOnce, bool DesktopMirror,
     bool Comfort, bool Apps, int AppsEdge)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public VulkanGraphics? Vulkan { get; init; }
     [JsonRequired] public int Version { get; init; } = 1;
     public override string ToString() => Name;
     private static string Folder => Path.Combine(LauncherSettings.DataDirectory, "graphics-profiles");
@@ -34,9 +52,34 @@ internal sealed record GraphicsProfile(string Name, VideoSettings Video, FilterP
             settings.DesktopMirror, settings.VrComfort, settings.Apps, settings.AppsEdge);
     }
 
+    // A profile may be updated from either engine. Keep the other engine's private settings.
+    internal GraphicsProfile ForEngine(VulkanGraphics? extras, GraphicsProfile? previous)
+    {
+        if (extras != null && previous != null)
+        {
+            return this with {
+                Vulkan = extras, Mirrors = previous.Mirrors, MirrorsOnce = previous.MirrorsOnce, ShadowsOnce = previous.ShadowsOnce,
+                Video = Video with { Adapter = previous.Video.Adapter, Bits = previous.Video.Bits }
+            };
+        }
+        if (extras == null && previous?.Vulkan is { } old)
+        {
+            bool resized = Video.Width != previous.Video.Width || Video.Height != previous.Video.Height;
+            extras = old with {
+                Width = resized ? Video.Width : old.Width,
+                Height = resized ? Video.Height : old.Height,
+                InheritShader = old.InheritShader && Video.Shader == previous.Video.Shader,
+                InheritLanguage = old.InheritLanguage && Video.Language == previous.Video.Language,
+                EngineFilter = old.EngineFilter && Video.DesktopFilter == previous.Video.DesktopFilter,
+                EngineVrFilter = old.EngineVrFilter && Video.VrFilter == previous.Video.VrFilter
+            };
+        }
+        return this with { Vulkan = extras };
+    }
+
     private void Validate()
     {
-        if (Version != 1 || Video is not { Valid: true } || CustomFilters is not { Length: <= 2 } ||
+        if (Version != 1 || Vulkan is { Valid: false } || Video is not { Valid: true } || CustomFilters is not { Length: <= 2 } ||
             EyeScale is < Choices.MinVrResolution or > Choices.MaxVrResolution || NearCm is < 1 or > 10 ||
             Mirrors is < 0 or > 3 || AppsEdge is < 0 or > 3 ||
             Video.DesktopDepth?.Normalized() != Video.DesktopDepth || Video.VrDepth?.Normalized() != Video.VrDepth ||

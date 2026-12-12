@@ -3,6 +3,7 @@
    All OpenXR and Vulkan queue calls stay on the engine's render thread. */
 #include "vk_int.h"
 #include "rf_xr.h"
+#include "rf_filter.h"
 #include "plat.h"
 #include "../platform/pc.h"
 #define XR_NO_PROTOTYPES
@@ -10,6 +11,31 @@
 #include "openxr/openxr.h"
 #include "openxr/openxr_platform.h"
 #include <windows.h>
+#include <xinput.h>
+
+/* Poll connected pads each frame. Avoid repeated slow lookups for empty slots. */
+unsigned rf_pad_buttons(void) {
+    static DWORD (WINAPI *read_state)(DWORD,XINPUT_STATE *);
+    static int loaded;
+    static ULONGLONG retry[4];
+    if (!loaded) {
+        HMODULE dll=LoadLibraryExW(L"xinput1_4.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!dll) dll=LoadLibraryExW(L"xinput9_1_0.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (dll) read_state=(DWORD (WINAPI *)(DWORD,XINPUT_STATE *))GetProcAddress(dll,"XInputGetState");
+        loaded=1;
+    }
+    unsigned held=0;
+    ULONGLONG now=GetTickCount64();
+    for (DWORD i=0;read_state && i<4;i++) {
+        XINPUT_STATE state;
+        if (now<retry[i]) continue;
+        if (read_state(i,&state)!=ERROR_SUCCESS) { retry[i]=now+2000; continue; }
+        held |= state.Gamepad.wButtons;
+        if (state.Gamepad.bLeftTrigger>128) held |= 0x10000;
+        if (state.Gamepad.bRightTrigger>128) held |= 0x20000;
+    }
+    return held;
+}
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,13 +67,15 @@ static struct {
     XrSystemId system;
     XrSession session;
     XrSpace local, head;
-    EyeSurface scene, hud;
-    unsigned hudTarget;
+    EyeSurface scene, hud, app;
+    unsigned hudTarget, appTarget;
+    int appCopied;
     int hudEnabled, hudCopied, overlayLogged;
     float hudDistance, hudHeight, hudWidth;
     XrQuaternionf seatedYaw;
     int w, h, running, begun, located, driving, drawn, copied;
     int centered, keyDown, stereoLogged;
+    HANDLE recenterEvent;
     XrFrameState frame;
     XrView views[2];
     XrVector3f center;
@@ -147,6 +175,9 @@ static void make_surface(EyeSurface *surface, const XrSwapchainCreateInfo *swap)
 
 void rf_xr_session(void) {
     if (!xr.instance) return;
+    char name[96];
+    DWORD length = GetEnvironmentVariableA("RF1VR_RECENTER_EVENT", name, sizeof(name));
+    if (length && length < sizeof(name)) xr.recenterEvent = OpenEventA(SYNCHRONIZE, FALSE, name);
     XrGraphicsBindingVulkan2KHR graphics = {XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR};
     graphics.instance = VC.instance;
     graphics.physicalDevice = VC.gpu;
@@ -206,6 +237,7 @@ void rf_xr_session(void) {
         swap.width = units * 16;
         swap.height = units * 9;
         make_surface(&xr.hud, &swap);
+        if(props.graphicsProperties.maxLayerCount>=3 && pc_setting_int("RF1VRApps",0)) make_surface(&xr.app,&swap);
         xr.hudEnabled = pc_setting_int("RF1VRHud", 1) != 0;
         xr.hudDistance = fminf(250, fmaxf(60, pc_setting_int("RF1VRHudDistance", 130))) / 100;
         xr.hudWidth = fminf(220, fmaxf(60, pc_setting_int("RF1VRHudWidth", 160))) / 100;
@@ -251,11 +283,18 @@ void rf_xr_begin(void) {
     /* The engine can restart drawing a loading screen without presenting the previous one. */
     if (xr.begun) rf_xr_end();
     xr.driving = xr.located = xr.drawn = xr.copied = xr.hudCopied = 0;
-    xr.hudTarget = 0;
+    xr.hudTarget=xr.appTarget=0;
+    xr.appCopied=0;
     events();
     if (!xr.running) return;
-    int key = (GetAsyncKeyState(VK_CONTROL) & GetAsyncKeyState(VK_DELETE) & 0x8000) != 0;
-    if (key && !xr.keyDown) xr.centered = 0;
+    int shortcut = pc_setting_int("RF1VRRecenter", VK_DELETE);
+    int modifiers = (GetAsyncKeyState(VK_CONTROL) & 0x8000 ? 1 : 0) |
+                    (GetAsyncKeyState(VK_MENU) & 0x8000 ? 2 : 0) |
+                    (GetAsyncKeyState(VK_SHIFT) & 0x8000 ? 4 : 0);
+    int key = shortcut > 0 && shortcut < 256 && modifiers == pc_setting_int("RF1VRModifiers", 1) &&
+              (GetAsyncKeyState(shortcut) & 0x8000);
+    if ((key && !xr.keyDown) || (xr.recenterEvent && WaitForSingleObject(xr.recenterEvent, 0) == WAIT_OBJECT_0))
+        xr.centered = 0;
     xr.keyDown = key;
     xr.frame.type = XR_TYPE_FRAME_STATE;
     CALL(WaitFrame, xr.session, NULL, &xr.frame);
@@ -292,6 +331,7 @@ void rf_xr_begin(void) {
 int rf_xr_paced(void) { return xr.running; }
 int rf_xr_second_eye(void) { return xr.inEye == 2; }
 
+int rf_xr_tracking(void) { return xr.session && xr.located; }
 int rf_xr_driving(void) {
     if (!xr.session) return 0;
     xr.driving = 1;
@@ -341,6 +381,9 @@ int rf_xr_hud_size(int *w, int *h) {
     *h = xr.hud.h;
     return 1;
 }
+int rf_xr_app_layer(void) { return xr.app.handle!=XR_NULL_HANDLE; }
+unsigned rf_xr_app_target(void) { return xr.appTarget; }
+void rf_xr_set_app_target(unsigned fbo) { xr.appTarget=fbo; }
 void rf_xr_set_hud_target(unsigned fbo) { xr.hudTarget = fbo; }
 unsigned rf_xr_hud_target(void) { return xr.hudTarget; }
 
@@ -365,12 +408,13 @@ static void copy_surface(VkCommandBuffer cb, VkImage source, EyeSurface *surface
                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
-void rf_xr_copy(VkCommandBuffer cb, VkImage source, VkImage hud) {
+void rf_xr_copy(VkCommandBuffer cb, VkImage source, VkImage hud, VkImage app) {
     if (!xr.begun || !xr.frame.shouldRender || (xr.driving && xr.drawn != 3)) return;
     if (xr.driving && hud && xr.hud.handle) {
         copy_surface(cb, hud, &xr.hud);
         xr.hudCopied = 1;
     }
+    if(xr.driving && app && xr.app.handle){copy_surface(cb,app,&xr.app);xr.appCopied=1;}
     copy_surface(cb, source, &xr.scene);
     xr.copied = 1;
 }
@@ -381,7 +425,8 @@ void rf_xr_end(void) {
     XrCompositionLayerProjection projection = {XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     XrCompositionLayerQuad quad = {XR_TYPE_COMPOSITION_LAYER_QUAD};
     const XrCompositionLayerBaseHeader *layer = NULL;
-    const XrCompositionLayerBaseHeader *layers[2];
+    XrCompositionLayerQuad appQuad = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+    const XrCompositionLayerBaseHeader *layers[3];
     unsigned n = 0;
     if (xr.copied) {
         /* The engine has submitted the copy on the same queue given to the runtime. */
@@ -417,12 +462,29 @@ void rf_xr_end(void) {
         quad.space = xr.local;
         quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
         quad.pose.orientation = xr.seatedYaw;
-        quad.pose.position = (XrVector3f){xr.center.x - xr.sa * xr.hudDistance,
-                                         xr.center.y + xr.hudHeight, xr.center.z - xr.ca * xr.hudDistance};
+        xr.hudDistance=rf_pos[5]*.01f; xr.hudHeight=-rf_pos[4]*.01f; xr.hudWidth=rf_pos[6]*.01f;
+        float right=rf_pos[3]*.01f;
+        quad.pose.position = (XrVector3f){xr.center.x + xr.ca*right - xr.sa*xr.hudDistance,
+                                         xr.center.y+xr.hudHeight, xr.center.z - xr.sa*right - xr.ca*xr.hudDistance};
         quad.size = (XrExtent2Df){xr.hudWidth, xr.hudWidth * xr.hud.h / xr.hud.w};
+        if (!xr.app.handle && rf_app_visible()) {
+            quad.space = xr.head;
+            quad.pose = (XrPosef){{0,0,0,1},{0,0,-1.15f}};
+            quad.size = (XrExtent2Df){1.5f,1.5f*xr.hud.h/xr.hud.w};
+        }
         quad.subImage.swapchain = xr.hud.handle;
         quad.subImage.imageRect.extent = (XrExtent2Di){xr.hud.w, xr.hud.h};
         layers[n++] = (const XrCompositionLayerBaseHeader *)&quad;
+    }
+    if(xr.appCopied){
+        CALL(ReleaseSwapchainImage,xr.app.handle,NULL);
+        appQuad.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        appQuad.space=xr.head; appQuad.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+        appQuad.pose=(XrPosef){{0,0,0,1},{0,0,-1.15f}};
+        appQuad.size=(XrExtent2Df){1.5f,1.5f*xr.app.h/xr.app.w};
+        appQuad.subImage.swapchain=xr.app.handle;
+        appQuad.subImage.imageRect.extent=(XrExtent2Di){xr.app.w,xr.app.h};
+        layers[n++]=(const XrCompositionLayerBaseHeader*)&appQuad;
     }
     XrFrameEndInfo end = {XR_TYPE_FRAME_END_INFO};
     end.displayTime = xr.frame.predictedDisplayTime;
@@ -444,13 +506,16 @@ void rf_xr_end(void) {
 }
 
 void rf_xr_close(void) {
+    if (xr.recenterEvent) { CloseHandle(xr.recenterEvent); xr.recenterEvent = NULL; }
     if (!xr.loader) return;
+    if (xr.app.handle) xr.DestroySwapchain(xr.app.handle);
     if (xr.hud.handle) xr.DestroySwapchain(xr.hud.handle);
     if (xr.scene.handle) xr.DestroySwapchain(xr.scene.handle);
     if (xr.head) xr.DestroySpace(xr.head);
     if (xr.local) xr.DestroySpace(xr.local);
     if (xr.session) xr.DestroySession(xr.session);
     if (xr.instance && xr.DestroyInstance) xr.DestroyInstance(xr.instance);
+    free(xr.app.images);
     free(xr.hud.images);
     free(xr.scene.images);
     FreeLibrary(xr.loader);

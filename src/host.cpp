@@ -108,6 +108,7 @@ Config LoadConfig() {
     c.active = EnvFlag(L"RF1VR_ACTIVE");
     if(!c.active) return c;
     c.on12 = EnvFlag(L"RF1VR_D3D9ON12");
+    c.windowVsync = EnvFlag(L"RF1VR_WINDOW_VSYNC");
     c.vr = EnvFlag(L"RF1VR_VR");
     c.softLighting = EnvFlag(L"RF1VR_SOFT_LIGHTING");
     c.detailedShadows = EnvFlag(L"RF1VR_DETAILED_SHADOWS");

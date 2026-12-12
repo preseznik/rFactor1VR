@@ -39,29 +39,103 @@ The portable ZIP works the same way: extract it into your rFactor folder and run
 ### Open-rFactor · Vulkan and experimental OpenXR
 
 In either launcher interface, open **Drive → Engine** and select **Open-rFactor · Vulkan 64-bit**.
-The main window keeps the same **Launch** and **Launch VR** buttons. Select **rFactor · Direct3D 9**
-to bring back the original engine's pages. The launcher remembers your choice.
+The Modern interface keeps **Drive**, **Results**, **Content**, **Media** and **Settings** in the
+same order for both engines. Switch back to **rFactor · Direct3D 9** on Quick Drive. The launcher
+remembers your engine choice. Open-rFactor has separate profiles, replays, setups and screenshots.
 
-1. Select your rFactor data under **Installation** on Drive. The launcher detects the included
+1. Quick Drive uses your selected Direct3D 9 game folder by default. To use different data, open
+   **Installation and profile → Choose game data…** and save your choice. The launcher detects the included
    `rfpc/rfpc.exe`. This [modified engine build](openrfactor/README.md) adds Quick Drive and native
    OpenXR to [Open-rFactor, by retromodding90](https://github.com/retromodding90/Open-rFactor).
    Stock 0.8.0 supports the desktop main menu with original game data.
-2. Choose **Read content**. The first scan copies UserData into the launcher's separate data folder.
-   If you have no profile, launch **Main menu**, create one and scan again.
-3. Choose **Practice** or **Race**, a profile, series, car and layout. Set time and weather on Drive.
-   Enable **Include loose mods** and scan again for content outside `Mods`.
-4. Choose graphics, filters and **Desktop mirrors** on **Video**. On **VR**, choose the per-eye
-   resolution, **VR mirrors** and whether to **Show driving HUD**. Adjust the panel width, distance
-   and height in centimetres.
-   For **Launch VR**, connect your headset and start its Windows OpenXR runtime first.
-   **Ctrl+Delete** recenters the seated view. **Open logs** opens the engine's isolated run directory.
+2. The bundled engine reads content when you open Quick Drive. **Read content** refreshes the catalog
+   after installing mods. The first scan copies UserData into the launcher's separate folder.
+   New setups include loose mods. Existing setups keep their saved choice. **Mods → Check content**
+   compares both catalogs and reports missing paths and unreadable mounted content.
+   If you have no profile, launch **Main menu**, create one and refresh.
+3. Pick **Practice** or **Race**, a series, car and layout. The Quick Drive cards and the **Cars** and
+   **Tracks** browsers share artwork, tags and ratings with the original engine for the same loose content.
+   Set time of day with the slider or choose a time mode. **Race settings** includes start type, race
+   length, AI strength, rules, damage, wear, weather and time multiplier. Drive presets are shared.
+   Open-rFactor keeps its weather, time multiplier and limits of 103 opponents and 1,500 laps when
+   you save the same preset in Direct3D 9 without changing those distances or grid sizes.
+   To copy a drive once, open **Installation and profile** and choose **Use Direct3D 9 selection**
+   or **Use Open-rFactor selection**. Select the same game folder in both engines first. The launcher
+   checks the series and full car and layout paths. Switching engines alone keeps your separate choices.
+4. Choose the desktop and VR filters on **Video**. **Manage filters…**
+   opens the shared preset library. Presets can adjust the grade at dawn, noon, dusk and night, meter the
+   track through the cockpit, and shape haze, sun shafts, bloom and headlight streaks. Both eyes share
+   the exposure. Lens dirt, ghosts, colour fringing and barrel distortion are desktop effects.
+5. On **Apps**, enable the app bar and choose a screen edge. Each engine remembers its own edge.
+   While driving, move the mouse to that edge of the game window and select an app.
+   The bar runs vertically on the sides and horizontally at the top or bottom. In VR, use the
+   desktop mirror. Moving the mouse also shows a pointer in the headset.
+   - **Filters** switches looks and shows the live histogram and exposure. **Tune** has 24 adjustments
+     across Basic, Exposure, Lens and Adaptive. Change day, night or both. **Save copy** keeps a new
+     preset and **Use on track** pins the look to this layout. Enable **Switch filters while driving**
+     on Video to cycle with **Ctrl+Shift+F** or compare with Original using **Ctrl+Shift+C**.
+   - **Seat & HUD** moves the cockpit eye point and the instruments independently. Choose **This car** or **Series** before saving. **Cancel** restores the placement you opened with. Desktop and VR have independent placements. On **VR**, you can also set mirrors for each car or series.
+     Configure the shared keyboard, gamepad and wheel shortcuts under **Controls → In-game seat and HUD panel**.
+     With the default keys, Tab opens the panel, H switches between seat and HUD, Enter saves and Esc cancels.
+   - **Graphics** adjusts road and paint shading, reflections and lighting during the drive. **Restore launch settings** returns to the selected graphics profile.
+   - **Weather** changes the sky while you drive. Drag the 24-hour slider, click **Dawn**, **Noon**, **Dusk** or **Night**, or choose **Follow race time**. Sky changes leave the session clock, rain and grip under the game's control.
+   - **Controls** shows the profile's uniquely bound keyboard actions. Click an action, press a free key, then drive with it immediately. Escape cancels capture. Reset one binding or all bindings. These edits last for the session.
+6. On **Video** choose desktop mirrors. On **VR** choose per-eye resolution, mirrors and the driving HUD.
+   **VR runtime** offers the system default, VDXR and SteamVR. Connect your headset before **Launch VR**.
+   The launcher starts SteamVR if needed. The selection applies to this game session and leaves the Windows default unchanged.
+   Choose a keyboard shortcut or controller button under **Controls → Recentre in VR**.
+   **Open logs** opens the engine's isolated run directory.
+7. On **Controls → Chase camera**, adjust sensitivity, vertical inversion, horizontal orbit and zoom limits.
+   While driving, use **Driving Cameras** to cycle to Swingman or press **Page Up** with default bindings.
+   Hold the right mouse button to orbit or scroll to zoom. Release it to use the apps. The right stick
+   also orbits the car. **Numpad 5** resets the view.
+
+Open-rFactor starts with your saved Direct3D 9 runtime and chase camera settings, then remembers its own choices.
+The bundled engine also supports cockpit near clipping, the VR comfort setting, a left-eye desktop
+mirror, steering and force-feedback overrides and Xbox controller rumble.
+**Video → Graphics profiles…** saves the Vulkan rendering switches, exposure, mirror modes,
+HUD size and position, and direct sharing alongside the common graphics choices. The chosen adapter,
+DLSS runtime approval, disabled mods and frame-time recording stay local.
 
 By default, desktop uses the car’s cockpit mirrors. VR also shows a centre virtual mirror above the
 driving instruments. The VR panel stays in front of the seat as you turn your head. You can keep the
 virtual mirrors visible with the HUD hidden, choose side mirrors, or turn mirrors off. **Use player
 profile** restores the engine’s mirror settings. These choices leave the original player file unchanged.
-Older Open-rFactor builds need the updated engine for these controls. The original renderer’s apps and
-DLSS integration remain specific to rFactor.
+The integrated Vulkan engine supports five driving apps. A VR runtime with three composition layers can display the fixed app panel while you move the driving HUD. On a two-layer runtime the app shares the HUD layer while it is open.
+
+For experimental desktop neural rendering, open **Video → Configure desktop DLSS 5…** and choose your
+64-bit runtime. **DLSS 5 screenshot copy…** processes a saved image. Live rendering processes
+the world before the display filter and HUD. Matching frames can add input latency. A missed
+deadline shows the current filtered scene while the helper recovers. **Pipelined correction**
+lets driving continue while the helper works. It applies recent colour changes to matching areas
+of the current view. **Direct sharing** is an experimental option for matching frames.
+During a desktop drive with live rendering enabled, open **Graphics → DLSS 5** to bypass
+the effect, switch modes or adjust strength, local tone, detail and blend. The counters show how
+often the game applied a new correction, reused a recent one or skipped the effect.
+**Restore launch settings** resets the look. These changes last for this session.
+
+Open **Lap times** and **Statistics** to review drives from the selected Open-rFactor profile.
+Quick Drive shows your best player-driven lap for the selected car and layout. The car card’s
+**⋯** menu can generate a showroom preview. **Generate missing car previews…** runs the showroom
+once per missing image. You can stop the batch after the current car. **Replays** opens recordings in the native replay
+studio. Choose **Play in VR** for a stereo replay. Press **F10** to switch between the
+tracked view and the studio controls. **Esc** returns from the tracked view to the studio.
+
+Create a **Championship** from Quick Drive and add layouts with their own time, weather,
+time multiplier, grid size and lap count. Pick a points system, reorder rounds and choose desktop or VR for each round. After the
+race, the launcher updates the standings from your profile’s result file.
+In **Setups**, select a saved setup to copy it to the selected track, rename, export or
+delete it. You can also import a setup. Save permanent controller changes in **Controls**.
+
+To share bindings, select **Open-rFactor → Settings → Controls → Mirror Direct3D 9 controls**.
+Each drive starts with a copy of the selected Direct3D 9 profile's controller file, including
+launcher overrides enabled for desktop or VR. Open-rFactor supports buttons 1–32 per device.
+Turn mirroring off to return to the independent Open-rFactor bindings. Changes made in the
+mirrored session stay in that session.
+**Screenshots**, **Mods**, **Advanced** and **Logs** use the selected installation.
+**Mods → Install from archive…** copies a ZIP or 7z file into the selected game's `Mods` folder.
+Enabling or disabling a package changes which content Open-rFactor mounts. Use **Logs** to
+record per-frame desktop timings for a drive.
 
 ### Classic Quick Drive
 
@@ -573,7 +647,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.20` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.21` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

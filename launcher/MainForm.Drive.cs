@@ -78,6 +78,9 @@ internal sealed partial class MainForm
         Field(page, "Game folder", install);
         page.Controls.Add(Row(addInstall, removeInstall, refreshContent));
         Field(page, "Profile", profile);
+        var copyDrive = Button("Use Open-rFactor selection", "CopyOpenDrive");
+        copyDrive.Click += (_, _) => CopyOpenDrive();
+        page.Controls.Add(Row(copyDrive));
         page.Controls.Add(skipIntro);
         tips.SetToolTip(modes, "Practice starts alone on track. Race uses the profile’s quick-race opponents and laps.");
         tips.SetToolTip(profile, "The selected rFactor driver profile supplies its settings, controls and career.");

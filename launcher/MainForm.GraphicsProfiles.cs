@@ -12,14 +12,16 @@ internal sealed partial class MainForm
         private readonly Button remove = Button("Delete", "DeleteGraphicsProfile");
         private readonly VideoSettings video;
         private readonly Choices settings;
+        private readonly VulkanGraphics? vulkan;
         internal GraphicsProfile Selected => (GraphicsProfile)list.SelectedItem!;
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal VideoSettings Restored { get; private set; }
 
-        internal GraphicsProfiles(VideoSettings video, Choices settings)
+        internal GraphicsProfiles(VideoSettings video, Choices settings, VulkanGraphics? vulkan = null)
         {
             this.video = Restored = video;
             this.settings = settings;
+            this.vulkan = vulkan;
             Text = "Graphics profiles";
             Font = new Font("Segoe UI", 10);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -89,7 +91,10 @@ internal sealed partial class MainForm
         internal void SaveProfile(string name)
         {
             if (GraphicsProfile.Exists(name) && !Confirm($"Replace “{name}” with the current settings?")) return;
-            GraphicsProfile.Capture(name,video,settings).Save();
+            var saved = GraphicsProfile.Capture(name, video, settings);
+            var previous = list.Items.OfType<GraphicsProfile>().FirstOrDefault(p =>
+                p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            saved.ForEngine(vulkan, previous).Save();
             Reload(name);
         }
 

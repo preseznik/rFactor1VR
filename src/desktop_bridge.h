@@ -20,14 +20,22 @@ public:
     bool Prepare(ID3D11Texture2D* frame);
     // Matching by default. Overlap carries only the previous colour correction, never its scene.
     void Pipeline(bool enabled) { pipelined_=enabled; }
+    void Retune(int strength,int tone,int detail,int blend,bool pipeline);
     bool Pipelined() const { return pipelined_; }
     bool Transfer(ID3D11Texture2D* frame,uint32_t present=0);
+    // Vulkan can produce the helper's input (release key 1) and consume its
+    // output directly (acquire key 1, release key 0). Both handles are borrowed.
+    bool SharedSurfaces(HANDLE& input, HANDLE& output) const;
+    bool ProcessShared(bool reset);
     // Neural Rendering look for the following frames (written before each request).
     void Neural(const bridge::NeuralSettings& settings) { neural_=settings; }
+    void ResetHistory() { resetHistory_=true; }
+    void RecoverLateFrames() { recoverLate_=true; }
     bool Disabled() const { return disabled_; }
     uint64_t Completed() const { return completed_; }
     uint64_t Dropped() const { return dropped_; }
     uint64_t Requested() const { return sequence_; }
+    bool UsedPriorCorrection() const { return reused_; }
     DWORD HelperPid() const { return processId_; }
 private:
     bool Start(ID3D11Texture2D*,const D3D11_TEXTURE2D_DESC&);
@@ -38,7 +46,7 @@ private:
     bool Overlap(ID3D11Texture2D* frame,uint32_t present);
     struct Correction;
     std::unique_ptr<Correction> correction_;
-    bool pipelined_{},inFlight_{},resetHistory_{};
+    bool pipelined_{},inFlight_{},resetHistory_{},recoverLate_{},reused_{};
     uint32_t lastPresent_{};
     uint64_t stale_{};
     double waitMs_{};

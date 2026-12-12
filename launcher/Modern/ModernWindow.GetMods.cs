@@ -12,7 +12,9 @@ internal sealed partial class ModernWindow
 
     private void BuildGetModsPage()
     {
-        modBrowser = new ModBrowser(new ModBrowserHost(SelectedInstall, InstallArchiveFile, text => notice.Text = text));
+        modBrowser = new ModBrowser(new ModBrowserHost(
+            () => OpenSelected ? openPages?.PackageGame : SelectedInstall(),
+            file => OpenSelected ? Task.FromResult(openPages!.ConfirmPackage(file)) : InstallArchiveFile(file), text => notice.Text = text));
         var top = new StackPanel { Margin = new Thickness(30, 18, 18, 10) };
         top.Children.Add(Shapes.Title(new TextBlock { Text = "Get mods" }));
         var hint = Ui.Hint("Car and track mods from the sites below, as they show them. On Classic Motorsport Hub, OverTake and ModDB, the list on the left gathers " +
@@ -24,6 +26,10 @@ internal sealed partial class ModernWindow
         top.Children.Add(hint);
         var root = new DockPanel().Named("GetModsPage");
         DockPanel.SetDock(top, Dock.Top);
+        var classicHint = hint.Text;
+        hint.Loaded += (_, _) => hint.Text = OpenSelected
+            ? "Install ZIP or 7z archives in the selected Open-rFactor Mods folder. Confirm the destination before copying."
+            : classicHint;
         root.Children.Add(top);
         root.Children.Add(modBrowser);
         AddPage("GetMods", "Content", "Get mods", root);

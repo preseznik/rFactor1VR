@@ -27,7 +27,7 @@ internal sealed partial class MainForm
             Foveation = foveation.SelectedIndex == 0 ? 0 : foveation.SelectedIndex + 29
         };
 
-        internal NeuralEditor(NeuralSettings? settings, string? input = null)
+        internal NeuralEditor(NeuralSettings? settings, string? input = null, bool matchingOnly = false)
         {
             draft = (settings ?? new()).Normalized();
             Text = "DLSS 5 Neural Rendering · Desktop";
@@ -64,14 +64,15 @@ internal sealed partial class MainForm
             page.Controls.Add(status);
             page.Controls.Add(live);
             live.Checked = draft.Live;
-            pipelined.Checked = draft.Pipelined;
+            pipelined.Checked = !matchingOnly && draft.Pipelined;
             pipelined.Enabled = live.Checked;
             live.CheckedChanged += (_, _) => pipelined.Enabled = live.Checked;
             ShowRuntime();
             if (input is null)
             {
-                page.Controls.Add(pipelined);
-                page.Controls.Add(Hint("Live rendering can lower frame rate and add latency. Overlap uses the last frame’s lighting on unchanged areas. Fast motion can weaken the effect. VR and showroom captures bypass it."));
+                if (!matchingOnly) page.Controls.Add(pipelined);
+                page.Controls.Add(Hint(matchingOnly ? "Open-rFactor processes the current desktop driving frame before the PP display grade and HUD. Processing can lower frame rate and add latency." :
+                    "Live rendering can lower frame rate and add latency. Overlap uses the last frame’s lighting on unchanged areas. Fast motion can weaken the effect. VR and showroom captures bypass it."));
             }
             else VerticalStack.SetShown(live, false);
 

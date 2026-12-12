@@ -70,7 +70,7 @@ internal sealed partial class ModernWindow
             try { Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { "/select," + session.File.Path }, UseShellExecute = false })?.Dispose(); }
             catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException) { notice.Text = error.Message; }
         };
-        openResultsFolder.Click += (_, _) => { if (SelectedInstall() is { } game) OpenFolder(ResultsArchive.Folder(game)); };
+        openResultsFolder.Click += (_, _) => { if (OpenSelected) OpenFolder(openPages!.ResultFolder); else if (SelectedInstall() is { } game) OpenFolder(ResultsArchive.Folder(game)); };
         profile.SelectionChanged += (_, _) => { if (!filling) FillTimes(); };
         openResultsFile.IsEnabled = false;
     }
@@ -125,10 +125,12 @@ internal sealed partial class ModernWindow
 
     private void FillTimes()
     {
-        var driver = Ui.Selected(profile);
-        bests = times.Bests(driver);
-        var sessions = times.Sessions(driver).ToList();
-        bestsList.Fill(bests.Where(b => MatchesFilter(b.Track, b.VehName, b.VehFile, b.CarClass, b.Mod)).Select(best =>
+        var driver = OpenSelected ? openPages?.ActiveProfile : Ui.Selected(profile);
+        var results = OpenSelected ? openPages?.Results ?? ResultsLibrary.Empty : times;
+        var entries = results.Bests(driver);
+        if (!OpenSelected) bests = entries;
+        var sessions = results.Sessions(driver).ToList();
+        bestsList.Fill(entries.Where(b => MatchesFilter(b.Track, b.VehName, b.VehFile, b.CarClass, b.Mod)).Select(best =>
         {
             var sectors = best.Lap.Sectors;
             return ListRow.Of(best,
@@ -147,20 +149,21 @@ internal sealed partial class ModernWindow
                 (session.Driver.LapsDone.ToString(CultureInfo.CurrentCulture), session.Driver.LapsDone), (RaceResults.FormatTime(fastest), fastest), (session.File.Mod, null));
         }));
         if (selected is not null) sessionsList.SelectTag(tag => tag is PlayerSession s && s.File.Path == selected.File.Path && s.Session.Kind == selected.Session.Kind);
-        timesSummary.Text = timesGame is null ? "Choose an rFactor folder on Quick drive."
-            : times.Files.Count == 0 ? "No results yet. rFactor writes them when you leave the track."
-            : $"{bests.Count} car and track combination(s), {sessions.Count} session(s)" + (driver is null ? "" : $" for {driver}") +
-              (times.Unreadable > 0 ? $"; {times.Unreadable} results file(s) could not be read" : "") + ".";
+        timesSummary.Text = !OpenSelected && timesGame is null ? "Choose an rFactor folder on Quick drive."
+            : results.Files.Count == 0 ? "No results yet. rFactor writes them when you leave the track."
+            : $"{entries.Count} car and track combination(s), {sessions.Count} session(s)" + (driver is null ? "" : $" for {driver}") +
+              (results.Unreadable > 0 ? $"; {results.Unreadable} results file(s) could not be read" : "") + ".";
         ShowSession();
         FillStats();
+        if (OpenSelected) return;
         UpdateDriveBest();
         ShowBrowserDetails();
     }
 
     private void FillStats()
     {
-        var sessions = times.Sessions(Ui.Selected(profile)).ToList();
-        statsSummary.Text = timesGame is null ? "" : DrivingTotals.Of(sessions).Summary;
+        var sessions = (OpenSelected ? openPages!.Results.Sessions(openPages.ActiveProfile) : times.Sessions(Ui.Selected(profile))).ToList();
+        statsSummary.Text = !OpenSelected && timesGame is null ? "" : DrivingTotals.Of(sessions).Summary;
         var by = Ui.Selected(statsGroup) ?? DrivingStats.ByCar;
         if (statsList.View is GridView grid && grid.Columns.Count > 0 && grid.Columns[0].Header is GridViewColumnHeader header)
             header.Content = (statsGroup.SelectedItem as Option)?.Label ?? "Car";

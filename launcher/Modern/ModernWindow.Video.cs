@@ -27,6 +27,22 @@ internal sealed partial class ModernWindow
     private bool fillingVideo;
     private DisplayMode? lastWindowMode, lastFullscreenMode;
 
+    internal static void FillLanguages(ComboBox box, string? game, string? language, bool allowConfig = false)
+    {
+        box.Items.Clear();
+        if (allowConfig) box.Items.Add(new Option("", "Use game configuration"));
+        box.Items.Add(new Option("GAME.DIC", "Game default"));
+        if (game != null && Directory.Exists(Path.Combine(game, "Support", "Languages")))
+            foreach (var file in Directory.EnumerateFiles(Path.Combine(game, "Support", "Languages"), "*.dic").Order(StringComparer.OrdinalIgnoreCase))
+                if (!Path.GetFileName(file).Equals("GAME.DIC", StringComparison.OrdinalIgnoreCase))
+                    box.Items.Add(new Option(Path.GetFileName(file), Path.GetFileNameWithoutExtension(file)));
+        if (!Ui.SelectValue(box, language ?? "") && language != null)
+        {
+            box.Items.Add(new Option(language, Path.GetFileNameWithoutExtension(language)));
+            Ui.SelectValue(box, language);
+        }
+    }
+
     private void BuildVideoPage()
     {
         var page = Page("Video", "Settings", "Video", 980);
@@ -131,6 +147,7 @@ internal sealed partial class ModernWindow
 
     private string? EditNeural(string? input = null)
     {
+        if (OpenSelected) return openPages!.EditNeural(input);
         using var editor = new MainForm.NeuralEditor(neural, input);
         if (editor.ShowDialog(Owner32) != System.Windows.Forms.DialogResult.OK) return null;
         neural = editor.Settings;
@@ -179,16 +196,7 @@ internal sealed partial class ModernWindow
             neuralHint.Text = NeuralSettings.Summary(neural);
             Ui.SelectValue(videoShader, settings.Shader.ToString());
             Ui.SelectValue(videoAa, settings.Samples.ToString());
-            videoLanguage.Items.Clear();
-            videoLanguage.Items.Add(new Option("GAME.DIC", "Game default"));
-            if (game is not null && Directory.Exists(Path.Combine(game, "Support", "Languages")))
-                foreach (var file in Directory.EnumerateFiles(Path.Combine(game, "Support", "Languages"), "*.dic").Order(StringComparer.OrdinalIgnoreCase))
-                    videoLanguage.Items.Add(new Option(Path.GetFileName(file), Path.GetFileNameWithoutExtension(file)));
-            if (!Ui.SelectValue(videoLanguage, settings.Language))
-            {
-                videoLanguage.Items.Add(new Option(settings.Language, Path.GetFileNameWithoutExtension(settings.Language)));
-                Ui.SelectValue(videoLanguage, settings.Language);
-            }
+            FillLanguages(videoLanguage, game, settings.Language);
         }
         finally { fillingVideo = false; }
         FillVideoModes(videoWindowed.Checked ? lastWindowMode : lastFullscreenMode);

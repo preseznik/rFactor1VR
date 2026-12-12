@@ -79,7 +79,7 @@ foreach(entry IN ITEMS Shadow BloomExtract BloomBlur WorldResolve WorldModulate 
     DEPENDS src/scene_pass.hlsl src/sky.hlsli VERBATIM)
   target_sources(d3d9 PRIVATE "${header}")
 endforeach()
-target_sources(d3d9 PRIVATE src/filters.cpp src/neural.cpp src/desktop_bridge.cpp src/depth_probe.cpp src/depth_effects.cpp)
+target_sources(d3d9 PRIVATE src/filters.cpp src/neural.cpp src/desktop_bridge.cpp src/depth_probe.cpp src/depth_effects.cpp src/window_present.cpp)
 function(depth_shader name entry profile msaa)
   set(header "${CMAKE_CURRENT_BINARY_DIR}/depth_${name}.h")
   add_custom_command(OUTPUT "${header}"
@@ -101,7 +101,7 @@ foreach(entry IN ITEMS Meter Adapt Highlights Blur Grade Lens)
 endforeach()
 target_compile_definitions(d3d9 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(d3d9 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /EHsc>)
-target_link_libraries(d3d9 PRIVATE minhook dwmapi bcrypt shell32 ole32 openxr_loader d3d12.lib d3d11.lib dxgi.lib dxguid.lib d3dcompiler.lib gdiplus.lib delayimp.lib)
+target_link_libraries(d3d9 PRIVATE minhook comctl32 dwmapi bcrypt shell32 ole32 openxr_loader d3d12.lib d3d11.lib dxgi.lib dxguid.lib d3dcompiler.lib gdiplus.lib delayimp.lib)
 # VR, depth effects and desktop neural rendering use these. Ordinary desktop runs do not.
 target_link_options(d3d9 PRIVATE /DELAYLOAD:d3d12.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:d3dcompiler_47.dll /DELAYLOAD:gdiplus.dll)
 

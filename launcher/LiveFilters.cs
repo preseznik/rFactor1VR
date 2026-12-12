@@ -10,19 +10,19 @@ internal static class LiveFilters
     internal const string Flag = "RF1VR_LIVE_FILTERS", Manifest = "filters.live";
 
     internal static void Stage(SessionRequest request, string folder, IDictionary<string, string?> environment,
-        Action<string> note, List<string> warnings, List<FilterPreset>? snapshot = null)
+        Action<string> note, List<string> warnings, List<FilterPreset>? snapshot = null, bool vulkan = false)
     {
         environment.Remove(Flag);
         if (request.Showroom || request.Filter is not { } selected) return;
         if (selected.NeedsAtlas)
             SafeFiles.WriteAtomically(Path.Combine(folder, "filter.bgra"), FilterGrade.Atlas(selected));
         var apps = environment.ContainsKey("RF1VR_APPS");
-        if (!apps && request.Video is not { LiveFilters: true }) return;
+        if (!vulkan && !apps && request.Video is not { LiveFilters: true }) return;
         void Warn(string text) { note(text); warnings.Add(text); }
         try
         {
             var keys = request.Video is { LiveFilters: true } ? AvailableKeys(request, Warn) : 0;
-            if (!apps && keys == 0 && !environment.ContainsKey("RF1VR_FILTER_TEST_STEP")) return;
+            if (!vulkan && !apps && keys == 0 && !environment.ContainsKey("RF1VR_FILTER_TEST_STEP")) return;
             var presets = Filters.Library(out var warning);
             if (warning.Length > 0) note("Live filters skipped unreadable presets. Review the library in Video.");
             // Original is the comparison state, never an extra graded pass. Preserve the exact
@@ -45,7 +45,7 @@ internal static class LiveFilters
             SafeFiles.WriteAtomically(Path.Combine(folder, Manifest), text.ToString());
             if (presets.Take(count).Any(p => p.NeedsDepth)) environment["RF1VR_D3D9ON12"] = "1";
             environment[Flag] = "1";
-            if (apps) snapshot?.AddRange(presets.Take(count));
+            if (apps || vulkan) snapshot?.AddRange(presets.Take(count));
             note($"Staged {count} live filters for this session.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
