@@ -560,8 +560,9 @@ internal static class SelfTests
                 for (var edge = 0; edge < 4; edge++)
                 {
                     var apps = LaunchPlan.Request(game, profile ?? "Player", false, content, item.File, car.Path, track.Path,
-                        choices with { Apps = true, AppsEdge = edge }, [], driving: new DrivingControls());
+                        choices with { Apps = true, AppsEdge = edge, FloatingApps = edge != 1 }, [], driving: new DrivingControls());
                     Check(apps.SeatPanel != null && apps.ProxyEnvironment is { } env && env["RF1VR_APPS"] == (edge + 1).ToString() &&
+                        env["RF1VR_FLOATING_APPS"] == (edge == 1 ? "0" : "1") &&
                         env["RF1VR_D3D9ON12"] == "1" && !env.ContainsKey("RF1VR_EYE_PERCENT"), $"Desktop Apps uses the {Choices.Edges[edge]} edge");
                 }
                 string? Filter(bool stereo) => LaunchPlan.Request(game, profile ?? "Player", stereo, content, item.File, car.Path,

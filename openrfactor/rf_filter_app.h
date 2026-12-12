@@ -11,6 +11,7 @@ static int rf_stats, rf_escape_held, rf_period;
 static int rf_slot = -1, rf_count, rf_edge, rf_live_keys, rf_bar, rf_checked, rf_previous, rf_compare, rf_can_undo, rf_seq;
 static int rf_tuning, rf_group, rf_page;
 static float rf_x, rf_y, rf_sun, rf_bias;
+static int rf_floating, rf_window_drag;
 static uint64_t rf_pointer_until, rf_bar_until;
 static const char *rf_feedback = "";
 static float rf_meter_bars[32], rf_meter_ev, rf_meter_weight;
@@ -142,6 +143,7 @@ static void rf_load_filters(void) {
     rf_depth_profile.ao_range = rf_weather_setting("RF1VRAORange",0,0,150);
     rf_depth_profile.ao_steps = rf_weather_setting("RF1VRAOSteps",6,2,6);
     rf_edge=pc_setting_int("RF1VRApps",0);
+    rf_floating=pc_setting_int("RF1VRFloatingApps",1);
     rf_live_keys=pc_setting_int("RF1VRLiveKeys",1);
     rf_stats = pc_setting_int("RF1VRStats",0);
     if (!*rf_option("RF1VRFilters")) return;
@@ -298,6 +300,7 @@ static void rf_tab_bounds(int index, float *x, float *y, float *width) {
     *width = !side && index == 5 ? 32 : 108;
 }
 static int rf_hit_tab(void) {
+    if (rf_floating && rf_panel) return -1;
     for (int i = 0; i < 6; i++) {
         float x,y,w;
         rf_tab_bounds(i,&x,&y,&w);
@@ -305,9 +308,56 @@ static int rf_hit_tab(void) {
     }
     return -1;
 }
-static void rf_origin(float *x,float *y) {
+/* Positions are in the same 960 x 544 space as the edge bar. Transform
+   drawing and hit testing together, including the time slider. */
+typedef struct RfAppWindow { float x,y,scale; } RfAppWindow;
+static RfAppWindow rf_windows[6];
+static float rf_origin(float *x,float *y) {
+    if (rf_floating && rf_panel) {
+        RfAppWindow *box=&rf_windows[rf_panel];
+        if (!box->scale) {
+            box->scale=1;
+            box->x=rf_edge==4 ? 476 : rf_edge==3 ? 124 : 300;
+            box->y=rf_edge==2 ? 498-30*rf_rows() : rf_edge>=3 ? 272-15*rf_rows() : 48;
+        }
+        *x=box->x; *y=box->y;
+        return box->scale;
+    }
     *x = rf_edge==4 ? 476 : rf_edge==3 ? 124 : 300;
     *y = rf_edge==2 ? 498-30*rf_rows() : rf_edge>=3 ? 272-15*rf_rows() : 48;
+    return 1;
+}
+static int rf_drag_window(float x,float y,int click,int held) {
+    static RfAppWindow initial;
+    static float anchor_x,anchor_y;
+    RfAppWindow *box=&rf_windows[rf_panel];
+    float height=rf_rows()*30+16;
+    if (click && x>=0 && x<360 && y>=0 && y<height) {
+        if (y<30 && x<76) { rf_leave_panel(0); rf_bar=1; rf_bar_until=thread_now_us()+2600000; return 1; }
+        if (y<30 && x>=320) { rf_leave_panel(0); return 1; }
+        if (y<30 || (x>=332 && y>=height-16)) {
+            rf_window_drag=y<30 ? 1 : 2;
+            anchor_x=rf_x; anchor_y=rf_y; initial=*box;
+        } else if (y>=height-16) return 1;
+    }
+    if (!rf_window_drag) return 0;
+    float dx=rf_x-anchor_x,dy=rf_y-anchor_y;
+    if (rf_window_drag==2) {
+        float delta=fabsf(dx)>fabsf(dy) ? dx/360 : dy/height;
+        box->scale=fmaxf(.75f,fminf(initial.scale+delta,fminf(1.75f,536/height)));
+        dx=dy=0;
+    }
+    box->x=fmaxf(4,fminf(initial.x+dx,956-360*box->scale));
+    box->y=fmaxf(4,fminf(initial.y+dy,540-height*box->scale));
+    if (!held) {
+        rf_window_drag=0;
+        if (rf_stats) {
+            char msg[100];
+            snprintf(msg,sizeof(msg),"Drive apps: window %d at %.1f %.1f scale %.2f",rf_panel,box->x,box->y,box->scale);
+            log_line(msg);
+        }
+    }
+    return 1;
 }
 static void rf_filter_shortcuts(void) {
     static int held;
@@ -330,6 +380,7 @@ void rf_filter_input(int *escape) {
     int w,h; plat_surface_size(&w,&h);
     if (!m.present || !m.inside || (!plat_focus() && !pc_setting_int("RF1VRHidden",0)) || w<1 || h<1) {
         rf_pointer_until=0;
+        rf_window_drag=0;
         if (rf_panel!=RF_SEAT || !plat_focus()) rf_leave_panel(0);
         rf_previous=0; return;
     }
@@ -344,10 +395,11 @@ void rf_filter_input(int *escape) {
     if (*escape && rf_capture>=0) { rf_capture=-1; rf_key_status="Cancelled"; rf_escape_held=1; *escape=0; return; }
     rf_capture_tick();
     if (*escape && (rf_panel || rf_bar || rf_escape_held)) { rf_escape_held=1; rf_leave_panel(0); *escape=0; return; }
-    if (m.buttons & PLAT_MOUSE_RIGHT) { rf_leave_panel(0); return; }
-    float ox,oy; rf_origin(&ox,&oy);
+    if (m.buttons & PLAT_MOUSE_RIGHT) { if (!rf_floating) rf_leave_panel(0); return; }
+    float ox,oy,scale=rf_origin(&ox,&oy);
     int edge=rf_edge==1 ? rf_y<12 : rf_edge==2 ? rf_y>532 : rf_edge==3 ? rf_x<12 : rf_x>948;
-    float x=rf_x-ox,y=rf_y-oy;
+    float x=(rf_x-ox)/scale,y=(rf_y-oy)/scale;
+    if (rf_panel && rf_floating && rf_drag_window(x,y,click,m.buttons & PLAT_MOUSE_LEFT)) return;
     if (rf_panel==RF_WEATHER && rf_weather_slider(x,y,click,m.buttons & PLAT_MOUSE_LEFT,m.wheel)) return;
     /* Allow the pointer to cross the gap from any part of the edge to the bar. */
     if (edge) rf_bar=1;
@@ -393,11 +445,45 @@ void rf_filter_input(int *escape) {
     if(rf_panel!=RF_FILTERS){rf_drive_click(row,x);return;}
     rf_filter_click(row,x,0);
 }
+/* Cache antialiased glyphs once. Resizing changes only the quad coordinates,
+   so dragging never allocates a new font or uploads a frame of UI pixels. */
+static void rf_label(float x,float y,float sx,float sy,float width,unsigned colour,const char *text) {
+    static PlatTtfAtlas font;
+    static unsigned texture;
+    static int tried;
+    if (rf_floating && !tried) {
+        tried=1;
+        if (plat_ttf_atlas("Segoe UI",27,600,1024,512,127,&font)) {
+            for (int i=0;i<font.w*font.h;i++) {
+                uint8_t *p=font.bgrx+4*i;
+                p[3]=p[1]; p[0]=p[1]=p[2]=255;
+            }
+            texture=glview_upload_rgba_mips(font.bgrx,font.w,font.h,0,1).tex;
+            free(font.bgrx); font.bgrx=NULL;
+        }
+    }
+    if (!rf_floating || !texture) {
+        glview_text_scaled(x*sx,y*sy,1.15f*sx,1.35f*sy,colour,text);
+        return;
+    }
+    float unit=14.f/36, end=x+width;
+    for (const unsigned char *p=(const unsigned char *)text; *p; ++p) {
+        int c=*p;
+        if ((c&192)==128) continue;
+        if (c<32 || c>=font.last) c='?';
+        float w=font.cell[c].w,h=font.cell[c].h;
+        if (x+w*unit>end) break;
+        float u=font.cell[c].x,v=font.cell[c].y;
+        glview_draw_sub(texture,x*sx,(y+7-h*unit*.5f)*sy,w*unit*sx,h*unit*sy,
+                        u/font.w,v/font.h,(u+w)/font.w,(v+h)/font.h,colour);
+        x+=w*unit;
+    }
+}
 void rf_filter_draw(void) {
     if (!rf_bar && !rf_panel && (!rf_pointer_until || thread_now_us()>=rf_pointer_until)) return;
     int w=(int)SCREEN_W,h=(int)SCREEN_H;
     if (glview_vr_app_begin()) rf_xr_hud_size(&w,&h);
-    float sx=w/960.f,sy=h/544.f,x,y; rf_origin(&x,&y);
+    float sx=w/960.f,sy=h/544.f,x,y,scale=rf_origin(&x,&y);
     if (!rf_bar && !rf_panel) {
         glview_rect((rf_x-3)*sx,(rf_y-3)*sy,7*sx,7*sy,RGBA8(24,25,29,235));
         glview_rect((rf_x-2)*sx,(rf_y-2)*sy,5*sx,5*sy,RGBA8(255,150,55,255));
@@ -405,23 +491,36 @@ void rf_filter_draw(void) {
         return;
     }
     int hover=rf_hit_tab();
-    for (int i=0;i<6;i++) {
+    if (!rf_floating || !rf_panel) for (int i=0;i<6;i++) {
         float tx,ty,tw;
         rf_tab_bounds(i,&tx,&ty,&tw);
         int selected=rf_panel && rf_panel==rf_tabs[i].panel;
         glview_rect(tx*sx,ty*sy,(tw-2)*sx,30*sy,selected ? RGBA8(171,72,17,255) :
                     i==hover ? RGBA8(66,60,56,255) : RGBA8(24,25,29,245));
-        glview_text_scaled((tx+9)*sx,(ty+8)*sy,1.15f*sx,1.35f*sy,RGBA8(245,245,245,255),rf_tabs[i].label);
+        rf_label(tx+9,ty+8,sx,sy,tw-12,RGBA8(245,245,245,255),rf_tabs[i].label);
+        if (rf_floating) glview_rect(tx*sx,ty*sy,(tw-2)*sx,2*sy,RGBA8(255,132,58,255));
     }
     if (!rf_panel) goto pointer;
-    glview_rect(x*sx,y*sy,360*sx,rf_rows()*30*sy,RGBA8(24,25,29,245));
+    x/=scale; y/=scale; sx*=scale; sy*=scale;
+    glview_rect(x*sx,y*sy,360*sx,(rf_rows()*30+(rf_floating?16:0))*sy,RGBA8(24,25,29,245));
     glview_rect(x*sx,y*sy,360*sx,2*sy,RGBA8(255,132,44,255));
-    #define LABEL(dx,row,text) glview_text_scaled((x+(dx))*sx,(y+8+(row)*30)*sy,1.15f*sx,1.35f*sy,RGBA8(245,245,245,255),(text))
+    #define LABEL(dx,row,text) rf_label(x+(dx),y+8+(row)*30,sx,sy,355-(dx),RGBA8(245,245,245,255),(text))
     static const char *const titles[]={"","Filters","Seat / HUD","Graphics","Controls","Weather"};
-    LABEL(9,0,titles[rf_panel]);LABEL(170,0,rf_feedback);LABEL(330,0,"X");
-    for(int i=1;i<rf_rows();++i)glview_rect(x*sx,(y+i*30)*sy,360*sx,sy,RGBA8(64,65,68,255));
-    if (rf_x>=x && rf_x<x+360 && rf_y>=y+30 && rf_y<y+rf_rows()*30)
-        glview_rect(x*sx,(y+30*(int)((rf_y-y)/30))*sy,360*sx,29*sy,RGBA8(66,60,56,255));
+    if (rf_floating) {
+        glview_rect((x+4)*sx,(y+4)*sy,68*sx,23*sy,RGBA8(53,55,63,255));
+        glview_rect((x+322)*sx,(y+4)*sy,34*sx,23*sy,RGBA8(53,55,63,255));
+        LABEL(13,0,"< Apps"); LABEL(105,0,titles[rf_panel]); LABEL(210,0,rf_feedback); LABEL(334,0,"X");
+        for(int i=0;i<3;i++)
+            glview_rect((x+337+5*i)*sx,(y+rf_rows()*30+11-4*i)*sy,(18-5*i)*sx,2*sy,RGBA8(255,132,58,255));
+        for(int i=1;i<rf_rows();++i)
+            glview_rect((x+4)*sx,(y+i*30+1)*sy,352*sx,28*sy,RGBA8(44,46,53,255));
+    } else {
+        LABEL(9,0,titles[rf_panel]);LABEL(170,0,rf_feedback);LABEL(330,0,"X");
+        for(int i=1;i<rf_rows();++i)glview_rect(x*sx,(y+i*30)*sy,360*sx,sy,RGBA8(64,65,68,255));
+    }
+    float px=rf_x/scale-x,py=rf_y/scale-y;
+    if (px>=0 && px<360 && py>=30 && py<rf_rows()*30)
+        glview_rect(x*sx,(y+30*(int)(py/30))*sy,360*sx,29*sy,RGBA8(66,60,56,255));
     if (rf_panel==RF_FILTERS) {
         char line[100];
         if (!rf_tuning) {
@@ -474,7 +573,10 @@ void rf_filter_draw(void) {
             glview_rect((x+203)*sx,(y+62)*sy,155*sx,26*sy,RGBA8(51,53,58,255));
             LABEL(9,2,line); LABEL(209,2,"Follow race time");
             if (rf_weather.minutes<0) glview_rect((x+203)*sx,(y+87)*sy,155*sx,2*sy,RGBA8(247,121,45,255));
-            LABEL(9,3,"-"); LABEL(333,3,"+");
+            if (rf_floating) {
+                rf_label(x+12,y+92,sx,sy,18,RGBA8(245,245,245,255),"-");
+                rf_label(x+337,y+92,sx,sy,18,RGBA8(245,245,245,255),"+");
+            } else { LABEL(9,3,"-"); LABEL(333,3,"+"); }
             float rail=(RF_RAIL_RIGHT-RF_RAIL_LEFT), pos=rail*now/1439.f;
             glview_rect((x+RF_RAIL_LEFT)*sx,(y+98)*sy,rail*sx,3*sy,RGBA8(101,102,108,255));
             glview_rect((x+RF_RAIL_LEFT)*sx,(y+98)*sy,pos*sx,3*sy,RGBA8(247,121,45,255));
@@ -482,7 +584,8 @@ void rf_filter_draw(void) {
             for(int i=0;i<5;i++){
                 static const char *const times[]={"00:00","06:00","12:00","18:00","23:59"};
                 float mark=x+RF_RAIL_LEFT+rail*i/4;
-                glview_text_scaled((mark-14)*sx,(y+108)*sy,sx,sy,RGBA8(211,211,214,255),times[i]);
+                if (rf_floating) rf_label(mark-17,y+106,sx,sy,43,RGBA8(211,211,214,255),times[i]);
+                else glview_text_scaled((mark-14)*sx,(y+108)*sy,sx,sy,RGBA8(211,211,214,255),times[i]);
             }
             if (rf_weather.minutes>=0 && rf_weather.minutes%360==0)
                 glview_rect((x+90*((rf_weather.minutes/360+3)%4))*sx,(y+147)*sy,90*sx,2*sy,RGBA8(255,132,44,255));
@@ -532,7 +635,7 @@ void rf_filter_draw(void) {
             } else for(int j=0;j<7;j++){
                 int k=(rf_mat_page?7:0)+j;if(k>=RM_COUNT)break;
                 if(!rf_material_enabled(k)) {
-                    glview_text_scaled((x+35)*sx,(y+8+(j+2)*30)*sy,1.15f*sx,1.35f*sy,RGBA8(152,152,152,255),rf_mat_label[k]);
+                    rf_label(x+35,y+8+(j+2)*30,sx,sy,285,RGBA8(152,152,152,255),rf_mat_label[k]);
                     continue;
                 }
                 if(k==RM_ON || k==RM_AUTO_LIGHTS)snprintf(line,sizeof(line),"%s  %s",rf_mat_label[k],rf_mat[k]?"ON":"OFF");
@@ -545,7 +648,8 @@ void rf_filter_draw(void) {
             for(int j=0;j<6 && rf_key_page*6+j<rf_action_count;j++){
                 int i=rf_key_page*6+j,b=rf_base_keys[i];
                 snprintf(line,sizeof(line),"%.20s",controls_shown_name(rf_actions[i])); LABEL(9,j+2,line);
-                LABEL(200,j+2,rf_capture==i?"Press key":rf_key_label(rf_remap[b]?rf_remap[b]:b));
+                rf_label(x+200,y+8+(j+2)*30,sx,sy,86,RGBA8(245,245,245,255),
+                         rf_capture==i?"Press key":rf_key_label(rf_remap[b]?rf_remap[b]:b));
                 LABEL(291,j+2,"Reset");
                 if (rf_capture==i || rf_remap[b]) glview_rect(x*sx,(y+(j+2)*30)*sy,3*sx,29*sy,RGBA8(255,132,44,255));
             }
@@ -555,6 +659,7 @@ void rf_filter_draw(void) {
     }
     #undef LABEL
 pointer:
-    glview_rect((rf_x-2)*sx,(rf_y-2)*sy,5*sx,5*sy,RGBA8(255,150,55,255));
+    if (!rf_floating || rf_xr_size(NULL,NULL))
+        glview_rect((rf_x-2)*w/960.f,(rf_y-2)*h/544.f,5*w/960.f,5*h/544.f,RGBA8(255,150,55,255));
     glview_vr_hud_end();
 }

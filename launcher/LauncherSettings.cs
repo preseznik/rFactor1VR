@@ -59,7 +59,7 @@ internal sealed record Choices(
     bool ClassicInterface = false,
     int VrResolutionPercent = 100,
     string Theme = Modern.Themes.DarkBlue,
-    bool Apps = false, int AppsEdge = 0)
+    bool Apps = false, int AppsEdge = 0, bool FloatingApps = true)
 {
     public static readonly string[] Edges = ["Top", "Bottom", "Left", "Right"];
     public const int MinVrResolution = 50, MaxVrResolution = 150;

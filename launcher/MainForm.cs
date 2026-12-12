@@ -53,6 +53,7 @@ internal sealed partial class MainForm : LauncherForm
     private readonly CheckBox comfort = Check("VrComfort", "Turn off head movement, look-ahead and vibration (recommended)");
     private readonly CheckBox desktopMirror = Check("DesktopMirror", "Show the left eye in the game window");
     private readonly CheckBox appsEnabled = Check("Apps", "Show in-game apps while driving");
+    private readonly CheckBox floatingApps = Check("FloatingApps", "Use high-resolution, movable app windows");
     private readonly ComboBox appsEdge = Combo("AppsEdge");
     private readonly ComboBox mirrors = Combo("Mirrors");
     private readonly CheckBox mirrorsOnce = Check("MirrorsOnce", "Draw the mirrors once per frame (faster; no depth between the eyes)");
@@ -251,8 +252,10 @@ internal sealed partial class MainForm : LauncherForm
         var page = Page(Tabs, "Apps");
         Section(page, "In-game menu");
         page.Controls.Add(appsEnabled);
+        page.Controls.Add(floatingApps);
         for (var i = 0; i < Choices.Edges.Length; i++) appsEdge.Items.Add(new Option(i.ToString(), Choices.Edges[i]));
         Field(page, "Reveal edge", appsEdge);
+        page.Controls.Add(Hint("Drag the title bar to move an app or its lower-right corner to resize it. Each app remembers its layout for this drive. Turn off movable windows for the original layout."));
         page.Controls.Add(Hint("Pause the pointer at the selected edge. The app bar runs vertically on the sides and horizontally at the top or bottom. Click an app to open it. Press Esc or click outside to close. In VR, use the mouse in the game window."));
         Section(page, "Available apps");
         page.Controls.Add(Hint("Filters    Browse your library and compare a look with Original."));
@@ -332,6 +335,7 @@ internal sealed partial class MainForm : LauncherForm
             SelectValue(runtime, choices.Runtime);
             SelectValue(mirrors, choices.Mirrors.ToString());
             appsEnabled.Checked = choices.Apps;
+            floatingApps.Checked = choices.FloatingApps;
             SelectValue(appsEdge, choices.AppsEdge.ToString());
             comfort.Checked = choices.VrComfort;
             cockpitNear.Value = choices.CockpitNearCm;
@@ -359,6 +363,7 @@ internal sealed partial class MainForm : LauncherForm
         {
             Runtime = Selected(runtime) ?? OpenXrRuntimes.Default,
             Apps = appsEnabled.Checked,
+            FloatingApps = floatingApps.Checked,
             AppsEdge = Math.Clamp(appsEdge.SelectedIndex, 0, 3),
             RecenterKey = recenterKey.Key,
             RecenterModifiers = recenterKey.Modifiers,

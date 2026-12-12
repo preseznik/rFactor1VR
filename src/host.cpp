@@ -257,6 +257,7 @@ Config LoadConfig() {
     c.stereoTest = EnvNumber(L"RF1VR_STEREO_TEST", 0);
     if(c.on12 && !c.showroomPreview && !c.stereoTest) {
         c.appsEdge = EnvNumber(L"RF1VR_APPS",0);
+        c.floatingApps = EnvNumber(L"RF1VR_FLOATING_APPS",1) != 0;
         if(c.appsEdge > 4) c.appsEdge = 0;
         if(c.appsEdge && !c.weather) c.scattering = .55f;
         if(c.appsEdge && !c.materials)

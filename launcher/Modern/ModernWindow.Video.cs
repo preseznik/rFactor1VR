@@ -129,6 +129,7 @@ internal sealed partial class ModernWindow
         desktopMirror.Checked = profile.DesktopMirror;
         comfort.Checked = profile.Comfort;
         appsEnabled.Checked = profile.Apps;
+        floatingApps.Checked = profile.FloatingApps;
         Ui.SelectValue(appsEdge, profile.AppsEdge.ToString());
         videoHint.Text = $"Loaded {profile.Name}. " + videoHint.Text;
     }

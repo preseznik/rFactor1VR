@@ -100,7 +100,7 @@ internal static class ModernTests
             else check(false, "VR resolution is a slider");
             foreach (var name in new[] { "Install", "Profile", "Mod", "Car", "Track", "LaunchVR", "Launch", "Runtime", "ReplayRecord", "SetupsList", "ModList", "RecenterShortcut",
                          "PanelKey0", "VideoResolution", "DesktopFilter", "VrFilter", "ManageFilters", "ConfigureNeural", "NeuralScreenshot",
-                         "LiveFilters", "GraphicsProfiles", "DesktopDepth", "VrDepth", "Apps", "AppsEdge",
+                         "LiveFilters", "GraphicsProfiles", "DesktopDepth", "VrDepth", "Apps", "AppsEdge", "FloatingApps",
                          "Championship", "CarsTiles", "TracksTiles", "LogText" })
                 check(window.FindForTest<FrameworkElement>(name) is not null, $"the control {name} is there under its Classic name");
             check(window.FindForTest<Button>("LaunchVR") is { IsEnabled: false }, "without an install nothing can be launched");
@@ -125,6 +125,9 @@ internal static class ModernTests
                 check(window.FindForTest<FrameworkElement>(name) != null, $"The Open-rFactor setting {name} is still available");
             var vulkanWet = window.FindForTest<Modern.Tick>("OpenWet")!;
             var edge = window.FindForTest<ComboBox>("OpenAppsEdge")!;
+            var floating = window.FindForTest<Modern.Tick>("OpenFloatingApps")!;
+            check(floating.Checked, "Movable windows default on for Open-rFactor");
+            floating.Checked = false;
             vulkanWet.Checked = false;
             edge.SelectedIndex = 3;
             var narrow = window.Width;
@@ -147,7 +150,8 @@ internal static class ModernTests
             window.FindForTest<ComboBox>("Engine")!.SelectedIndex = 0;
             check(window.PageKeys.SequenceEqual(Pages) && engine.SelectedIndex == 0, "Switching back restores all rFactor pages");
             engine.SelectedIndex = 1;
-            check(!window.FindForTest<Modern.Tick>("OpenWet")!.Checked && window.FindForTest<ComboBox>("OpenAppsEdge")!.SelectedIndex == 3,
+            check(!window.FindForTest<Modern.Tick>("OpenWet")!.Checked && !window.FindForTest<Modern.Tick>("OpenFloatingApps")!.Checked &&
+                window.FindForTest<ComboBox>("OpenAppsEdge")!.SelectedIndex == 3,
                 "Switching engines keeps unsaved Vulkan graphics and app choices");
             engine.SelectedIndex = 0;
             var installs = window.FindForTest<ComboBox>("Install")!;

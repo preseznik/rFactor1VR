@@ -19,6 +19,7 @@ internal sealed partial class OpenRFactorPages
     private readonly ComboBox vrFilter = Ui.Combo("OpenVrFilter"), appEdge = Ui.Combo("OpenAppsEdge");
     private readonly Tick liveFilters = Ui.Check("OpenLiveFilters", "Switch filters while driving");
     private readonly Tick apps = Ui.Check("OpenApps", "Show in-game apps while driving");
+    private readonly Tick floatingApps = Ui.Check("OpenFloatingApps", "Use high-resolution, movable app windows");
     private readonly Tick mirrorControls = Ui.Check("OpenMirrorControls", "Mirror Direct3D 9 controls");
     private readonly Tick loose = Ui.Check("OpenLoose", "Include loose mods outside Mods"), windowed = Ui.Check("OpenWindowed", "Windowed"),
         vsync = Ui.Check("OpenVSync", "Vertical sync"), shadows = Ui.Check("OpenShadows", "Dynamic shadows"),
@@ -175,7 +176,7 @@ internal sealed partial class OpenRFactorPages
         });
         var graphics = Ui.Button("Graphics profiles…", "OpenGraphicsProfiles");
         graphics.Click += (_, _) => Try(() => {
-            using var dialog = new MainForm.GraphicsProfiles(FilterVideo(), new Choices(Apps: apps.Checked, AppsEdge: appEdge.SelectedIndex, VrResolutionPercent: eyeScale.Value, CockpitNearCm: nearClip.Value, VrComfort: comfort.Checked, DesktopMirror: mirrorEye.Checked), VulkanGraphics.Capture(Values()));
+            using var dialog = new MainForm.GraphicsProfiles(FilterVideo(), new Choices(Apps: apps.Checked, AppsEdge: appEdge.SelectedIndex, FloatingApps: floatingApps.Checked, VrResolutionPercent: eyeScale.Value, CockpitNearCm: nearClip.Value, VrComfort: comfort.Checked, DesktopMirror: mirrorEye.Checked), VulkanGraphics.Capture(Values()));
             if (dialog.ShowDialog(owner) != Forms.DialogResult.OK) return;
             var video = dialog.Restored;
             selection = selection with { DesktopMaterials = video.DesktopDepth, VrMaterials = video.VrDepth, Neural = video.Neural };
@@ -199,6 +200,7 @@ internal sealed partial class OpenRFactorPages
             SetDisplay(extras?.InheritShader == true ? 0 : video.Shader, video.Widescreen, video.MultiView,
                 extras?.InheritLanguage == true ? null : video.Language, video.Refresh);
             eyeScale.Value = dialog.Selected.EyeScale; apps.Checked = dialog.Selected.Apps; appEdge.SelectedIndex = dialog.Selected.AppsEdge;
+            floatingApps.Checked = dialog.Selected.FloatingApps;
             nearClip.Value = dialog.Selected.NearCm;
             comfort.Checked = dialog.Selected.Comfort;
             mirrorEye.Checked = dialog.Selected.DesktopMirror;
@@ -265,6 +267,7 @@ internal sealed partial class OpenRFactorPages
         var appPage = Page("Apps", "Apps");
         appPage.Add(new SectionHeading("In-game menu"));
         appPage.Add(apps);
+        appPage.Add(floatingApps);
         appEdge.ItemsSource = Choices.Edges;
         Add(appPage, "Reveal edge", appEdge);
         ModernWindow.AddAppDescriptions(appPage);
@@ -534,6 +537,7 @@ internal sealed partial class OpenRFactorPages
         wet.Checked = selection.Wet;
         FillFilters(selection.Filter, selection.VrFilter ?? selection.Filter);
         apps.Checked = selection.Apps; appEdge.SelectedIndex = Math.Clamp(selection.AppsEdge,0,3);
+        floatingApps.Checked = selection.FloatingApps;
         exposure.Value = selection.Exposure;
         eyeScale.Value = Math.Clamp(selection.EyeScale, 50, 150);
         desktopMirrors.SelectedIndex = 1 + Math.Clamp(selection.DesktopMirrors, -1, 4);
@@ -580,7 +584,7 @@ internal sealed partial class OpenRFactorPages
         Try(ReadResults);
         QueueBundledScan();
         liveFilters.IsEnabled = SeatBindings.IsEnabled = language.IsEnabled = extended;
-        appEdge.IsEnabled = apps.IsEnabled = supportsFilters;
+        floatingApps.IsEnabled = appEdge.IsEnabled = apps.IsEnabled = supportsFilters;
         tracePresents.IsEnabled=directNeural.IsEnabled=supportsParity;
         eyeScale.IsEnabled = supportsVr;
         adapter.IsEnabled = supportsRules;
@@ -664,6 +668,7 @@ internal sealed partial class OpenRFactorPages
             DesktopMirrors = desktopMirrors.SelectedIndex - 1, VrMirrors = vrMirrors.SelectedIndex - 1,
             VrHud = vrHud.Checked, HudWidth = hudWidth.Value, HudDistance = hudDistance.Value, HudHeight = hudHeight.Value,
             LiveFilters = liveFilters.Checked, Apps = apps.Checked, AppsEdge = appEdge.SelectedIndex, DirectNeural = directNeural.Checked,
+            FloatingApps = floatingApps.Checked,
             FrameTrace = tracePresents.Checked, MirrorControls = mirrorControls.Checked,
             Runtime = Ui.Selected(runtime) ?? OpenXrRuntimes.Default, ChaseCamera = chase.Value, Rules = Rules(), NearCm = nearClip.Value,
             Comfort = comfort.Checked, MirrorLeftEye = mirrorEye.Checked, RecenterButton = recenterButton,

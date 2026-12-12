@@ -305,6 +305,10 @@ internal sealed class DrivingControls
                 }
                 keys.Add(("Control - " + b.Action, value));
             }
+            // Match a manual rebind. A nonzero Basic Controls value still selects
+            // the keyboard or device preset when rFactor opens its Settings page.
+            if (profileFile?.Get("Basic Controls") is not null && keys.Any(k => profileFile.Get(k.Item1) is not null))
+                keys.Add(("Basic Controls", "0"));
             foreach (var (prefix, b) in axes.OrderBy(a => a.Key, StringComparer.Ordinal))
             {
                 keys.Add((prefix + " Center", Number(b.Rest switch { "min" => 0m, "max" => 1m, _ => 0.5m })));

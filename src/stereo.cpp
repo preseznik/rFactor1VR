@@ -400,7 +400,7 @@ void RaiseRadius(BYTE* view, const vr::Eye& e) {
     }
     const auto centre = reinterpret_cast<const float*>(view + 0x4C);
     float depths[2] = {*reinterpret_cast<const float*>(view + 0x24), *reinterpret_cast<const float*>(view + 0x28)};
-    if(depths[0] < 0.5f) depths[0] = (std::min)(depths[0], GetConfig().nearClip); // the world pass's nearer clip
+    depths[0] = EyeNear(depths[0], GetConfig().nearClip);
     float farthest = 0;
     for(float d : depths)
         for(float x : {e.tanLeft * d, e.tanRight * d})
@@ -490,7 +490,7 @@ void BeforeViewUpdate(BYTE* view, unsigned bits) noexcept {
         plane(1, 1, 0, -e.tanRight);  // right
         plane(2, 0, 1, -e.tanUp);     // top
         plane(3, 0, -1, e.tanDown);   // bottom
-        if(float& nearD = planes[19]; nearD > GetConfig().nearClip && nearD < 0.5f) nearD = GetConfig().nearClip; // world pass
+        planes[19] = EyeNear(planes[19], GetConfig().nearClip);
         RaiseRadius(view, e);
     } else {
         matrix[12] -= (eye == 0 ? -0.5f : 0.5f) * kIpd; // camera moves +/- IPD/2 along its right vector
@@ -544,14 +544,14 @@ void AfterBuildProjection(BYTE* view, float* m) noexcept {
     m[8] = (e.tanLeft + e.tanRight) / (e.tanLeft - e.tanRight);
     m[9] = (e.tanUp + e.tanDown) / (e.tanDown - e.tanUp);
     // World pass (not the sky's 1..10000 with its flag 0x800 rewrite): nearer clip, same far.
-    const float n = GetConfig().nearClip;
-    if(!sky && zn > n && zn < 0.5f && zf > zn) {
+    const float n = EyeNear(zn, GetConfig().nearClip);
+    if(!sky && zn > n && zf > zn) {
         m[10] = zf / (zf - n);
         m[14] = -n * zf / (zf - n);
         if(++nearProjections == 1) Log("stereo: near clip of the cockpit view %.3f -> %.3f m (far %.0f m)", zn, n, zf);
     }
     if(!sky && (depth_effects::Enabled() || lighting::activeDevice))
-        eyeScenes[eye].World(view, m, zn, zf, std::min(zn, n));
+        eyeScenes[eye].World(view, m, zn, zf, n);
     depth_probe::Projection(eye, m, sky, zn, zf);
 }
 

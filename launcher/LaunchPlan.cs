@@ -44,6 +44,7 @@ internal static class LaunchPlan
             environment.GetValueOrDefault("RF1VR_STEREO_TEST", "0") == "0")
         {
             environment["RF1VR_APPS"] = (1 + choices.AppsEdge).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            environment["RF1VR_FLOATING_APPS"] = choices.FloatingApps ? "1" : "0";
             environment["RF1VR_D3D9ON12"] = "1";
         }
         DepthSettings.Apply(video, vr, environment);

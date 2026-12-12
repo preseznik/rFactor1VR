@@ -14,7 +14,8 @@ void OnReset() noexcept;
 
 // The same premultiplied picture is used by the game window and the OpenXR panel.
 constexpr int Width = 460, Height = 438, Bar = 62, Side = 128, TextureWidth = Width + Side;
-enum class Style { Caption, Text, BarGraph, Rail, Thumb, Button, Active, Hover };
+constexpr int AtlasWidth = 2*TextureWidth, AtlasHeight = 2*Height;
+enum class Style { Caption, Text, Title, Grip, BarGraph, Rail, Thumb, Button, Active, Hover };
 struct Item {
     int x, y, width, height;
     std::wstring label;
@@ -29,9 +30,10 @@ struct Card {
 struct Picture {
     unsigned version{};
     int width{}, height{};
-    BYTE pixels[TextureWidth * Height * 4]{};
+    float scale{1}, right{}, up{};
+    std::vector<BYTE> pixels;
 };
 const Picture* Current() noexcept;
-void Update(Card&& card, RECT destination);
+void Update(Card&& card, RECT destination, float scale = 1, float right = 0, float up = 0);
 void Hide() noexcept;
 }

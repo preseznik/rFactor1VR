@@ -108,6 +108,7 @@ internal sealed partial class MainForm
         desktopMirror.Checked = profile.DesktopMirror;
         comfort.Checked = profile.Comfort;
         appsEnabled.Checked = profile.Apps;
+        floatingApps.Checked = profile.FloatingApps;
         SelectValue(appsEdge, profile.AppsEdge.ToString());
         videoHint.Text = $"Loaded {profile.Name}. " + videoHint.Text;
     }

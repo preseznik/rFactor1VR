@@ -150,7 +150,7 @@ void Projection(int eye, const float* m, bool sky, float nearZ, float farZ) noex
     if(!recording) return;
     Log("depth probe: eye %d %s game near/far %g/%g, m00 %.9g m11 %.9g m20 %.9g m21 %.9g m22 %.9g m23 %.9g m32 %.9g m33 %.9g",
         eye, sky ? "sky" : "scene", nearZ, farZ, m[0], m[5], m[8], m[9], m[10], m[11], m[14], m[15]);
-    if(sky || nearZ <= 0 || nearZ >= 0.5f || farZ <= nearZ) return;
+    if(sky || nearZ <= 0 || farZ <= nearZ) return;
     Eye& e = eyes[eye];
     if(e.projections++ && (e.world[10] != m[10] || e.world[14] != m[14])) e.differentRanges = true;
     std::memcpy(e.world, m, sizeof e.world);

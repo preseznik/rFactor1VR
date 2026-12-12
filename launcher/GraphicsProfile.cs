@@ -24,7 +24,7 @@ internal sealed record VulkanGraphics(int Width, int Height, bool Shadows, bool 
 // player's controls. Keep DLL paths, hashes and approvals local to the install.
 internal sealed record GraphicsProfile(string Name, VideoSettings Video, FilterPreset[] CustomFilters,
     int EyeScale, int NearCm, int Mirrors, bool MirrorsOnce, bool ShadowsOnce, bool DesktopMirror,
-    bool Comfort, bool Apps, int AppsEdge)
+    bool Comfort, bool Apps, int AppsEdge, bool FloatingApps = true)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public VulkanGraphics? Vulkan { get; init; }
@@ -49,7 +49,7 @@ internal sealed record GraphicsProfile(string Name, VideoSettings Video, FilterP
         var neural = video.Neural is { } n ? n.Normalized() with { Folder = null, Sha256 = null, AllowUnverified = false } : null;
         return new(name.Trim(), video with { Neural = neural }, custom, settings.VrResolutionPercent,
             settings.CockpitNearCm, settings.Mirrors, settings.MirrorsOnce, settings.ShadowsOnce,
-            settings.DesktopMirror, settings.VrComfort, settings.Apps, settings.AppsEdge);
+            settings.DesktopMirror, settings.VrComfort, settings.Apps, settings.AppsEdge, settings.FloatingApps);
     }
 
     // A profile may be updated from either engine. Keep the other engine's private settings.

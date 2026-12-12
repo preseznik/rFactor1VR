@@ -82,8 +82,12 @@ internal sealed record SessionJournal(
             if (!File.Exists(path)) { kept.Add($"{group.Key} is missing; its settings could not be put back."); continue; }
             var file = GameTextFile.Load(path);
             var changed = false;
+            // A rebind made in Settings must stay Custom after the launcher overrides expire.
+            var rebound = group.Any(k => k.Key.StartsWith("Control - ", StringComparison.Ordinal) &&
+                file.Get(k.Key) is { } value && value != k.Applied && value != k.Original);
             foreach (var key in group)
             {
+                if (rebound && key.Key == "Basic Controls") continue;
                 var current = file.Get(key.Key);
                 if (current is null) continue;
                 if (current == key.Applied)

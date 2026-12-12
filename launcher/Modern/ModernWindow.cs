@@ -55,6 +55,7 @@ internal sealed partial class ModernWindow : Window
     private readonly Tick comfort = Ui.Check("VrComfort", "Turn off head movement, look-ahead and vibration (recommended)");
     private readonly Tick desktopMirror = Ui.Check("DesktopMirror", "Show the left eye in the game window");
     private readonly Tick appsEnabled = Ui.Check("Apps", "Show in-game apps while driving");
+    private readonly Tick floatingApps = Ui.Check("FloatingApps", "Use high-resolution, movable app windows");
     private readonly ComboBox appsEdge = Ui.Combo("AppsEdge");
     private readonly ComboBox mirrors = Ui.Combo("Mirrors");
     private readonly Tick mirrorsOnce = Ui.Check("MirrorsOnce", "Draw the mirrors once per frame (faster; no depth between the eyes)");
@@ -531,6 +532,7 @@ internal sealed partial class ModernWindow : Window
         var page = Page("Apps", "Settings", "Apps", 980);
         Section(page, "In-game menu");
         page.Add(appsEnabled);
+        page.Add(floatingApps);
         for (var i = 0; i < Choices.Edges.Length; i++) appsEdge.Items.Add(new Option(i.ToString(), Choices.Edges[i]));
         Field(page, "Reveal edge", appsEdge);
         AddAppDescriptions(page);
@@ -539,6 +541,7 @@ internal sealed partial class ModernWindow : Window
 
     internal static void AddAppDescriptions(PageStack page)
     {
+        page.Add(Ui.Hint("Drag the title bar to move an app or its lower-right corner to resize it. Each app remembers its layout for this drive. Turn off movable windows for the original layout."));
         page.Add(Ui.Hint("Pause the pointer at the selected edge. The app bar runs vertically on the sides and horizontally at the top or bottom. Click an app to open it. Press Esc or click outside to close. In VR, use the mouse in the game window."));
         page.Add(new SectionHeading("Available apps"));
         page.Add(Ui.Hint("Filters    Browse your library and compare a look with Original."));
@@ -654,6 +657,7 @@ internal sealed partial class ModernWindow : Window
             Ui.SelectValue(runtime, choices.Runtime);
             Ui.SelectValue(mirrors, choices.Mirrors.ToString());
             appsEnabled.Checked = choices.Apps;
+            floatingApps.Checked = choices.FloatingApps;
             Ui.SelectValue(appsEdge, choices.AppsEdge.ToString());
             comfort.Checked = choices.VrComfort;
             cockpitNear.Value = choices.CockpitNearCm;
@@ -681,6 +685,7 @@ internal sealed partial class ModernWindow : Window
         {
             Runtime = Ui.Selected(runtime) ?? OpenXrRuntimes.Default,
             Apps = appsEnabled.Checked,
+            FloatingApps = floatingApps.Checked,
             AppsEdge = Math.Clamp(appsEdge.SelectedIndex, 0, 3),
             RecenterKey = recenterKey.Key,
             RecenterModifiers = recenterKey.Modifiers,

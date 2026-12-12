@@ -888,7 +888,8 @@ bool UpdatePanel(const panel::View& view) {
         info.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
         info.format = s.format;
         info.sampleCount = info.faceCount = info.arraySize = info.mipCount = 1;
-        info.width = kPanelWidth;
+        info.width = GetConfig().floatingApps && GetConfig().appsEdge ? apps::AtlasWidth : kPanelWidth;
+        static_assert(apps::AtlasHeight <= kPanelHeight);
         info.height = kPanelHeight;
         uint32_t count = 0;
         if(!Check(xrCreateSwapchain(s.session, &info, &s.panelChain), "create seat panel swapchain") ||
@@ -902,7 +903,7 @@ bool UpdatePanel(const panel::View& view) {
             s.panelFailed = true;
             return false;
         }
-        Log("seat panel: swapchain %ux%u, %u images", kPanelWidth, kPanelHeight, count);
+        Log("seat panel: swapchain %ux%u, %u images", info.width, info.height, count);
     }
     const auto* app = apps::Current();
     const unsigned version = app ? app->version | 0x80000000u : view.version;
@@ -919,9 +920,9 @@ bool UpdatePanel(const panel::View& view) {
     wait.timeout = 100'000'000;
     bool written = false;
     if(Check(xrWaitSwapchainImage(s.panelChain, &wait), "wait seat panel image") && index < s.panelImages.size()) {
-        const D3D11_BOX box{0,0,0,app ? UINT(app->width) : 0,app ? UINT(app->height) : 0,1};
-        s.context->UpdateSubresource(s.panelImages[index].texture, 0, app ? &box : nullptr,
-                                    app ? app->pixels : pixels.data(), (app ? apps::TextureWidth : kPanelWidth) * 4, 0);
+        const D3D11_BOX box{0,0,0,app ? UINT(app->width) : kPanelWidth,app ? UINT(app->height) : kPanelHeight,1};
+        s.context->UpdateSubresource(s.panelImages[index].texture, 0, &box,
+                                    app ? app->pixels.data() : pixels.data(), (app ? apps::AtlasWidth : kPanelWidth) * 4, 0);
         written = true;
     }
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -959,7 +960,12 @@ bool PanelLayer(XrCompositionLayerQuad& quad) {
     quad.size = {0.6f, 0.8f};
     if(app) {
         quad.subImage.imageRect.extent = {app->width, app->height};
-        quad.size = {0.64f * app->width / apps::Width, 0.64f * app->height / apps::Width};
+        const float unit = .64f * app->scale / (apps::Width * (GetConfig().floatingApps ? 2 : 1));
+        quad.size = {unit * app->width, unit * app->height};
+        const float yaw = 2 * std::atan2(s.panelAnchor.orientation.y, s.panelAnchor.orientation.w);
+        quad.pose.position.x += 1.5f * app->right * std::cos(yaw);
+        quad.pose.position.z -= 1.5f * app->right * std::sin(yaw);
+        quad.pose.position.y += .9f * app->up;
     }
     if(view.hudPage) {
         const float yaw = 2 * std::atan2(s.panelAnchor.orientation.y, s.panelAnchor.orientation.w);

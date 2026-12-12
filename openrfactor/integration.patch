@@ -538,7 +538,7 @@ index e07d0e6..182ad6e 100644
          /* The test word's file stands for LanguagesDir + LanguagesFile (lang_test_words). */
          dir[0] = 0;
 diff --git a/game/main.c b/game/main.c
-index 3dff97b..e5b22cb 100644
+index 3dff97b..799b18d 100644
 --- a/game/main.c
 +++ b/game/main.c
 @@ -20,6 +20,8 @@
@@ -671,7 +671,24 @@ index 3dff97b..e5b22cb 100644
      /* The keyboard's left Shift (DIK 42), a fixed key of the game: the seat commands move the mirror. */
      in->lshift = (unsigned char)(controls_key_held(42) || g_mirroradj);
      {
-@@ -3209,6 +3219,7 @@ static void exit_box_over(void) {
+@@ -3158,13 +3168,14 @@ static void car_input(const PlatPad *pad, const ControlState *cs, RaceInput *in)
+         static int mx, my, have;
+         PlatMouse m;
+         plat_mouse(&m);
+-        if (m.present && have) {
++        if (chase_pointer == 1 && have && (m.buttons & PLAT_MOUSE_RIGHT)) {
+             in->mouse_dx = m.x - mx;
+             in->mouse_dy = m.y - my;
+         }
+         mx = m.x;
+         my = m.y;
+-        have = m.present;
++        /* The first held frame only establishes the origin for Free Move. */
++        have = m.present && m.inside && chase_pointer == 1;
+     }
+     /* Rear Look and the glances (Look Left / Right / Up / Down / Roll Left / Right, spec_reglages C.2): by default
+        Rear Look and Look Left / Right are the right stick pushed past half way, whose smaller pushes are the free
+@@ -3209,6 +3220,7 @@ static void exit_box_over(void) {
      const char *labels[4];
      int sel = 0, n = race_exit_menu(labels, 4, &sel);
      if (n <= 0) return;
@@ -679,7 +696,7 @@ index 3dff97b..e5b22cb 100644
      if (!port_on(PORT_EXIT_BOX_KEYS)) {
          PlatMouse m;
          plat_mouse(&m);
-@@ -3390,6 +3401,7 @@ static void drive_frame(const PlatPad *pad) {
+@@ -3390,6 +3402,7 @@ static void drive_frame(const PlatPad *pad) {
          drone_draw();
          cartool_frame();
          fps_text();
@@ -687,7 +704,7 @@ index 3dff97b..e5b22cb 100644
          perf_t2 = thread_now_us();
          trace_stage('c');
          /* Max Framerate before the frame is presented (display.h; nothing on the Vita), counted with the swap. */
-@@ -3443,6 +3455,7 @@ static void drive_frame(const PlatPad *pad) {
+@@ -3443,6 +3456,7 @@ static void drive_frame(const PlatPad *pad) {
          drone_draw();
          cartool_frame();
          fps_text();
@@ -695,7 +712,7 @@ index 3dff97b..e5b22cb 100644
          if (g_draw_slow_us > 0) thread_sleep_us((unsigned)g_draw_slow_us);
          perf_t2 = thread_now_us();
          trace_stage('c');
-@@ -3699,7 +3712,9 @@ static void exit_menu_frame(const PlatPad *pad) {
+@@ -3699,7 +3713,9 @@ static void exit_menu_frame(const PlatPad *pad) {
      race_offscreen();
      glview_begin();
      race_draw(0, 0, SCREEN_W, SCREEN_H, 0);
@@ -705,7 +722,7 @@ index 3dff97b..e5b22cb 100644
      if (!port_on(PORT_EXIT_BOX_KEYS)) {
          /* The game lights only the line under the pointer (sub_4BB770). */
          PlatMouse m;
-@@ -7155,6 +7170,8 @@ static void ui_keys_frame(void) {
+@@ -7155,6 +7171,8 @@ static void ui_keys_frame(void) {
  }
  
  enum { GK_ESCAPE = 1, GK_ENTER = 2, GK_UP = 4, GK_DOWN = 8 };
@@ -714,7 +731,7 @@ index 3dff97b..e5b22cb 100644
  static unsigned game_keys(void) {
      static const unsigned char dik[4] = {1, 28, 200, 208};
      static unsigned char was[256];
-@@ -7162,6 +7179,18 @@ static unsigned game_keys(void) {
+@@ -7162,6 +7180,18 @@ static unsigned game_keys(void) {
      unsigned keys = 0;
      int i;
      plat_keys(down);
@@ -733,7 +750,7 @@ index 3dff97b..e5b22cb 100644
      for (i = 1; i < 4; i++) {
          if (down[dik[i]] && !was[dik[i]]) keys |= 1u << i;
      }
-@@ -8798,6 +8827,7 @@ static unsigned sessiontest_frame(int *cursor_x, int *cursor_y, int *tap) {
+@@ -8798,6 +8828,7 @@ static unsigned sessiontest_frame(int *cursor_x, int *cursor_y, int *tap) {
      case SES_T_GREEN:
          /* Held until the green, then 10 s more; given up when the car is not driven any more. */
          if (!race_driving()) {
@@ -741,7 +758,7 @@ index 3dff97b..e5b22cb 100644
              sestest_log(step, "not driving while waiting for the green");
              break;
          }
-@@ -8817,6 +8847,9 @@ static unsigned sessiontest_frame(int *cursor_x, int *cursor_y, int *tap) {
+@@ -8817,6 +8848,9 @@ static unsigned sessiontest_frame(int *cursor_x, int *cursor_y, int *tap) {
      return keys;
  }
  
@@ -751,7 +768,7 @@ index 3dff97b..e5b22cb 100644
  int main(void) {
      Menu menu;
      MasLibrary library;
-@@ -8916,6 +8949,7 @@ int main(void) {
+@@ -8916,6 +8950,7 @@ int main(void) {
      if (root[0] && !ded_on()) srvcopy_menus(root);
      if (root[0]) modfs_mount(root, (int)port_value(PORT_MOD_ARCHIVES), plat_mods_disabled(), log_line);
      modfs_set_menus(port_on(PORT_MOD_MENUS));
@@ -759,7 +776,7 @@ index 3dff97b..e5b22cb 100644
      if (root[0] && modfs_count() > 0) {
          /* The archive of the profile's series read first (modfs.h modfs_select), before the menus, the shaders and the
             catalogue read their files; the game's open_mod chooses again at each series. */
-@@ -8998,7 +9032,7 @@ int main(void) {
+@@ -8998,7 +9033,7 @@ int main(void) {
          autotest_read();
          /* The first reading of the menus' file: the game's pictures of the start, faded from black (intro.h). The
             dedicated program reads no menus' file (its Options::Setup returns at once) and plays no video: none. */
@@ -768,7 +785,7 @@ index 3dff97b..e5b22cb 100644
              movie_init(root, log_line);
              movie_none();
          } else {
-@@ -9163,7 +9197,16 @@ int main(void) {
+@@ -9163,7 +9198,16 @@ int main(void) {
          trace_stage('a');
          navbar_place(layer, branch);
          apps_set_game_mode(nav_game_mode());
@@ -785,7 +802,7 @@ index 3dff97b..e5b22cb 100644
          trace_stage('b');
          drone_pad_frame(&pad);
          /* A PC's gamepad in the menus: the pointer while it is used, the mouse's again when it moves (display.h). */
-@@ -9227,6 +9270,13 @@ int main(void) {
+@@ -9227,6 +9271,13 @@ int main(void) {
          ui_keys_frame();
          if (g_nopad && race_driving()) g_ui_keys.n = 0;
          keys = game_keys();
@@ -799,7 +816,7 @@ index 3dff97b..e5b22cb 100644
          if (g_nopad && race_driving()) keys = 0;
          if (!race_active() && cartool_studio()) {
              /* Car Tool (cartool.h): its own frame instead of the menus', the system's cursor shown. */
-@@ -9255,6 +9305,25 @@ int main(void) {
+@@ -9255,6 +9306,25 @@ int main(void) {
              const char *labels[4];
              int sel = 0;
              game_pointer_off();
@@ -825,21 +842,21 @@ index 3dff97b..e5b22cb 100644
              /* The game's Escape in the car is the Vita's Start (spec_pc_video 9.3). */
              if (keys & GK_ESCAPE) pressed |= PLAT_BTN_START;
              if (race_exit_menu(labels, 4, &sel) && !port_on(PORT_TOUCH_GESTURES)) exit_menu_mouse(labels);
-@@ -9353,11 +9422,11 @@ int main(void) {
+@@ -9353,11 +9423,11 @@ int main(void) {
                  g_seq.menu_frames = 0;
                  g_auto.stage = 3;
              }
 -            /* The system's cursor: hidden in the car, shown while its Escape box is open (spec_pc_video 9.3). */
-+            /* The app bar needs a visible pointer before it opens. */
++            /* Keep the pointer available between camera drags, even with apps off. */
              {
                  int box = race_driving() && race_exit_menu(labels, 4, &sel);
                  /* the wiper tool draws its own pointer over the car */
 -                display_cursor_show(box && !cartool_on());
-+                display_cursor_show((box || (chase_pointer != 1 && (rf_edge || chase_pointer == 0))) && !cartool_on());
++                display_cursor_show((box || chase_pointer != 1) && !cartool_on());
              }
              prev_buttons = pad.buttons;
              continue;
-@@ -9402,6 +9471,7 @@ int main(void) {
+@@ -9402,6 +9472,7 @@ int main(void) {
              touching = gestures && (pad.touches > 0 || mouse_down);
              ptr_buttons = gestures ? 0u : mb | (pad.touches > 0 ? (unsigned)PLAT_MOUSE_LEFT : 0u);
          }
@@ -847,7 +864,7 @@ index 3dff97b..e5b22cb 100644
          /* The port's steps: one a frame on the Vita, sixtieths of a second on a PC (display.h). */
          ticks = display_menu_ticks();
          if (!capturing && (pad.buttons & (PLAT_BTN_UP | PLAT_BTN_DOWN | PLAT_BTN_LEFT | PLAT_BTN_RIGHT))) {
-@@ -9882,6 +9952,7 @@ int main(void) {
+@@ -9882,6 +9953,7 @@ int main(void) {
              }
              /* The dedicated server's circuit (ded_request) likewise. */
              if (!req) req = ded_request();
@@ -855,7 +872,7 @@ index 3dff97b..e5b22cb 100644
              /* Test mode: load the selected track half a second in, then the race and the car. */
              if (g_auto.on) {
                  if (g_auto.stage < 2) g_auto.frame++;
-@@ -10231,6 +10302,7 @@ int main(void) {
+@@ -10231,6 +10303,7 @@ int main(void) {
                  g_rejoin.loading = 0;
              } else {
                  hud_unload();
@@ -863,7 +880,7 @@ index 3dff97b..e5b22cb 100644
                  log_line(track_status());
                  apps_set_message(track_status());
                  /* The kiosk's launch without a track: what it set is put back. */
-@@ -10244,6 +10316,11 @@ int main(void) {
+@@ -10244,6 +10317,11 @@ int main(void) {
                  /* The menus leaving for a race of the championship: Championship.bik first (sub_4BC3B0, movie.h). */
                  if (nav_game_mode() == GAME_MODE_CHAMPIONSHIP && race_session_is_race()) movie_championship_start();
                  race_start_drive();
@@ -875,7 +892,7 @@ index 3dff97b..e5b22cb 100644
              }
              break;
          case APPS_REQ_PLAY_REPLAY: {
-@@ -10296,9 +10373,15 @@ int main(void) {
+@@ -10296,9 +10374,15 @@ int main(void) {
                  snprintf(line, sizeof(line), "replay: %s %s (%s, %s)", ok ? "playing" : "cannot play", apps_replay_path(), gdb, veh);
                  log_line(line);
              }
@@ -891,7 +908,7 @@ index 3dff97b..e5b22cb 100644
                  apps_set_message("");
              } else {
                  apps_set_message("Replay could not be loaded");
-@@ -10389,6 +10472,14 @@ int main(void) {
+@@ -10389,6 +10473,14 @@ int main(void) {
          /* The dedicated program draws nothing. */
          if (ded_on()) continue;
          glview_begin();
@@ -906,7 +923,7 @@ index 3dff97b..e5b22cb 100644
          /* The whole surface cleared under menus narrower than it (the game's zone in a band or a third). */
          display_menu_frame();
          g_cam_x = -1;
-@@ -10486,6 +10577,10 @@ int main(void) {
+@@ -10486,6 +10578,10 @@ int main(void) {
      menu_free(&menu);
      spin_shutdown();
      glview_shutdown();
@@ -969,7 +986,7 @@ index 3e9b7dd..a90d2cf 100644
 -#define PROJECT_MODIFIED ""
 +#define PROJECT_MODIFIED "rFactor1VR OpenXR integration 13"
 diff --git a/game/race.c b/game/race.c
-index 62de50d..c0e2aae 100644
+index 62de50d..bd7e86e 100644
 --- a/game/race.c
 +++ b/game/race.c
 @@ -12,6 +12,8 @@
@@ -1335,8 +1352,8 @@ index 62de50d..c0e2aae 100644
 +        chase.limit = sim_fminf(100, (float)pc_setting_int("RF1VR_CHASE_MAX_M", 0));
 +        chase.hidden = pc_setting_int("RF1VRHidden", 0);
 +    }
-+    if (!chase.enabled) return -1;
-+    active = g_driving && view_cam() == CAM_SWINGMAN && !g_free && !g_rp_instant && !g_rp_replay_mode && !camera_director_armed();
++    if (!chase.enabled && !g_free) return -1;
++    active = g_driving && (g_free || view_cam() == CAM_SWINGMAN) && !g_rp_instant && !g_rp_replay_mode && !camera_director_armed();
 +    plat_mouse(&m);
 +    down = !!(m.buttons & PLAT_MOUSE_RIGHT);
 +    chase.dx = chase.dy = chase.rx = chase.ry = 0;
@@ -1348,7 +1365,7 @@ index 62de50d..c0e2aae 100644
 +        chase.ry = chase_axis(ry);
 +        if (!down || !m.present || !m.inside) chase.dragging = 0;
 +        else if (!chase.button) chase.dragging = 1;
-+        else if (chase.dragging) {
++        else if (chase.dragging && !g_free) {
 +            chase.dx = (m.x - chase.x) * chase.mouse;
 +            chase.dy = (m.y - chase.y) * chase.mouse;
 +            chase.wheel = m.wheel;

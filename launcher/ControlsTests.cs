@@ -167,7 +167,7 @@ internal static class ControlsTests
     }
 
     private const string ControllerSample =
-        "//[[gMa1.002f (c)2007    ]] [[            ]]\r\n[CONTROLS]\r\n[ General Controls ]\r\nSpeed Sensitive Steering=\"0.60000\"\r\n" +
+        "//[[gMa1.002f (c)2007    ]] [[            ]]\r\n[CONTROLS]\r\n[ Basic Controls ]\r\nBasic Controls=\"1\"\r\n[ General Controls ]\r\nSpeed Sensitive Steering=\"0.60000\"\r\n" +
         "Steering Wheel Range=\"270\" // Degrees of rotation of in-game steering wheel\r\n\r\n[ Joystick ]\r\n" +
         "Axis [00, 00] Dead Zone=\"0.00000\" // Controller 1 X\r\nAxis [00, 00] Sensitivity=\"0.50000\"\r\nAxis [00, 00] Center=\"0.50000\" // 0.0=min\r\n" +
         "Axis [00, 01] Dead Zone=\"0.00000\" // Controller 1 Y\r\nAxis [00, 01] Sensitivity=\"0.50000\"\r\nAxis [00, 01] Center=\"0.50000\"\r\n\r\n[ Input ]\r\n" +
@@ -193,8 +193,12 @@ internal static class ControlsTests
         var request = new SessionRequest(game, "Racer", true, new Dictionary<string, string>());
         var journal = new SessionJournal(SessionJournal.CurrentVersion, game, DateTime.UtcNow, true, "Racer", SessionJournal.Staging, 0, null, [], [], []);
         var log = new List<string>(); var warnings = new List<string>();
+        var noPad = new DrivingControls { Enabled = true, Bindings = [Pad("Shift Up", "B5")] };
+        Check(!KeysOf(noPad, [], [], GameTextFile.Load(controllerPath)).ContainsKey("Basic Controls"),
+            "an unplugged device alone does not displace the profile preset");
         GameSession.ApplyControls(request, controls, journal, log.Add, warnings, [WheelSlot]);
         var applied = GameTextFile.Load(controllerPath);
+        Check(applied.Get("Basic Controls") == "0", "Settings sees the session bindings as Custom");
         Check(applied.Get("Control - Steer Left") == "(1, 2)" && applied.Get("Control - Accelerate") == "(1, 4)" && applied.Get("Control - Shift Up") == "(0, 200)" &&
               applied.Get("Control - Pause") == "(0, 89)" && applied.Get("Control - Brake") == "(0, 44)" && applied.Get("Axis [00, 01] Center") == "1.00000" &&
               applied.Get("Steering Wheel Range") == "900" && applied.Get("FFB Device Type") == "1", "a session writes the launcher's controls into the profile's file; the rest stays");
@@ -211,7 +215,8 @@ internal static class ControlsTests
         File.WriteAllBytes(controllerPath, changed.ToBytes());
         var kept = journal.Restore();
         var after = GameTextFile.Load(controllerPath);
-        Check(kept.Count == 1 && kept[0].Contains("Shift Up") && after.Get("Control - Shift Up") == "(1, 17)" && after.Get("Control - Steer Left") == "(0, 51)",
+        Check(kept.Count == 1 && kept[0].Contains("Shift Up") && after.Get("Basic Controls") == "0" &&
+              after.Get("Control - Shift Up") == "(1, 17)" && after.Get("Control - Steer Left") == "(0, 51)",
             "a control the player rebound in the game during the session keeps the new binding; the others go back");
         SessionJournal.Delete(game);
 

@@ -69,7 +69,8 @@ remembers your engine choice. Open-rFactor has separate profiles, replays, setup
 5. On **Apps**, enable the app bar and choose a screen edge. Each engine remembers its own edge.
    While driving, move the mouse to that edge of the game window and select an app.
    The bar runs vertically on the sides and horizontally at the top or bottom. In VR, use the
-   desktop mirror. Moving the mouse also shows a pointer in the headset.
+   desktop mirror. Moving the mouse also shows a pointer in the headset. Drag an app by
+   its title bar or resize it from the lower-right corner. Click **‹ Apps** to switch apps.
    - **Filters** switches looks and shows the live histogram and exposure. **Tune** has 24 adjustments
      across Basic, Exposure, Lens and Adaptive. Change day, night or both. **Save copy** keeps a new
      preset and **Use on track** pins the look to this layout. Enable **Switch filters while driving**
@@ -87,7 +88,8 @@ remembers your engine choice. Open-rFactor has separate profiles, replays, setup
    **Open logs** opens the engine's isolated run directory.
 7. On **Controls → Chase camera**, adjust sensitivity, vertical inversion, horizontal orbit and zoom limits.
    While driving, use **Driving Cameras** to cycle to Swingman or press **Page Up** with default bindings.
-   Hold the right mouse button to orbit or scroll to zoom. Release it to use the apps. The right stick
+   Hold the right mouse button to orbit or scroll to zoom. Free Move also requires the right
+   button for mouse look. Release it to use the pointer, even with apps off. The right stick
    also orbits the car. **Numpad 5** resets the view.
 
 Open-rFactor starts with your saved Direct3D 9 runtime and chase camera settings, then remembers its own choices.
@@ -101,7 +103,9 @@ By default, desktop uses the car’s cockpit mirrors. VR also shows a centre vir
 driving instruments. The VR panel stays in front of the seat as you turn your head. You can keep the
 virtual mirrors visible with the HUD hidden, choose side mirrors, or turn mirrors off. **Use player
 profile** restores the engine’s mirror settings. These choices leave the original player file unchanged.
-The integrated Vulkan engine supports five driving apps. A VR runtime with three composition layers can display the fixed app panel while you move the driving HUD. On a two-layer runtime the app shares the HUD layer while it is open.
+The integrated Vulkan engine supports five driving apps. With three VR composition layers you can
+move the app independently of the driving HUD. On a two-layer runtime the app shares the HUD layer
+while it is open.
 
 For experimental desktop neural rendering, open **Video → Configure desktop DLSS 5…** and choose your
 64-bit runtime. **DLSS 5 screenshot copy…** processes a saved image. Live rendering processes
@@ -165,10 +169,13 @@ a window and reports the fallback.
 In **Settings → Apps** (Classic has an **Apps** tab), turn on **Show in-game apps
 while driving**. Pick Top, Bottom, Left or Right. The default is Top. Start a drive
 and pause the pointer at that edge of the focused game window. Click an app in the
-bar. The top and bottom bars run horizontally. The left and right bars run vertically
-and open the app beside them. In VR the menu appears in front of you, independently of the HUD. Use the
-mouse in the game window. Press **Esc**, click **×** or click outside to close.
-The game continues to run while you adjust settings.
+bar. In VR, use the mouse in the game window. Press **Esc**, click **×** or click
+outside to close. The game continues to run while you adjust settings.
+
+**Use high-resolution, movable app windows** is on by default for both engines.
+Drag the title bar to move a window or the lower-right grip to resize it. Each app
+remembers its position and size for this drive. Click **‹ Apps** to return to the
+bar. Turn this option off to keep the original fixed layout.
 
 - **Filters** lists the looks available at launch, including custom filters.
   Compare with Original and restore the last look. Filter hotkeys are optional.
@@ -540,8 +547,9 @@ Set up your wheel, pedals and buttons on the **Controls** tab before you put the
   reads at most six controllers.
 - **Chase camera**: use **Driving Cameras** to cycle through Swingman, or press **Page Up**
   to open it directly. Both bindings are under **Views**.
-  Hold the **right mouse button** and drag to orbit or scroll to zoom. Release the button to
-  bring back the cursor and use the in-game apps. You can also orbit with the right stick on an
+  Hold the **right mouse button** and drag to orbit or scroll to zoom. In Free Move, hold
+  the same button to look around. Release it to bring back the cursor and use the in-game
+  apps. You can also orbit with the right stick on an
   Xbox-compatible controller. **Numpad 5** resets the view. Under **Controls → Chase camera**,
   set vertical inversion, horizontal-only orbit, mouse and stick sensitivity, and the maximum
   zoom-out distance in metres. A distance of 0 uses the car’s built-in limit.
@@ -559,9 +567,9 @@ Set up your wheel, pedals and buttons on the **Controls** tab before you put the
   limiter (40% by default), and braking on the heavy motor, pulsing when a wheel locks (60%).
   0% turns each off. They need **Xbox controller rumble (%)** on, but not rFactor's force feedback.
 
-The bindings and settings go into the profile's controller file for the session only and are put
-back when rFactor closes. A change you make in rFactor's own Controls menu during the session is
-kept.
+When the launcher applies bindings, rFactor shows **Custom** in Settings so returning
+to Race keeps your assignments. The launcher restores the profile's previous settings
+when rFactor closes and keeps changes you made in the game's Controls menu.
 
 ## Times, setups, replays and championships
 
@@ -647,7 +655,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.21` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.22` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

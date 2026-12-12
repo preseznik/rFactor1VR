@@ -18,6 +18,12 @@ inline bool CameraOrigin(const float* view, float* origin) noexcept {
     return true;
 }
 
+// Only close cameras get the VR near-clip adjustment. Swingman and other
+// external views keep their real near plane for both rendering and depth sampling.
+inline float EyeNear(float gameNear, float nearClip) noexcept {
+    return gameNear < .5f && gameNear > nearClip ? nearClip : gameNear;
+}
+
 // The game can build the main camera projection several times in a single pass.
 // Keep the exact unmodified world range when a draw temporarily biases both planes.
 struct DepthScene {
@@ -28,7 +34,9 @@ struct DepthScene {
 
     void World(const void* view, const float* m, float zn, float zf, float effectiveNear) noexcept {
         if(invalid) return;
-        if(!(zn > 0 && zn < 0.5f && zf > zn && std::isfinite(zf) && effectiveNear > 0 && effectiveNear <= zn &&
+        // The caller already excludes sky and auxiliary views. A valid world
+        // projection can start at 0.5 m or farther, including its biased passes.
+        if(!(zn > 0 && zf > zn && std::isfinite(zf) && effectiveNear > 0 && effectiveNear <= zn &&
              m[0] > 0 && m[5] > 0 && m[10] >= 1 && m[11] == 1 && m[14] < 0 && m[15] == 0) ||
            m[1] != 0 || m[2] != 0 || m[3] != 0 || m[4] != 0 || m[6] != 0 || m[7] != 0 || m[12] != 0 || m[13] != 0) {
             invalid = true;

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.22 (Experimental)
+
+**Movable in-game apps**
+
+- Filters, Seat & HUD, Graphics, Weather and Controls now have sharper text and resizable windows in both Direct3D 9 and Open-rFactor. Drag the title bar to move an app or its lower-right corner to resize it. Each app remembers its layout for the rest of the drive.
+- The new layout is on by default. To switch back, turn off **Use high-resolution, movable app windows** under **Settings → Apps**.
+
+**Controls, cameras and weather**
+
+- Fixed a 32-bit rFactor issue that could reset launcher bindings after **Esc → Settings → Race**.
+- Hold the **right mouse button** to look around in Swingman or Free Move. Release it to use the cursor and in-game apps without turning the camera.
+- Fixed weather and lighting disappearing in the 32-bit chase camera and some other views when switching away from the cockpit.
+
+Open-rFactor VR testing used an OpenXR test compositor. Physical headset testing is still pending.
+
+Built on [Open-rFactor, by retromodding90](https://github.com/retromodding90/Open-rFactor).
+
 ## 0.1.21 (Experimental)
 
 **Open-rFactor in the main launcher**

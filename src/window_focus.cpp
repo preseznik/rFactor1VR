@@ -223,6 +223,11 @@ int __fastcall HookPump(void* self, void* edx) {
 // The realtime view covers the client area and receives the clicks itself.
 LRESULT CALLBACK ViewProc(HWND view, UINT message, WPARAM key, LPARAM point, UINT_PTR id, DWORD_PTR) {
     if(message == WM_NCDESTROY) RemoveWindowSubclass(view, ViewProc, id);
+    if(message == WM_SETCURSOR && chase::HandleMouse(window,message,key,point)) return TRUE;
+    if(message == WM_MOUSELEAVE || message == WM_CANCELMODE || message == WM_CAPTURECHANGED) {
+        if(GetConfig().appsEdge) apps::Message(message,key,point);
+        chase::HandleMouse(window,message,key,point);
+    }
     if(message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) {
         LPARAM client = point;
         if(message != WM_MOUSEWHEEL && message != WM_MOUSEHWHEEL) {

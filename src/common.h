@@ -49,6 +49,7 @@ struct Config {
     float cloudShadows{}, skyReflections{}, roadGrain{}, metallicPaint{};
     float sceneReflections{}, wetRoad{}, headlights{}, nightLighting{};
     unsigned appsEdge{};   // 0 disabled, 1 top, 2 bottom, 3 left, 4 right
+    bool floatingApps{};
     bool followHeadlights{};
     bool rearviewOnce{true}; // RF1VR_REARVIEW_ONCE (default 1): stereo draws the rear-view mirror in the first eye only
     bool mirror{true};      // RF1VR_MIRROR (default 1): the game window shows the left eye in the cockpit

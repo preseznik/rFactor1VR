@@ -21,11 +21,20 @@ ULONGLONG entered{}, lastOver{};
 bool draggingTime{}, armed = true, editing{}, nightLook{}, showMeter{true};
 unsigned section{};
 constexpr unsigned rows = 7;
+// Each app remembers its own size and position for the drive. Store the position
+// as a fraction of free space so the title and grip survive display mode changes.
+struct Placement { float x{.5f}, y{.5f}, scale{1}; };
+Placement windows[Controls+1];
+enum class Drag { None, Title, Corner };
+Drag drag{};
+POINT anchor{};
+RECT initial{};
 
 void Select(Tab next, bool save = false) {
     if(tab == Seat) panel::EndEdit(save);
     if(tab == Controls) bindings::Cancel();
     editing = false;
+    drag = Drag::None;
     draggingTime = false;
     tab = next;
     visible = tab != Closed;
@@ -328,6 +337,42 @@ struct Ui {
     }
 };
 
+RECT AppRect(POINT pixel, LONG screenW, LONG screenH, float base, bool clicked, bool released) {
+    auto& place = windows[tab];
+    const LONG roomX = screenW-8, roomY = screenH-8;
+    auto rect = [&] {
+        const float scale = std::min({base*place.scale,float(roomX)/Width,float(roomY)/Height});
+        LONG w = LONG(Width*scale), h = LONG(Height*scale);
+        LONG x = 4+LONG((roomX-w)*place.x), y = 4+LONG((roomY-h)*place.y);
+        return RECT{x,y,x+w,y+h};
+    };
+    auto box = rect();
+    if(clicked && PtInRect(&box,pixel)) {
+        const int x = MulDiv(pixel.x-box.left,Width,box.right-box.left);
+        const int y = MulDiv(pixel.y-box.top,Height,box.bottom-box.top);
+        if(y < 50 && x >= 100 && x < 404) drag = Drag::Title;
+        if(y >= Height-24 && x >= Width-32) drag = Drag::Corner;
+        anchor = pixel;
+        initial = box;
+    }
+    if(drag != Drag::None) {
+        const LONG dx = pixel.x-anchor.x, dy = pixel.y-anchor.y;
+        const LONG w = initial.right-initial.left, h = initial.bottom-initial.top;
+        LONG x = initial.left, y = initial.top;
+        if(drag == Drag::Title) { x += dx; y += dy; }
+        else {
+            const float size = std::abs(dx) >= std::abs(dy) ? float(w+dx)/Width : float(h+dy)/Height;
+            place.scale = std::clamp(size/base,.75f,std::min({1.75f,roomX/(Width*base),roomY/(Height*base)}));
+        }
+        box = rect();
+        const LONG freeX = roomX-(box.right-box.left), freeY = roomY-(box.bottom-box.top);
+        if(freeX > 0) place.x = std::clamp(float(x-4)/freeX,0.f,1.f);
+        if(freeY > 0) place.y = std::clamp(float(y-4)/freeY,0.f,1.f);
+        if(released || !pressed) drag = Drag::None;
+    }
+    return rect();
+}
+
 void Frame(POINT point, RECT client, const D3DSURFACE_DESC& d) {
     const unsigned edge = GetConfig().appsEdge;
     const ULONGLONG now = GetTickCount64();
@@ -345,27 +390,34 @@ void Frame(POINT point, RECT client, const D3DSURFACE_DESC& d) {
     const LPARAM mouse = click.exchange(-1);
     if(mouse != -1) point = {GET_X_LPARAM(mouse),GET_Y_LPARAM(mouse)};
     const LPARAM released = releasePoint.exchange(-1);
-    if(draggingTime && released != -1 && mouse == -1) point = {GET_X_LPARAM(released),GET_Y_LPARAM(released)};
+    if((draggingTime || drag != Drag::None) && released != -1 && mouse == -1)
+        point = {GET_X_LPARAM(released),GET_Y_LPARAM(released)};
     const int wheel = scroll.exchange(0);
     const bool side = edge == 3 || edge == 4;
-    const int width = side && tab == Menu ? Side : TextureWidth;
-    const int h = side ? (tab == Menu ? 255 : Height-Bar) : (tab == Menu ? Bar : Height);
+    const bool floating = GetConfig().floatingApps && tab != Menu;
+    const int width = floating ? Width : side && tab == Menu ? Side : TextureWidth;
+    const int h = floating ? Height : side ? (tab == Menu ? 255 : Height-Bar) : (tab == Menu ? Bar : Height);
     // Scale for the expanded panel so the bar stays under the pointer on open.
     const float scale = std::min({std::max(1.f,d.Height/900.f), (d.Width-8.f)/TextureWidth,(d.Height-8.f)/Height});
-    const LONG w = LONG(width*scale), height = LONG(h*scale);
-    const LONG x = edge == 3 ? 4 : edge == 4 ? LONG(d.Width)-w-4 : (LONG(d.Width)-w)/2;
-    const LONG y = edge == 1 ? 4 : edge == 2 ? LONG(d.Height)-height-4 : (LONG(d.Height)-height)/2;
-    const RECT destination{x,y,x+w,y+height};
     const POINT pixel{MulDiv(point.x,d.Width,client.right),MulDiv(point.y,d.Height,client.bottom)};
+    LONG w = LONG(width*scale), height = LONG(h*scale);
+    LONG x = edge == 3 ? 4 : edge == 4 ? LONG(d.Width)-w-4 : (LONG(d.Width)-w)/2;
+    LONG y = edge == 1 ? 4 : edge == 2 ? LONG(d.Height)-height-4 : (LONG(d.Height)-height)/2;
+    RECT destination{x,y,x+w,y+height};
+    if(floating) {
+        destination = AppRect(pixel,d.Width,d.Height,scale,mouse != -1,released != -1);
+        x = destination.left; y = destination.top;
+        w = destination.right-x; height = destination.bottom-y;
+    }
     const bool inside = PtInRect(&destination,pixel);
-    over = inside;
+    over = inside || drag != Drag::None;
     if(inside || hot) lastOver = now;
     if((!inside && mouse != -1) || (tab == Menu && now-lastOver > 2600)) { Select(Closed); return; }
     const bool bottom = edge == 2;
     // The game's mouse can be hidden in the cockpit. Keep a position marker on
     // the nearest border until the pointer reaches the controls, including in VR.
     Ui ui{{width,h,std::clamp(MulDiv(pixel.x-x,width,w),0,width-5),std::clamp(MulDiv(pixel.y-y,h,height),0,h-5),{}},
-          bottom || side ? 10 : Bar+4,inside ? (wheel>0)-(wheel<0) : 0,mouse != -1};
+          floating ? 54 : bottom || side ? 10 : Bar+4,inside && drag == Drag::None ? (wheel>0)-(wheel<0) : 0,mouse != -1};
     const auto current = tab;
     const struct { Tab target; const wchar_t* label; int size; } buttons[] = {
         {Filters,L"Filters",92},{Seat,L"Seat & HUD",116},{Graphics,L"Graphics",99},
@@ -373,7 +425,12 @@ void Frame(POINT point, RECT client, const D3DSURFACE_DESC& d) {
     };
     int left = edge == 4 ? width-Side+8 : 8;
     int top = side ? (h-235)/2 : bottom ? h-Bar+13 : 13;
-    for(auto& button : buttons) {
+    if(floating) {
+        if(ui.Button(14,10,86,L"\u2039  Apps")) { Select(Menu); lastOver=now; return; }
+        if(ui.Button(404,10,42,L"\u00d7")) { Select(Closed); return; }
+        ui.card.items.push_back({112,8,280,38,buttons[tab-Filters].label,Style::Title});
+        ui.card.items.push_back({Width-26,Height-22,22,18,{},Style::Grip});
+    } else for(auto& button : buttons) {
         if(ui.Button(left,top,side ? Side-16 : button.size,button.label,tab==button.target) && tab != button.target) {
             Select(button.target);
             return;
@@ -382,7 +439,7 @@ void Frame(POINT point, RECT client, const D3DSURFACE_DESC& d) {
         else left += button.size+6;
     }
     if(tab != Menu) {
-        ui.offset = side ? (edge == 3 ? Side : 0) : (width-Width)/2;
+        ui.offset = floating ? 0 : side ? (edge == 3 ? Side : 0) : (width-Width)/2;
         if(ui.card.mouseX < ui.offset || ui.card.mouseX >= ui.offset+Width ||
            ui.card.mouseY < ui.body || ui.card.mouseY >= ui.body+360) ui.wheel = 0;
         switch(tab) {
@@ -394,7 +451,11 @@ void Frame(POINT point, RECT client, const D3DSURFACE_DESC& d) {
         default: break;
         }
     }
-    if(tab == current) Update(std::move(ui.card),destination);
+    if(tab == current) {
+        if(floating) Update(std::move(ui.card),destination,w/(scale*Width),
+            (x+.5f*w)/d.Width-.5f,.5f-(y+.5f*height)/d.Height);
+        else Update(std::move(ui.card),destination);
+    }
 }
 } // namespace
 

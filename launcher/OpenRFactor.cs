@@ -19,7 +19,8 @@ internal sealed record OpenDrive(string Mode = "menu", string Profile = "", stri
     DrivingBinding? RecenterButton = null, bool? Comfort = null, bool? MirrorLeftEye = null,
     SteeringSettings? Steering = null, bool UseSteering = false,
     int? PadRumble = null, int? PadEngine = null, int? PadBraking = null, bool LiveFilters = true,
-    int Shader = 0, bool? Widescreen = null, bool? MultiView = null, string? Language = null, int Refresh = 0);
+    int Shader = 0, bool? Widescreen = null, bool? MultiView = null, string? Language = null, int Refresh = 0,
+    bool FloatingApps = true);
 
 internal sealed record OpenItem(string Id, string Label, string Metadata = "", string Preview = "", string Mount = "", string Team = "", string Classes = "", string Issue = "")
 {
@@ -599,6 +600,7 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         }
         var preset = drive.Mode != "menu" && drive.Car.Length != 0
             ? ModPresets.Resolve(ModPresets.Load(), drive.Series, ContentKey(Game, drive.Car, false)) : null;
+        Set("RF1VRFloatingApps", drive.FloatingApps ? 1 : 0);
         Set("RF1VRSeatRight", preset?.SeatRight ?? 0);
         Set("RF1VRSeatUp", preset?.SeatUp ?? 0);
         Set("RF1VRSeatForward", preset?.SeatForward ?? 0);

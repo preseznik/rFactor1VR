@@ -23,6 +23,8 @@ struct Game {
     build::Site select;       // the camera manager's command handler
     build::Site drivingCall;  // its call for the Driving Cameras binding: push 1; push 0Bh; call
     uintptr_t playerVehicle, allowSwingmanInPits;
+    build::Site commands, readMouse;
+    uintptr_t mouseMotion;
 };
 constexpr Game kGame[build::Count] = {
     { // Steam 1.255 (vtable 0x6A8650)
@@ -33,6 +35,9 @@ constexpr Game kGame[build::Count] = {
         .select = {0x4276B0, "51 53 55 56 57 33 FF"},
         .drivingCall = {0x42A369, "57 6A 0B E8 3F D3 FF FF"},
         .playerVehicle = 0x87775C, .allowSwingmanInPits = 0x875D2C,
+        .commands = {0x42A2F0, "81 EC 84 00 00 00 55 8B E9 80 7D 24 00"},
+        .readMouse = {0x42A841, "8B 35 D0 D6 AF 00 8B 3D D4 D6 AF 00"},
+        .mouseMotion = 0xAFD6D0,
     },
     { // 1.255 (2007) (vtable 0x6452F8): the rotation steps keep no frame, the radius setter clamps without one
         .update = {0x423450, "81 EC B4 00 00 00 56 8B F1"},
@@ -42,6 +47,9 @@ constexpr Game kGame[build::Count] = {
         .select = {0x41FB70, "53 55 56 57 6A 00 8B F1"},
         .drivingCall = {0x421C4E, "56 6A 0B E8 1A DF FF FF"},
         .playerVehicle = 0x715284, .allowSwingmanInPits = 0x713854,
+        .commands = {0x421BF0, "81 EC 80 00 00 00 55 8B E9 80 7D 24 00"},
+        .readMouse = {0x4220F3, "8B 15 D8 0E A7 00 A1 DC 0E A7 00"},
+        .mouseMotion = 0xA70ED8,
     },
 };
 const Game* game{};
@@ -56,9 +64,10 @@ using RadiusFn = void(__thiscall*)(void*, float);
 using ReadPadFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
 UpdateFn realUpdate{};
 SelectFn realSelect{};
+int (__fastcall* realCommands)(BYTE*, void*){};
 ReadPadFn readPad{};
 ULONGLONG lastSwingmanFrame{};
-bool dragging{};
+bool dragging{}, freeMove{};
 int cursorShows{};
 POINT lastMouse{};
 float mouseX{}, mouseY{}, wheel{};
@@ -95,6 +104,33 @@ void ResetMouse() {
 bool PointerBusy() {
     const Config& config = GetConfig();
     return (config.appsEdge && apps::PointerOver()) || (config.vr && panel::BlocksControllers());
+}
+
+// Free Move (+45h) reads accumulated mouse motion relative to the camera
+// manager's previous sample (+60h, +64h). Supply only the displacement
+// since the right click, leaving sensitivity and keyboard movement to rFactor.
+int __fastcall HookCommands(BYTE* manager, void* edx) {
+    const bool driving = Driving();
+    if(driving) {
+        POINT sample;
+        std::memcpy(&sample, reinterpret_cast<const void*>(game->mouseMotion), sizeof sample);
+        if(freeMove && dragging) {
+            if(PointerBusy() || GetForegroundWindow() != GameWindow() || !(GetKeyState(VK_RBUTTON) & 0x8000))
+                ResetMouse();
+            sample.x -= LONG(std::exchange(mouseX, 0.f));
+            sample.y -= LONG(std::exchange(mouseY, 0.f));
+        }
+        std::memcpy(manager+0x60, &sample, sizeof sample);
+    }
+    const int result = realCommands(manager, edx);
+    const bool active = driving && manager[0x45] == 1;
+    if(active != freeMove) ResetMouse();
+    freeMove = active;
+    return result;
+}
+
+bool MouseCamera() {
+    return freeMove || (realUpdate && GetTickCount64() - lastSwingmanFrame <= 150);
 }
 
 // ShowCursor is a per-thread counter. Undo only the increments we made to
@@ -160,7 +196,7 @@ void UpdateOrbit(void* camera) {
 uintptr_t __fastcall HookUpdate(void* camera, void* edx, uintptr_t position, uintptr_t orientation,
                                 uintptr_t velocity, float step, uintptr_t flags) {
     const auto name = *reinterpret_cast<const char* const*>(static_cast<const BYTE*>(camera) + 4);
-    if(Driving() && name && _stricmp(name, "SWINGMAN") == 0) UpdateOrbit(camera);
+    if(!freeMove && Driving() && name && _stricmp(name, "SWINGMAN") == 0) UpdateOrbit(camera);
     return realUpdate(camera, edx, position, orientation, velocity, step, flags);
 }
 
@@ -170,12 +206,12 @@ uintptr_t __fastcall HookUpdate(void* camera, void* edx, uintptr_t position, uin
 // rFactor hides the pointer when switching from the monitor to the car.
 void UpdateCursor() noexcept {
     const HWND window = GameWindow();
-    if(!realUpdate || !window || GetForegroundWindow() != window || !Driving()) {
+    if(!globals || !globals->gameState || !window || GetForegroundWindow() != window || !Driving()) {
         ResetMouse();
         RestoreCursorCount();
         return;
     }
-    if(dragging && (GetTickCount64() - lastSwingmanFrame > 150 || PointerBusy() ||
+    if(dragging && (!MouseCamera() || PointerBusy() ||
                     !(GetKeyState(VK_RBUTTON) & 0x8000))) ResetMouse();
 
     CURSORINFO info{sizeof info};
@@ -203,7 +239,7 @@ void UpdateCursor() noexcept {
 }
 
 bool HandleMouse(HWND window, UINT message, WPARAM wParam, LPARAM lParam) noexcept {
-    if(!realUpdate) return false;
+    if(!globals || !globals->gameState) return false;
     switch(message) {
     case WM_KILLFOCUS:
     case WM_MOUSELEAVE:
@@ -227,21 +263,21 @@ bool HandleMouse(HWND window, UINT message, WPARAM wParam, LPARAM lParam) noexce
         return false;
     }
 
-    if(!(wParam & MK_RBUTTON) || GetForegroundWindow() != window || !Driving() ||
-       GetTickCount64() - lastSwingmanFrame > 150 || PointerBusy()) {
+    if(!MouseCamera() || !(wParam & MK_RBUTTON) || GetForegroundWindow() != window || !Driving() || PointerBusy()) {
         ResetMouse();
-        return false;
+        // Free Move wraps the native cursor at the edges. Leave it available for the app bar.
+        return freeMove && message == WM_MOUSEMOVE && Driving();
     }
-    // Require a fresh press in Swingman. Entering the window with a button
+    // Require a fresh press. Entering the window with a button
     // already held, or moving off an app, must not jump the camera.
     if(message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK) {
         ResetMouse();
         dragging = true;
         lastMouse = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-        TRACKMOUSEEVENT tracking{sizeof tracking, TME_LEAVE, window, 0};
-        TrackMouseEvent(&tracking);
+        // UpdateCursor checks the client area each frame. Tracking the parent
+        // here sends WM_MOUSELEAVE as soon as the pointer is over CUBERealtime.
         SetCursor(nullptr);
-    } else if(dragging && message == WM_MOUSEWHEEL) {
+    } else if(!freeMove && dragging && message == WM_MOUSEWHEEL) {
         wheel += static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
         return true;
     } else if(dragging && message == WM_MOUSEMOVE) {
@@ -250,7 +286,7 @@ bool HandleMouse(HWND window, UINT message, WPARAM wParam, LPARAM lParam) noexce
         mouseY += static_cast<float>(mouse.y - lastMouse.y);
         lastMouse = mouse;
     }
-    return false;
+    return freeMove && message == WM_MOUSEMOVE;
 }
 
 void Install() noexcept {
@@ -270,6 +306,14 @@ void Install() noexcept {
         if(cycleStatus == MH_OK) cycleStatus = MH_EnableHook(selector);
     }
     Log("driving camera cycle: %s", MH_StatusToString(cycleStatus));
+
+    const build::Site commands[] = {game->commands, game->readMouse};
+    if(build::MatchesAll("Free Move mouse", commands)) {
+        auto* entry = reinterpret_cast<void*>(game->commands.at);
+        auto result = MH_CreateHook(entry, reinterpret_cast<void*>(&HookCommands), reinterpret_cast<void**>(&realCommands));
+        if(result == MH_OK) result = MH_EnableHook(entry);
+        Log("Free Move mouse: %s", MH_StatusToString(result));
+    }
 
     const build::Site orbit[] = {game->update, game->adjustYaw, game->adjustPitch, game->setRadius};
     if(!build::MatchesAll("chase camera", orbit)) return;

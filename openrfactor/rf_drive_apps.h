@@ -296,6 +296,7 @@ static void rf_leave_panel(int keep) {
     }
     rf_capture = -1;
     rf_drag_time = 0;
+    rf_window_drag = 0;
     rf_panel = rf_bar = 0;
 }
 static int rf_rows(void) { return rf_panel == RF_FILTERS ? 11 : rf_panel == RF_WEATHER ? 9 : rf_panel ? 10 : 1; }
