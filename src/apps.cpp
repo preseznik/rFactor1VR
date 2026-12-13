@@ -286,6 +286,17 @@ struct Ui {
     void WeatherPage() {
         auto& c = Effects();
         static const wchar_t* modes[RF_SKY_COUNT] = {L"Original", L"Clear", L"Broken clouds", L"Overcast", L"Changing", L"Fair weather", L"High cirrus", L"Approaching storm", L"Golden hour", L"Sunset through broken clouds", L"Blue hour", L"Moonlit night"};
+        if(GetConfig().raceSky) {
+            Label(body,L"Server controls time and weather");
+            Label(body+40,std::wstring(L"Sky   ")+modes[c.weather]);
+            const int race = filters::TrackMinutes();
+            if(race >= 0) {
+                wchar_t time[40]{};
+                swprintf_s(time,L"Race time   %02d:%02d",race/60,race%60);
+                Label(body+80,time);
+            }
+            return;
+        }
         if(cloudPage) {
             if(Button(16,body,426,L"< Weather")) cloudPage = false;
             auto slider = [&](int row, const wchar_t* name, int& v, int lo = 0) {

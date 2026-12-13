@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.28 (Experimental)
+
+**Multiplayer**
+
+- **Join** and **Join in VR** stay disabled while the lobby lights are red. Once the host starts the server and the lights turn green, you can join.
+- Both engines follow the race clock and use the host’s weather for launcher-listed events. The Weather app is read-only during multiplayer, and your single-player settings stay saved.
+- The launcher warns when it detects missing car files, including shadow textures and upgrade parts. In 32-bit rFactor it can also suggest a different series that supplies the missing files.
+- Event downloads now include engine and gearbox files used by optional car upgrades. Missing files could cause an HDV mismatch even after a successful download.
+
+**Racing the WRC Subaru?** Install the full mod on both PCs and choose **WRC SUBARU 1.2** instead of **All Tracks and Vehicles**. The series supplies the missing shadow texture and needs custom menus that the event ZIP doesn’t include.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.27 (Experimental)
 
 **Multiplayer track downloads**

@@ -156,7 +156,12 @@ internal sealed partial class MainForm : LauncherForm
                 SelectValue(track,layout);
             },
             useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall, () => RescanContent(asked:true));
-        multiplayer.ActionChanged += text => { launchDesktop.Text = text; launchVr.Text = text + " in VR"; };
+        multiplayer.ActionChanged += text => {
+            if (Tabs.SelectedTab != multiplayerTab) return;
+            launchDesktop.Text = text;
+            launchVr.Text = text + " in VR";
+            EnableActions();
+        };
         var lobby = new System.Windows.Controls.ScrollViewer {
             Content = multiplayer.Content, Padding = new System.Windows.Thickness(22,16,22,18),
             VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto
@@ -343,6 +348,7 @@ internal sealed partial class MainForm : LauncherForm
             if (Tabs.SelectedTab == multiplayerTab) { multiplayer.ShowMultiplayer(); return; }
             if (!multiplayer.InSession) multiplayer.EndLobby();
             launchDesktop.Text = "Launch"; launchVr.Text = "Launch VR";
+            EnableActions();
             if (OpenSelected && Tabs.SelectedTab is {} tab) openPages?.PageShown(tab.Text);
             else if (Tabs.SelectedTab?.Text == "Logs") ShowLastLog();
         };
@@ -857,12 +863,13 @@ internal sealed partial class MainForm : LauncherForm
     {
         if (WindowClosing) return;
         var running = supervisor is not null || findingPreviews || previewBatch is not null;
+        var canLaunch = Tabs.SelectedTab != multiplayerTab || multiplayer.CanLaunch;
         multiplayer.Content.IsEnabled = !running && !(OpenSelected && openPages?.Busy == true);
         engine.Enabled = !running;
         if (OpenSelected && openPages is { } open)
         {
-            launchDesktop.Enabled = !running && open.Ready;
-            launchVr.Enabled = !running && open.VrReady;
+            launchDesktop.Enabled = canLaunch && !running && open.Ready;
+            launchVr.Enabled = canLaunch && !running && open.VrReady;
             save.Enabled = open.CanSave;
             engine.Enabled = !running && !open.Busy;
             endSession.Visible = endSession.Enabled = open.Generating || open.Running;
@@ -876,8 +883,8 @@ internal sealed partial class MainForm : LauncherForm
         var game = SelectedInstall();
         var ready = !running && game is not null && content is not null && profile.SelectedItem is not null && mod.SelectedItem is not null &&
                     car.SelectedItem is not null && track.SelectedItem is not null;
-        launchDesktop.Enabled = ready;
-        launchVr.Enabled = ready;
+        launchDesktop.Enabled = canLaunch && ready;
+        launchVr.Enabled = canLaunch && ready;
         if (driveCarCard is not null) driveCarCard.CaptureButton.Enabled = ready;
         generatePreviews.Text = GenerationLabel;
         generatePreviews.Enabled = ready || previewBatch is { Stop: false } || previewScan is { IsCancellationRequested: false };

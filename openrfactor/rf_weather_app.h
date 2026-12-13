@@ -3,7 +3,7 @@
 static const char *const rf_sky_names[] = {"Original", "Clear", "Broken clouds", "Overcast", "Changing", "Fair weather", "High cirrus", "Approaching storm", "Golden hour", "Sunset through broken clouds", "Blue hour", "Moonlit night"};
 RfWeather rf_weather = {0, -1, 0, 55, 0, 0, {100,100,100,100,1}};
 static RfWeather rf_launch_weather;
-static int rf_drag_time, rf_cloud_page;
+static int rf_drag_time, rf_cloud_page, rf_race_sky;
 static int *rf_cloud_values[] = {&rf_weather.clouds.coverage, &rf_weather.clouds.density,
     &rf_weather.clouds.altitude, &rf_weather.clouds.wind};
 static const char *const rf_cloud_labels[] = {"Coverage", "Density", "Altitude", "Wind speed"};
@@ -16,9 +16,11 @@ static int rf_weather_setting(const char *key, int fallback, int low, int high) 
 }
 
 static void rf_weather_init(void) {
+    const char *session = pc_setting("RF1VRSession", "");
+    rf_race_sky = !strcmp(session, "host") || !strcmp(session, "join");
     rf_weather.dry = 0;
     rf_weather.mode = rf_weather_setting("RF1VRSkyMode", 0, 0, RF_SKY_COUNT-1);
-    rf_weather.minutes = rf_weather_setting("RF1VRSkyMinutes", -1, rf_weather.mode >= RF_SKY_GOLDEN ? RF_SKY_AUTO : -1, 1439);
+    rf_weather.minutes = rf_race_sky ? -1 : rf_weather_setting("RF1VRSkyMinutes", -1, rf_weather.mode >= RF_SKY_GOLDEN ? RF_SKY_AUTO : -1, 1439);
     rf_weather.clouds = (RfCloudControls){
         rf_weather_setting("RF1VRSkyCoverage",100,0,200), rf_weather_setting("RF1VRSkyDensity",100,0,200),
         rf_weather_setting("RF1VRSkyAltitude",100,50,200), rf_weather_setting("RF1VRSkyWind",100,0,200),
@@ -75,6 +77,7 @@ static void rf_set_sky_minutes(int minutes) {
 
 /* Keep dragging outside the rail until release. Wheel and end buttons allow fine adjustment. */
 static int rf_weather_slider(float x, float y, int click, int held, int wheel) {
+    if (rf_race_sky) return 0;
     int on_row = y >= 90 && y < 120;
     int on_rail = on_row && x >= RF_RAIL_LEFT-6 && x <= RF_RAIL_RIGHT+6;
     if (!rf_drag_time && !(on_rail && (click || wheel))) return 0;
@@ -92,6 +95,7 @@ static int rf_weather_slider(float x, float y, int click, int held, int wheel) {
 }
 
 static void rf_weather_click(int row, float x) {
+    if (rf_race_sky) return;
     if (rf_cloud_page) {
         int step = x < 180 ? -1 : 1;
         if (row == 1) rf_cloud_page = 0;

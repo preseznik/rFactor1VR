@@ -127,13 +127,14 @@ Config LoadConfig() {
         return n <= 100 ? n * .01f : 0.f;
     };
     const auto weatherMode = EnvNumber(L"RF1VR_WEATHER",0);
-    if(c.on12) {
+    c.raceSky = EnvFlag(L"RF1VR_RACE_SKY");
+    if(c.on12 && !c.raceSky) {
         const unsigned minutes = EnvNumber(L"RF1VR_VISUAL_TIME",1440);
         if(minutes < 1440) c.visualTime = int(minutes);
     }
     if(c.on12 && weatherMode && weatherMode < RF_SKY_COUNT) {
         c.weather = weatherMode;
-        if(weatherMode >= RF_SKY_GOLDEN && EnvFlag(L"RF1VR_PRESET_TIME")) c.visualTime = RF_SKY_AUTO;
+        if(!c.raceSky && weatherMode >= RF_SKY_GOLDEN && EnvFlag(L"RF1VR_PRESET_TIME")) c.visualTime = RF_SKY_AUTO;
         float v[5]{};
         if(EnvFloats(L"RF1VR_CLOUDS",v,5)) {
             auto percentValue = [](float x) { return int(std::clamp(x,0.f,200.f)); };

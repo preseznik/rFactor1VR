@@ -497,8 +497,8 @@ letters (A–Z, a–z) or digits (0–9). The launcher remembers this name for b
 engines. Your profile, offline driver name and room name stay separate. Use the
 same player name for every round of a co-op championship.
 
-1. **Choose car and track…** opens **Quick drive** for your engine and profile.
-   For hosting, select an installed
+1. **Choose car and track…** on Multiplayer also updates **Quick drive** when you apply
+   your selection. For hosting, select an installed
    series, car and track. Temporary Quick drive series and Open-rFactor folder mods
    inside `Mods` are for offline driving.
 2. Choose **Host** on Multiplayer. Set the server name, driver slots, optional password,
@@ -515,9 +515,20 @@ same player name for every round of a co-op championship.
    for both pages. **Cancel** leaves both alone. The lobby stays open, chat continues
    and drivers mark themselves ready again for the new event. Co-op follows its calendar.
 4. The host clicks **Host** or **Host in VR**. Once the server opens,
-   the lights turn green. Check **Your car**, then click **Join** or **Join in VR**.
+   the lights turn green and **Join** and **Join in VR** become available. Check
+   **Your car** before joining. **Ready** alone does not start the server.
    On original rFactor, guests can join even while the host is still choosing a car.
    Direct IP and older listings without class details use the native car picker.
+
+Check any car warnings before starting. Some rFactor mods need their own series
+to find textures such as `undershadow.dds`. Install the full mod on both PCs and
+select its series instead of **All Tracks and Vehicles**. Event ZIPs include
+referenced engine and gearbox upgrades but do not install custom menus. The
+launcher cannot detect every version difference or inspect every archive.
+
+In multiplayer the Weather app shows the server clock and sky without letting
+drivers change them. Launcher listings use the host's event weather. Direct IP
+and native servers use the game's sky. Your offline sky settings stay saved.
 
 Hosting directly also advertises on the LAN. For a direct connection enter the host's
 IPv4 address and game port, for example `192.168.1.20:34397`. Saved favourites
@@ -869,7 +880,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.27` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.28` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

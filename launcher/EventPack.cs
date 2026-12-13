@@ -159,13 +159,19 @@ internal static partial class EventPack
         // Team folders sometimes contain personal configuration alongside vehicle data.
         // Keep only INIs referenced by a vehicle or physics file. Engine names can omit .ini.
         var configs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var upgrades = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in files.Where(p => Path.GetExtension(p).ToLowerInvariant() is ".veh" or ".hdv" or ".gen"))
         foreach (var line in File.ReadLines(Source(Path.Combine(game,path)),CodePages.Windows1252))
         {
-            if (!RfText.TrySplit(RfText.StripComment(line),out _,out var value)) continue;
+            if (!RfText.TrySplit(RfText.StripComment(line),out var key,out var value)) continue;
             var name = Path.GetFileName(value);
             configs.Add(name.EndsWith(".ini",StringComparison.OrdinalIgnoreCase) ? name : name+".ini");
+            if (key.Equals("Upgrades",StringComparison.OrdinalIgnoreCase) && path.EndsWith(".veh",StringComparison.OrdinalIgnoreCase))
+                upgrades.Add(name);
         }
+        // Upgrade levels can replace the default HDV engine and gearbox.
+        foreach (var path in files.Where(p => p.EndsWith(".ini",StringComparison.OrdinalIgnoreCase) && upgrades.Contains(Path.GetFileName(p))))
+            configs.UnionWith(CarDependencies.PhysicsFiles(Source(Path.Combine(game,path)),upgrades:true));
         files.RemoveWhere(p => p.EndsWith(".ini",StringComparison.OrdinalIgnoreCase) && !configs.Contains(Path.GetFileName(p)));
         // Sound references are relative to GameData\Sounds. Never follow absolute paths or "..".
         foreach (var sfx in files.Where(p => p.EndsWith(".sfx",StringComparison.OrdinalIgnoreCase)).ToArray())

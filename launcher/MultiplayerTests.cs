@@ -20,6 +20,11 @@ internal static class MultiplayerTests
         var rules = new RaceSettings(Opponents: 2, RaceEnd: 1, Laps: 8, AiStrength: 96, StartTime: 885, Flags: 2);
         var host = new Multiplayer("", 35492, "Saturday GP", 6, 10, 5, 1, 2, rules, PlayerName:"Racer42");
         var join = host with { Address = "127.0.0.1" };
+        var localSky = new DepthSettings(Weather:9,VisualTime:246,CloudCoverage:32,CloudQuality:2,Paint:77);
+        check(join.RaceSky(localSky) is { Weather:3,VisualTime:-1,CloudCoverage:100,CloudQuality:2,Paint:77 } &&
+            (join with {Weather=-1}).RaceSky(localSky) is {Weather:0,VisualTime:-1} && localSky.VisualTime==246,
+            "Multiplayer replaces local sky and time for this race only, retaining rendering quality and materials");
+        check(Refused(() => (host with {Weather=-1}).Validate("")),"Only direct and native joins can have no advertised weather");
         check(Multiplayer.ValidName("A") && Multiplayer.ValidName("Racer12345678901") &&
               new[] { "", " ", "Two words", "a\0b", "A\n", "A\tB", "A\" +host", "A/B", "A_B", "Böb", "１２", new string('A',17) }
               .All(s => Refused(() => (host with { PlayerName=s }).Validate("")) && Refused(() => (join with { PlayerName=s }).Validate(""))),
@@ -99,6 +104,10 @@ internal static class MultiplayerTests
             "Unrestricted stock joins keep the normal picker and untrusted filters are refused");
         foreach (var lobby in new[] {host,join})
         {
+            args = open.Plan(drive with { DesktopMaterials=localSky, Mode=lobby.Host ? "race" : "menu" },true,
+                driveApps:true,weatherApp:true,rulesBuild:true,lobby:lobby).ArgumentList;
+            check(Value("RF1VRSkyMinutes")=="-1" && Value("RF1VRSkyMode")=="3" && Value("RF1VRSkyCoverage")=="100",
+                "Open host and guest use the same sky and follow the race clock");
             args = open.Plan(drive,true,rulesBuild:true,lobby:lobby with {CarFilter="|RC2|RC3"}).ArgumentList;
             check(Value("RF1VRClasses") == "|RC2|RC3" && Value("~Mod Downloads") == "0",
                 "Open host and launcher join use the same local mixed-class selection without native downloads");
@@ -270,7 +279,8 @@ internal static class MultiplayerTests
         var layouts = Path.Combine(source,@"GameData\Locations");
         string prefix = @"GameData\Vehicles\Rayzor\RC2\Kodi\";
         string circuit = @"GameData\Locations\Mills\Long\Mills_Long";
-        var car = new CarInfo(Add(prefix+"Kodi_60.veh","Classes=RC2 Rayzor"),"Kodi #60","Kodi","60","", "RC2 Rayzor","",vehicles);
+        var car = new CarInfo(Add(prefix+"Kodi_60.veh","Classes=RC2 Rayzor\nHDVehicle=RC.hdv\nGraphics=RC.gen\nUpgrades=RC_upgrades.ini"),
+            "Kodi #60","Kodi","60","","RC2 Rayzor","",vehicles);
         const string terrain = @"GameData\Locations\Mills\shared.tdf";
         const string dust = @"GameData\Locations\Mills\dustroad.TGA";
         const string layout = "Mills_Long\n{\n  TerrainDataFile = \"..\\shared.tdf\" // shared by layouts\n}";
@@ -284,6 +294,11 @@ internal static class MultiplayerTests
             "Mills_Long","Mills","","","","",layouts,"");
         var mod = new ModInfo("Test.rfm",Add(@"rFm\Test.rfm","Mod Name = Test"),"Test","",null,"*","*",new Dictionary<string,string>(),
             [],[],vehicles,layouts,true,[car],[track]);
+        var custom = mod with { Overrides = new Dictionary<string,string> { ["OptionsDir"] = @"UIData\Test Series\" } };
+        check(CarDependencies.SeriesWarning(source,custom)?.Contains("Test Series")==true,
+            "Missing custom menus can make rFactor revert to the wrong vehicle root");
+        Add(@"UIData\Test Series\menu.mas","menu");
+        check(CarDependencies.SeriesWarning(source,custom)==null,"Installed custom menu folder recognised");
         File.WriteAllBytes(Add(archive,""),ContentCheckTests.Mas("packed.gmt"));
         Add(@"GameData\Locations\Mills\Mills.mas","wrong version");
         Add(texture,"surface");
@@ -291,6 +306,18 @@ internal static class MultiplayerTests
         Add(@"GameData\Locations\Mills\Short\Mills_Short.scn","unselected");
         Add(@"GameData\Vehicles\Rayzor\RC.hdv","Normal=RC_Engine // engine");
         Add(@"GameData\Vehicles\Rayzor\RC_Engine.ini","engine");
+        const string model = @"GameData\Vehicles\Rayzor\";
+        Add(model+"RC_upgrades.ini","HDV=Normal=WRX_Engine.ini\nHDV=GearFile=WRX_Gears // gear ratios\nHDV=Description=private.ini");
+        Add(model+"RC.gen","SearchPath=<VEHDIR>\nMASFile=CMAPS.mas\nMeshFile=car.gmt ShadowObject=(True,Solid,512,512,undershadow.tga)");
+        File.WriteAllBytes(Add(@"GameData\Vehicles\cmaps.mas",""),ContentCheckTests.Mas("unrelated.dds"));
+        File.WriteAllBytes(Add(model+"cmaps.mas",""),ContentCheckTests.Mas("undershadow.dds"));
+        check(CarDependencies.Warning(vehicles,car.Path) is { } problem && problem.Contains("WRX_Engine.ini") &&
+            problem.Contains("WRX_Gears.ini") && problem.Contains("undershadow.tga"),
+            "An unrelated series archive cannot hide a missing shadow or missing upgrade physics");
+        Add(model+"WRX_Engine.ini","engine override");
+        Add(model+"WRX_Gears.ini","gear override");
+        check(CarDependencies.Warning(Path.Combine(vehicles,"Rayzor"),car.Path)==null,
+            "The correct series provides its own CMAPS and DDS is valid for a TGA reference");
         Add(prefix+"private.ini","private");
         Add(prefix+"Kodi_60.dds","paint");
         Add(prefix+"Other.veh","Classes=RC1");
@@ -322,7 +349,7 @@ internal static class MultiplayerTests
         }
         Add(circuit+".scn",scene);
         var paths = EventPack.Select(source,mod,track,[car]);
-        check(paths.Length==14 && new[]{terrain,dust,archive,mesh,texture,spray,circuit+".aiw"}
+        check(paths.Length==19 && new[]{terrain,dust,archive,mesh,texture,spray,circuit+".aiw",model+"WRX_Engine.ini",model+"WRX_Gears.ini"}
             .All(p=>paths.Contains(p,StringComparer.OrdinalIgnoreCase)),
             "Honor scene search order, shared terrain textures and loose geometry without unrelated files");
         using (var empty = new EventMounts(source))

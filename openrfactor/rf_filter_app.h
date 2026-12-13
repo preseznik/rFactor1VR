@@ -564,6 +564,14 @@ void rf_filter_draw(void) {
             float bar=21*rf_meter_bars[i];
             if(bar>=1) glview_rect((x+190+5*i)*sx,(y+326-bar)*sy,4*sx,bar*sy,RGBA8(238,162,94,255));
         }
+    } else if (rf_panel==RF_WEATHER && rf_race_sky) {
+        int race=rf_race_minutes();
+        char line[80];
+        LABEL(9,1,"Server controls time and weather");
+        snprintf(line,sizeof(line),"Sky   %s",rf_sky_names[rf_weather.mode]);
+        LABEL(9,2,line);
+        snprintf(line,sizeof(line),"Race time   %02d:%02d",race/60,race%60);
+        LABEL(9,3,line);
     } else if (rf_panel==RF_WEATHER && rf_cloud_page) {
         char line[64];
         LABEL(9,1,"< Weather");

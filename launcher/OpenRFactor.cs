@@ -597,7 +597,7 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
                 Arg("RF1VRBlue", Gain(look.Blue, -look.Temperature / 500.0));
             }
         }
-        if (integrated && driveApps) StageDriveApps(start, drive, vr, weatherApp, neuralBuild, parityBuild);
+        if (integrated && driveApps) StageDriveApps(start, drive, vr, weatherApp, neuralBuild, parityBuild, lobby);
         return start;
     }
 
@@ -627,7 +627,7 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         throw new IOException("Invalid mirror override. Reset the placement on the VR page.");
     }
 
-    private void StageDriveApps(ProcessStartInfo start, OpenDrive drive, bool vr, bool weatherApp, bool depthProfile, bool parityBuild)
+    private void StageDriveApps(ProcessStartInfo start, OpenDrive drive, bool vr, bool weatherApp, bool depthProfile, bool parityBuild, Multiplayer? lobby)
     {
         void Set(string option, int value)
         {
@@ -650,6 +650,7 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         var video = LauncherSettings.Load().For(Game).Video;
         var effects = (vr ? drive.VrMaterials ?? video?.VrDepth : drive.DesktopMaterials ?? video?.DesktopDepth) ?? new();
         effects = effects.Normalized();
+        if (lobby != null) effects = lobby.RaceSky(effects);
         if (parityBuild)
         {
             if (effects.EnhancedMaterials && effects.SceneHdr) {

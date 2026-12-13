@@ -383,9 +383,14 @@ internal static class ModernTests
         var rooms = window.FindForTest<SortableList>("LanRooms")!;
         rooms.Fill([ListRow.Of(new LanEntry(lobby,System.Net.IPAddress.Loopback,4),("LAN",null))]);
         rooms.SelectedIndex = 0;
+        var join = window.FindForTest<TextButton>("Launch")!;
+        var joinVr = window.FindForTest<TextButton>("LaunchVR")!;
+        check(!join.IsEnabled && !joinVr.IsEnabled,"A waiting server disables both game launch buttons");
         var ready = window.FindForTest<TextButton>("LobbyReady")!;
         var status = window.FindForTest<TextBlock>("LobbyEvent")!;
         var download = window.FindForTest<TextButton>("LobbyDownload")!;
+        check(!join.IsEnabled && !joinVr.IsEnabled && window.FindForTest<TextButton>("JoinLobby")!.IsEnabled,
+            "Join lobby remains available while the server is waiting");
         Click(window,"JoinLobby");
         Pump(()=>ready.IsEnabled && status.Text.Contains("KODI_60"),4000);
         check(ready.IsEnabled && !Ui.IsShown(download),"Installed event enables Ready without a lobby download");
@@ -404,7 +409,10 @@ internal static class ModernTests
         board.SetEvent(initial);
         Pump(()=>ready.IsEnabled && !Ui.IsShown(download),4000);
         check(ready.IsEnabled && !Ui.IsShown(download) && board.Ready==0,"Returning to installed content drops the old offer and requires fresh readiness");
-        Click(window,"JoinLobby");
+        check(!join.IsEnabled && !joinVr.IsEnabled,"Being ready does not start the server");
+        board.HostView(true);
+        Pump(()=>join.IsEnabled && joinVr.IsEnabled,4000);
+        check(join.IsEnabled && joinVr.IsEnabled,"A started LAN lobby enables both game launch buttons");
         rooms.SelectedIndex = -1;
     }
 
@@ -483,6 +491,21 @@ internal static class ModernTests
                 var server = new LanRoom(Guid.NewGuid(),"D3D9/1.255","Weekend",34397,"ANY_DEV_ONLY",
                     LanRoom.ContentId(eventTrack.ScnPath),"Race",12,false,true,CarFilter:"|RC2");
                 var rooms = window.FindForTest<SortableList>("LanRooms")!;
+                // Optional real-mod regression. Only expect a warning on installations
+                // where the catch-all series actually lacks the texture.
+                if (eventSeries.Cars.FirstOrDefault(c=>c.Drivable && c.Classes=="Impreza_2000") is { } subaru &&
+                    CarDependencies.Warning(eventSeries.VehiclesDir,subaru.Path)?.Contains("undershadow",StringComparison.OrdinalIgnoreCase)==true)
+                {
+                    var rally = server with { Id=Guid.NewGuid(), CarFilter="|Impreza_2000" };
+                    rooms.Fill([ListRow.Of(new LanEntry(rally,System.Net.IPAddress.Loopback,2),("LAN",null))]);
+                    rooms.SelectedIndex = 0;
+                    var warning = window.FindForTest<TextBlock>("MultiplayerCarWarning")!;
+                    Pump(()=>Ui.IsShown(warning),3000);
+                    check(Ui.IsShown(warning) && warning.Text.Contains("undershadow",StringComparison.OrdinalIgnoreCase),
+                        "A guest sees the selected Subaru's missing shadow before launching rFactor");
+                    Render(window,Path.Combine(shots,"MultiplayerCarWarning.png"));
+                    rooms.SelectedIndex = -1;
+                }
                 rooms.Fill([ListRow.Of(new LanEntry(server,System.Net.IPAddress.Loopback,2),("LAN",null))]);
                 rooms.SelectedIndex = 0;
                 var eligibleCars = window.FindForTest<ComboBox>("AssignedCar")!;
@@ -492,6 +515,8 @@ internal static class ModernTests
                 var lobby = new Multiplayer("127.0.0.1",34397,"",12,0,0,0,0,new(),CarFilter:"|RC2",
                     Assigned:new(eventSeries.FileName,kodi.Path,eventTrack.ScnPath));
                 var plan = LaunchPlan.Network(lobby,game,"Player",false,content,DriveContent.QuickDrive,null,null,new(),[],new());
+                check(plan.Lobby == lobby && plan.ProxyEnvironment?.GetValueOrDefault("RF1VR_RACE_SKY")=="1" &&
+                    !plan.ProxyEnvironment.ContainsKey("RF1VR_VISUAL_TIME"),"32-bit multiplayer follows the server clock");
                 check(plan.QuickRfm == null && plan.Selection["Vehicle File"].EndsWith("KODI_60.VEH") &&
                     plan.Selection["Game Description"]==eventSeries.FileName && plan.CareerVehicle==plan.Selection["Vehicle File"],
                     "32-bit guest stages the server series and assigned car even without a Quick drive selection");

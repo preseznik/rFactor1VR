@@ -15,6 +15,53 @@ internal sealed partial class MultiplayerPage
     private string? gridKey;
     private readonly ComboBox joinCar = Ui.Combo("AssignedCar");
     private readonly PageStack assignment = new();
+    private readonly TextBlock carWarning = Ui.Hint("").Named("MultiplayerCarWarning");
+    private int warningRevision;
+
+    private async void CheckSelectedCar()
+    {
+        int revision = ++warningRevision;
+        Ui.Shown(carWarning,false);
+        if (EventRoot is not { } root) return;
+        var item = hosting ? openPages?.LobbyVehicle : joinCar.SelectedItem as OpenItem;
+        var id = hosting ? Selection.Car : item?.Id;
+        if (string.IsNullOrEmpty(id)) return;
+        var label = hosting ? Selection.CarName : item!.ToString();
+        string? warning = item?.Issue;
+        string? alternative = null;
+        if (string.IsNullOrEmpty(warning) && item?.Mount is not { Length: >0 })
+        {
+            var db = OpenSelected ? null : catalog();
+            var path = OpenSelected ? Path.Combine(root,id) : db?.FindCar(id)?.Path;
+            if (path == null) return;
+            var series = hosting ? Selection.Series : chosenRoom?.Room.Series+".rfm";
+            var mod = series == null ? null : db?.FindMod(series);
+            var vehicles = mod?.VehiclesDir ?? Path.Combine(root,"GameData","Vehicles");
+            warning = await Task.Run(() => CarDependencies.SeriesWarning(root,mod) ?? CarDependencies.Warning(vehicles,path));
+            if (warning != null && revision == warningRevision && db != null)
+            {
+                var layout = hosting ? LanRoom.ContentId(Selection.Track ?? "") : chosenRoom?.Room.Track;
+                foreach (var other in db.Mods)
+                {
+                    if (db.FindMod(other.File) is not { } candidate || candidate.VehiclesDir.Equals(vehicles,StringComparison.OrdinalIgnoreCase) ||
+                        !candidate.Cars.Any(c=>c.Path==path) || !candidate.Tracks.Any(t=>LanRoom.ContentId(t.ScnPath)==layout)) continue;
+                    if (await Task.Run(() => CarDependencies.SeriesWarning(root,candidate) ??
+                        CarDependencies.Warning(candidate.VehiclesDir,path)) != null) continue;
+                    alternative = other.Label;
+                    break;
+                }
+            }
+        }
+        if (revision != warningRevision) return;
+        if (!hosting && joinedSetup is { } setup && readyButton.IsEnabled)
+            ShowEventContent(setup,null,warning);
+        if (string.IsNullOrWhiteSpace(warning)) return;
+        var advice = alternative == null ? "" : hosting
+            ? $"Try the {alternative} series with the full mod installed on both PCs."
+            : $"Ask the host to try the {alternative} series with the full mod installed on both PCs.";
+        carWarning.Text = $"{label} · {warning} {advice}".TrimEnd();
+        Ui.Shown(carWarning,true);
+    }
 
     private void OfferCars(LanEntry? entry)
     {

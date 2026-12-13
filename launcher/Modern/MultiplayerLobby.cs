@@ -151,14 +151,19 @@ internal sealed partial class MultiplayerPage
         string? problem = null;
         try { CheckRoom(chosenRoom); }
         catch (IOException e) { problem = e.Message; }
+        readyButton.IsEnabled = problem == null;
+        ShowEventContent(setup,problem,null);
+    }
+
+    private void ShowEventContent(LobbySetup setup, string? problem, string? warning)
+    {
         var missing = problem != null;
         var needCar = !missing && !joinCar.Items.OfType<OpenItem>().Any(c => LanRoom.ContentId(c.Id)==setup.Car);
         var offer = setup.Offer;
-        var show = (missing || needCar) && offer != null && EventRoot != null;
+        var show = (missing || needCar || warning != null) && offer != null && EventRoot != null;
         Ui.Shown(lobbyDownload,show);
         if (show) lobbyDownload.Text = $"Download event content ({offer!.Bytes/1048576d:0.0} MB)…";
-        readyButton.IsEnabled = !missing;
-        var status = problem ?? (needCar ? "Host car missing. Another eligible car is available." : "Event content installed.");
+        var status = problem ?? warning ?? (needCar ? "Host car missing. Another eligible car is available." : "Event content installed.");
         if (missing && !show) status += offer == null ? " The host is not sharing this event." : " Choose a game installation first.";
         DescribeEvent(setup,status);
     }
@@ -254,10 +259,19 @@ internal sealed partial class MultiplayerPage
                 if (view.Setup != null) ReceiveEvent(view.Setup,new IPEndPoint(address!,port+1));
                 if (view.Started || chosenRoom?.Room.Started == true)
                 {
-                    Signal(true);
-                    chatInfo.Text = "Server started. Chat has closed.";
+                    // The pinned LAN peer already supplies a usable endpoint. Internet
+                    // joins still need the directory to release the started server.
+                    if (view.Started && chosenRoom is { Internet:false, Room.Started:false } localRoom)
+                    {
+                        chosenRoom = localRoom with { Room=localRoom.Room with {
+                            Started=true, LobbyCertificate=null, Offer=joinedSetup?.Offer } };
+                        UpdateOffer(chosenRoom);
+                        ShowRoom(chosenRoom);
+                        ActionChanged?.Invoke(MultiplayerAction);
+                    }
+                    Signal(chosenRoom?.Room.Started == true);
+                    chatInfo.Text = live ? "Server started. Chat has closed." : "Waiting for the Internet listing to open…";
                     nextSearch = 0;
-                    if (entry.Internet && browsing == null) _ = RefreshInternet(waiting:true);
                     if (external && view.Started)
                     {
                         // Only the pinned host the driver joined, using the directory port. No peer-supplied targets.
@@ -299,6 +313,8 @@ internal sealed partial class MultiplayerPage
                 readyButton.Text = "Ready";
                 Signal(live);
                 if (!live) { roster.Clear(); history.Clear(); }
+                if (!live && joined && entry.Internet && browsing == null && !token.IsCancellationRequested)
+                    _ = RefreshInternet(waiting:true);
             }
             if (joined && address != null)
             {

@@ -194,7 +194,12 @@ internal sealed partial class ModernWindow : Window
                 Ui.SelectValue(track,layout);
             },
             useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall, () => RescanContent(asked:true));
-        multiplayer.ActionChanged += text => { launchDesktop.Text = text; launchVr.Text = text + " in VR"; };
+        multiplayer.ActionChanged += text => {
+            if (currentPage != "Multiplayer") return;
+            launchDesktop.Text = text;
+            launchVr.Text = text + " in VR";
+            EnableActions();
+        };
         Page("Multiplayer", "Drive", "Multiplayer", 1300).Add(multiplayer.Content);
         RegisterOpenSections(multiplayer.Content);
         BuildTimesPage();
@@ -445,6 +450,7 @@ internal sealed partial class ModernWindow : Window
         {
             if (!multiplayer.InSession) multiplayer.EndLobby();
             launchDesktop.Text = "Launch"; launchVr.Text = "Launch VR";
+            EnableActions();
         }
         if (OpenSelected && openPages is { } open)
         {
@@ -1186,6 +1192,7 @@ internal sealed partial class ModernWindow : Window
     {
         if (closing) return;
         var running = supervisor is not null || findingPreviews || previewBatch is not null;
+        var canLaunch = currentPage != "Multiplayer" || multiplayer.CanLaunch;
         multiplayer.Content.IsEnabled = !running && !(OpenSelected && openPages?.Busy == true);
         engine.IsEnabled = !running;
         if (OpenSelected && openPages is { } open)
@@ -1194,8 +1201,8 @@ internal sealed partial class ModernWindow : Window
             endSession.Text = open.Generating ? "Cancel generation" : "End session";
             endSession.Visibility = open.Generating || open.Running ? Visibility.Visible : Visibility.Collapsed;
             endSession.IsEnabled = open.Generating || open.Running;
-            launchDesktop.IsEnabled = !running && open.Ready;
-            launchVr.IsEnabled = !running && open.VrReady;
+            launchDesktop.IsEnabled = canLaunch && !running && open.Ready;
+            launchVr.IsEnabled = canLaunch && !running && open.VrReady;
             save.IsEnabled = open.CanSave;
             foreach (var page in pages)
                 if (page.Key is "Setups" or "Replays" or "Screenshots" or "GetMods" or "Cars" or "Tracks") page.Element.IsEnabled = !open.Busy;
@@ -1209,8 +1216,8 @@ internal sealed partial class ModernWindow : Window
         var game = SelectedInstall();
         var ready = !running && game is not null && content is not null && profile.SelectedItem is not null && mod.SelectedItem is not null &&
                     car.SelectedItem is not null && track.SelectedItem is not null;
-        launchDesktop.IsEnabled = ready;
-        launchVr.IsEnabled = ready;
+        launchDesktop.IsEnabled = canLaunch && ready;
+        launchVr.IsEnabled = canLaunch && ready;
         captureCar.IsEnabled = ready;
         generatePreviews.Text = GenerationLabel;
         generatePreviews.IsEnabled = ready || previewBatch is { Stop: false } || previewScan is { IsCancellationRequested: false };

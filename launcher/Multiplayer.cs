@@ -49,11 +49,20 @@ internal sealed record Multiplayer(string Address, int Port, string Room, int Pl
         if (!Regex.IsMatch(Room, @"\A[A-Za-z0-9][A-Za-z0-9 ._()-]{0,25}\z"))
             throw new IOException("Use 1–26 letters, digits, spaces, dots, brackets, hyphens or underscores for the room name. Begin with a letter or digit.");
         if (Port is < 1125 or > 65526 || Players is < 2 or > 104 || Practice is < 0 or > 165 ||
-            Qualify is < 0 or > 165 || Weather is < 0 or > 4 || Scale is < 0 or > 60 || Rules is not { Valid: true, Opponents: >= 0 and <= 32, Laps: > 0, StartTime: >= 0 })
+            Qualify is < 0 or > 165 || Weather < (Host ? 0 : -1) || Weather > 4 || Scale is < 0 or > 60 || Rules is not { Valid: true, Opponents: >= 0 and <= 32, Laps: > 0, StartTime: >= 0 })
             throw new IOException("Check the multiplayer session settings.");
         if (Players + Rules.Opponents > 104) throw new IOException("Choose at most 104 drivers including AI.");
         if (TrackDay && (Practice != 165 || Qualify != 0)) throw new IOException("Track Day requires practice only.");
     }
+
+    // Both clients follow the simulation clock, including late joins and time
+    // acceleration. Native servers and direct IP have no launcher weather (-1).
+    internal DepthSettings RaceSky(DepthSettings local) => local with {
+        VisualTime = -1,
+        Weather = Weather switch { 0 => 1, 1 or 2 => 3, 3 => 7, 4 => 4, _ => 0 },
+        LayeredSky = Weather > 0, Scattering = 55, CloudShadows = Weather > 0 ? 20 : 0,
+        CloudCoverage = 100, CloudDensity = 100, CloudAltitude = 100, CloudWind = 100
+    };
 
     internal Dictionary<string,string> PlayerKeys()
     {

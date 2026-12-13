@@ -13,15 +13,15 @@ internal static class LaunchPlan
         if (lobby.CarFilter is { } filter && (!Multiplayer.ValidFilter(filter) || car == null ||
             content.FindCar(car) is not { Drivable:true } picked || !RfFilter.Compile(filter).Matches(RfFilter.Words(picked.Classes))))
             throw new IOException("Choose a car allowed by this server.");
-        var request = Request(game, profile, vr, content, series, car, track, choices with { Start = StartModes.Menu }, presets, driving: controls);
+        var request = Request(game, profile, vr, content, series, car, track, choices with { Start = StartModes.Menu }, presets, driving: controls, lobby: lobby);
         // Direct IP and legacy listings carry no trusted list of cars.
         if (!lobby.Host && lobby.Assigned == null) request = request with { Selection = [], CareerFile = null, CareerVehicle = null, QuickRfm = null, QuickRfmName = null };
-        return request with { Lobby = lobby };
+        return request;
     }
 
     public static SessionRequest Request(string game, string profile, bool vr, DriveContent content, string rfm, string? vehicle, string? track,
         Choices choices, IReadOnlyList<ModPreset> presets, IReadOnlyDictionary<string, string>? extraProxyEnvironment = null, DrivingControls? driving = null,
-        IReadOnlyDictionary<string, string>? raceKeys = null)
+        IReadOnlyDictionary<string, string>? raceKeys = null, Multiplayer? lobby = null)
     {
         driving ??= DrivingControls.Load(); // the Controls tab's saved bindings and steering
         var preset = ModPresets.Resolve(presets, rfm, vehicle);
@@ -62,6 +62,12 @@ internal static class LaunchPlan
             environment["RF1VR_FLOATING_APPS"] = choices.FloatingApps ? "1" : "0";
             environment["RF1VR_D3D9ON12"] = "1";
         }
+        if (lobby != null)
+        {
+            environment["RF1VR_RACE_SKY"] = "1";
+            video = vr ? video with { VrDepth = lobby.RaceSky(video.VrDepth ?? new()) }
+                       : video with { DesktopDepth = lobby.RaceSky(video.DesktopDepth ?? new()) };
+        }
         DepthSettings.Apply(video, vr, environment);
         NeuralRendering.Apply(video.Neural, vr, environment);
         var filter = Filters.Apply(FilterSaves.ForTrack(video,game,plan.Selection,vr), vr, environment);
@@ -71,7 +77,7 @@ internal static class LaunchPlan
             choices.Start, choices.RecenterModifiers, choices.RecenterButton, driving.AppliesTo(vr) ? driving.Copy() : null, seatPanel, seatPanelWheel,
             choices.PadRumble, video, choices.PadEngine, choices.PadBraking,
             choices.DiagnosticLogging && choices.TraceRFactor, choices.DiagnosticLogging && choices.CrashDump, choices.DiagnosticLogging && choices.FileOpenLog,
-            raceKeys is { Count: > 0 } ? new Dictionary<string, string>(raceKeys) : null, Filter: filter);
+            raceKeys is { Count: > 0 } ? new Dictionary<string, string>(raceKeys) : null, Filter: filter, Lobby: lobby);
     }
 
     // A car or track named on the command line: its player-file path, or just its file name.
