@@ -39,8 +39,13 @@ renewal. Never log tokens, signatures, host keys or personal addresses.
 
 Browsing returns room details and an opaque ID. Only a separate signed
 `GET /v1/rooms/{id}` returns the current address and port, subject to tighter
-limits. Waiting lobbies cannot be resolved. The launcher requests the endpoint
-on Join or after the driver confirms a download. If the driver and host share
+limits. This game lookup rejects waiting lobbies. A separate signed
+`GET /v1/rooms/{id}/lobby` uses the same limits and resolves only waiting
+hosts advertising a TLS certificate fingerprint. The launcher asks for the
+endpoint on Join lobby, Join or after the driver confirms a download.
+Names, messages, ready signals and remote query reports go directly to the host
+on the pinned TLS socket, one TCP port above the game port. The Worker receives
+only counts. It has no chat storage, outbound probe or relay. If the driver and host share
 a public IPv4 address, the response also includes the host's LAN discovery ID.
 The list omits the address, port and LAN ID. For shared events the list includes
 the ZIP size, SHA-256 and TLS certificate fingerprint. Content goes directly

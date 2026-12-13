@@ -45,6 +45,7 @@ internal static class ModernTests
         var online = window.FindForTest<Tick>("InternetHost")!;
         var publish = window.FindForTest<Tick>("PublishRoom")!;
         var alias = window.FindForTest<System.Windows.Controls.TextBox>("MultiplayerPlayerName")!;
+        check(window.FindForTest<Tick>("NetworkDiagnostics") is {Checked:false},"Multiplayer diagnostics start off");
         check(alias.MaxLength == Multiplayer.NameLimit && Multiplayer.ValidName(alias.Text) &&
             window.FindForTest<TextButton>("LobbyDrive")!.Text == "Choose car and track…",
             "Multiplayer shows the player name and explains the Quick drive shortcut");
@@ -96,6 +97,32 @@ internal static class ModernTests
             var selector = window.FindForTest<ComboBox>("MultiplayerEngine")!;
             var rooms = window.FindForTest<SortableList>("LanRooms")!;
             var item = new LanRoom(Guid.NewGuid(),"D3D9/1.255","Test room",34397,"SERIES","TRACK","5 laps",12,false,true);
+            var board = new LobbyBoard("Host",8);
+            using var chat = new EventTransfer(null,0,"",false,System.Net.IPAddress.Loopback,board);
+            var waiting = item with {Id=Guid.NewGuid(),Started=false,LobbyCertificate=chat.Pin,Port=chat.Port-1};
+            rooms.Fill([ListRow.Of(new LanEntry(waiting,System.Net.IPAddress.Loopback,4),("LAN",null))]);
+            rooms.SelectedIndex = 0;
+            var enter = window.FindForTest<TextButton>("JoinLobby")!;
+            var roster = window.FindForTest<System.Windows.Controls.TextBox>("LobbyPlayers")!;
+            var message = window.FindForTest<System.Windows.Controls.TextBox>("LobbyMessage")!;
+            var history = window.FindForTest<System.Windows.Controls.TextBox>("LobbyHistory")!;
+            enter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump(()=>roster.Text.Contains("Racer42"),3000);
+            check(enter.Text=="Leave lobby" && roster.Text.Contains("Host") && roster.Text.Contains("Racer42"),
+                "Joining a waiting server displays the host and driver");
+            message.Text = "Ready for practice!";
+            window.FindForTest<TextButton>("LobbySend")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump(()=>history.Text.Contains("Ready for practice!"),3000);
+            check(history.Text.Contains("Ready for practice!"),"The launcher sends and displays chat before the game starts");
+            Render(window,Path.Combine(shots,"Lobby.png"));
+            var signal = window.FindForTest<TextBlock>("LobbySignal")!;
+            check(signal.Text.Contains("Waiting") && message.IsEnabled,"Lobby waits before server startup");
+            board.HostView(true);
+            Pump(()=>signal.Text.Contains("Server open"),4000);
+            check(signal.Text.Contains("Server open") && !message.IsEnabled,"Server launch closes chat and changes the starting lights");
+            rooms.SelectedIndex = -1;
+            check(roster.Text=="" && history.Text=="","Leaving clears the private lobby history");
+            selector.SelectedIndex=1;
             rooms.Fill([ListRow.Of(new LanEntry(item,System.Net.IPAddress.Loopback,4),("LAN",null)),
                 ListRow.Of(new LanEntry(item with { Engine = "Vulkan/22/" + new string('a',64), Port = 0 },null,0),("Internet",null))]);
             rooms.SelectedIndex = 0;
@@ -347,6 +374,29 @@ internal static class ModernTests
             var track = window.FindForTest<ComboBox>("Track")!;
             check(launch.IsEnabled && mod.Items.Count == content.Mods.Count() && car.Items.Count > 0 && track.Items.Count > 0,
                 "with an install Quick drive fills in and Launch VR is enabled");
+            if (content.FindMod("ANY_DEV_ONLY.rfm") is { } eventSeries &&
+                eventSeries.Cars.FirstOrDefault(c=>c.FileName.Equals("Kodi_60.veh",StringComparison.OrdinalIgnoreCase)) is { } kodi &&
+                eventSeries.Tracks.FirstOrDefault() is { } eventTrack)
+            {
+                window.ShowPage("Multiplayer");
+                var server = new LanRoom(Guid.NewGuid(),"D3D9/1.255","Weekend",34397,"ANY_DEV_ONLY",
+                    LanRoom.ContentId(eventTrack.ScnPath),"Race",12,false,true,CarFilter:"|RC2");
+                var rooms = window.FindForTest<SortableList>("LanRooms")!;
+                rooms.Fill([ListRow.Of(new LanEntry(server,System.Net.IPAddress.Loopback,2),("LAN",null))]);
+                rooms.SelectedIndex = 0;
+                var eligibleCars = window.FindForTest<ComboBox>("AssignedCar")!;
+                check(eligibleCars.SelectedItem is OpenItem && eligibleCars.Items.OfType<OpenItem>().Any(c=>c.Id==kodi.Path) &&
+                    eligibleCars.Items.OfType<OpenItem>().All(c=>RfFilter.Words(c.Classes).Contains("RC2")),
+                    "Restricted server automatically selects an eligible installed car and lists only RC2");
+                var lobby = new Multiplayer("127.0.0.1",34397,"",12,0,0,0,0,new(),CarFilter:"|RC2",
+                    Assigned:new(eventSeries.FileName,kodi.Path,eventTrack.ScnPath));
+                var plan = LaunchPlan.Network(lobby,game,"Player",false,content,DriveContent.QuickDrive,null,null,new(),[],new());
+                check(plan.QuickRfm == null && plan.Selection["Vehicle File"].EndsWith("KODI_60.VEH") &&
+                    plan.Selection["Game Description"]==eventSeries.FileName && plan.CareerVehicle==plan.Selection["Vehicle File"],
+                    "32-bit guest stages the server series and assigned car even without a Quick drive selection");
+                rooms.SelectedIndex = -1;
+                window.ShowPage("Drive");
+            }
             check(window.FindForTest<ListView>("ModList")?.Items.Count == content.ModRows.Count(), "the Mods page lists the install's mods");
             Ui.SelectValue(window.FindForTest<ComboBox>("DesktopFilter")!, "natural");
             Ui.SelectValue(window.FindForTest<ComboBox>("VrFilter")!, "vivid");

@@ -442,7 +442,8 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
             else
             {
                 Arg("RF1VRAddress", lobby.Endpoint);
-                if (lobby.JoinWithCar && drive.Car.Length > 0) Arg("RF1VRJoinCar", drive.Car);
+                if (lobby.Assigned != null) Arg("RF1VRJoinCar",lobby.Assigned.Car);
+                else if (lobby.JoinWithCar && drive.Car.Length > 0) Arg("RF1VRJoinCar", drive.Car);
             }
         }
         if (integrated) Arg("RF1VRSession", lobby != null ? (lobby.Host ? "host" : "join") : catalog ? "catalog" : replay != null ? "replay" : drive.Mode);
@@ -744,7 +745,7 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         if (lobby != null)
         {
             lobby.Validate(password);
-            Multiplayer.OpenIdentity(Engine,lobby.Host && lobby.CarFilter != null);
+            Multiplayer.OpenIdentity(Engine,lobby.CarFilter != null);
             if (lobby.Round is { } round) drive = drive with { Series = round.Series, Car = round.Car, Track = round.Track, TrackMount = round.Mount };
             drive = lobby.Host ? drive with { Mode = "race", Rules = lobby.Rules, Laps = lobby.Rules.Laps!.Value,
                 Opponents = lobby.Rules.Opponents!.Value, Minutes = lobby.Rules.StartTime!.Value, Weather = lobby.Weather, Scale = lobby.Scale }
@@ -827,6 +828,7 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
             await process.WaitForExitAsync();
         }
         finally { session?.Invoke(null); }
+        MultiplayerLog.Write(lobby?.Diagnostics == true,$"64-bit game stopped code={process.ExitCode}");
         if (!catalog && integrated && File.Exists(result) && File.ReadAllText(result) is { } error && error.StartsWith("Error:"))
             throw new IOException(lobby != null && Engine.Equals(Bundled, StringComparison.OrdinalIgnoreCase) &&
                 error.Contains("Incompatible game versions", StringComparison.OrdinalIgnoreCase)

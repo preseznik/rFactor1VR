@@ -83,7 +83,7 @@ internal static class MultiplayerTests
             "Host class support keeps the stock multiplayer identity");
         var forward = Modern.MultiplayerPage.ForwardingHint(35492,true);
         check(forward.Contains("UDP 35492") && forward.Contains("UDP 35392") && forward.Contains("forward TCP 35493") &&
-            !Modern.MultiplayerPage.ForwardingHint(35492,false).Contains("forward TCP") && forward.Contains("LAN only"),
+            Modern.MultiplayerPage.ForwardingHint(35492,false).Contains("lobby chat, forward TCP 35493") && forward.Contains("LAN only"),
             "Forwarding instructions use the selected game, query and optional download ports");
         var open = new OpenRFactor(game, engine);
         var drive = new OpenDrive("race", "Driver", "series.rfm", "car.veh", "layout.gdb", Laps: 8, Opponents: 2, Rules: rules);
@@ -130,6 +130,11 @@ internal static class MultiplayerTests
         check((host with { CarFilter="|RC2|RC3" }).PlayerKeys()["MULTI Allowed Vehicles"]=="|RC2|RC3" &&
             new[] { "RC2","|","|RC2\nOther","|RC2|*","|RC2\\x" }.All(s=>Refused(()=>(host with {CarFilter=s}).Validate(""))),
             "Dedicated class restriction replaces stale filters and accepts only simple class names");
+        args = open.Plan(drive,true,rulesBuild:true,lobby:join with { CarFilter="|RC2",Assigned=new("series.rfm","cars/Kodi.veh","track") }).ArgumentList;
+        check(Value("RF1VRJoinCar")=="cars/Kodi.veh" && Value("RF1VRClasses")=="|RC2",
+            "A restricted Open-rFactor join always requests the selected eligible vehicle");
+        GridAndLogs(game,profile,join,check);
+        Task.Run(() => Chat(data,check)).GetAwaiter().GetResult();
         Task.Run(() => Transfer(data,check)).GetAwaiter().GetResult();
         var day = host with { Practice=165, Qualify=0, TrackDay=true };
         day.Validate("");
@@ -139,6 +144,83 @@ internal static class MultiplayerTests
             "Track Day is practice only on both engines");
         Task.Run(() => DirectoryLoop(server.Host!,check)).GetAwaiter().GetResult();
         Coop(data,check);
+    }
+
+    private static void GridAndLogs(string game,string profile,Multiplayer join,Action<bool,string> check)
+    {
+        var path = Path.Combine(profile,"series.cch");
+        var before = Encoding.ASCII.GetBytes("[CAREER]\r\nMultiPlayerFilter=\"|OLD\"\r\nSinglePlayerVehicle=\"old.veh\"\r\n\r\n\r\n");
+        var vehicle = Path.Combine(game,"cars","team","test.veh");
+        Directory.CreateDirectory(Path.GetDirectoryName(vehicle)!);
+        File.WriteAllText(vehicle,"Classes=\"RC2 Base\"\r\nAIUpgradeClass=RC2\r\nUpgrades=kit.ini // package");
+        File.WriteAllText(Path.Combine(game,"cars","kit.ini"),
+            "UpgradeClass=RC3 { AIList { Wing=0 } }\nUpgradeClass=RC2 { AIList { Wing=1\nFront End=2 } }");
+        var levels = ClassicGrid.Package(game,vehicle,"|RC2",new());
+        check(levels=="Wing=1,3,0\r\nFront End=2,5,0" && ClassicGrid.Package(game,vehicle,"|RC3",new())==null,
+            "Configure the advertised upgrade class, not the base car or another category");
+        var staged = ClassicGrid.Compose(before,"test.veh","|RC2",new() { ["test.veh"]=levels! });
+        var text = Encoding.ASCII.GetString(staged);
+        check(text.Contains("MultiPlayerFilter=\"|RC2\"") && text.Contains("UpgradeList:\r\nWing=1") &&
+            !text.Contains("\r\n\r\n\r\n[VEHICLE]"), "Class package survives the stock career end marker");
+        var more = ClassicGrid.Compose(staged,"test.veh","|RC2",new() { ["TEST.veh"]="Wing=2,5,0" });
+        check(Encoding.ASCII.GetString(more).Split("[VEHICLE]").Length==2 && !Encoding.ASCII.GetString(more).Contains("Wing=1"),
+            "Reuse an existing car without duplicate upgrade records");
+        var request = new SessionRequest(game,"Driver",false,new() { ["Vehicle File"]="test.veh" },
+            Lobby:join with {CarFilter="|RC2"});
+        var keys = GameSession.PlayerKeyPlan(request);
+        check(keys.Persistent.Count==0 && keys.Journaled.Contains(("MULTI Allowed Vehicles","|RC2")) &&
+            keys.Journaled.Contains(("CURNT Allowed Vehicles","|RC2")), "Both 32-bit client filters are temporary");
+        var journal = new SessionJournal(SessionJournal.CurrentVersion,game,DateTime.UtcNow,false,"Driver",SessionJournal.Staging,0,null,[],[],
+            Career:new(Path.GetRelativePath(game,path),before,SafeFiles.Sha256(staged)));
+        File.WriteAllBytes(path,staged);
+        journal.Save();
+        SessionJournal.Load(game)!.Restore();
+        check(File.ReadAllBytes(path).SequenceEqual(before),"Recover the original career byte for byte after an interrupted join");
+        SessionJournal.Delete(game);
+        File.WriteAllText(Path.Combine(profile,"match.xml"),"<Chat et=\"2\">You have been booted: Configured Vehicle Class Does Not Pass Filter</Chat>\n<Chat et=\"2\">Connection lost</Chat>");
+        check(MultiplayerLog.Result(profile,DateTime.MinValue)?.Contains("configured car class")==true &&
+            MultiplayerLog.Result(profile,DateTime.UtcNow.AddMinutes(1))==null,"Show the class rejection before generic connection loss and ignore old races");
+        MultiplayerLog.Write(join.Diagnostics,"off");
+        check(!File.Exists(MultiplayerLog.FilePath),"Multiplayer diagnostics are off by default");
+        MultiplayerLog.Write(true,"test query");
+        check(File.ReadAllText(MultiplayerLog.FilePath).Contains("test query"),"Opt-in multiplayer diagnostics");
+    }
+
+    private static async Task Chat(string data,Action<bool,string> check)
+    {
+        var board = new LobbyBoard("Host",2);
+        using var service = new EventTransfer(null,0,"Pass",false,IPAddress.Loopback,board);
+        var poll = new LobbyPoll(Guid.NewGuid(),"Driver",true,"Ready?",Guid.NewGuid());
+        Task<LobbyView> Send(LobbyPoll p, string password="Pass") =>
+            EventTransfer.Chat(service.Pin,IPAddress.Loopback,service.Port,password,p,CancellationToken.None);
+        try { await Send(poll,"bad"); check(false,"Wrong lobby password"); }
+        catch (IOException) { check(board.Ready==0,"Wrong lobby password reveals no roster or chat"); }
+        var first = await Send(poll);
+        check(first is { Started:false,Players.Length:2,Messages.Length:1 } && board.Ready==1 &&
+            (await Send(poll)).Messages.Length==1, "Pinned lobby join, ready roster, red light and duplicate suppression");
+        var blocked = await Send(poll with {Name="Other",Member=Guid.NewGuid()});
+        check(blocked.Error!=null && blocked.Players.Length==0 && blocked.Messages.Length==0,"Lobby capacity enforced");
+        check((await Send(poll with {Text="line\nbreak"})).Error!=null && (await Send(poll with {Text=new string('x',161)})).Error!=null,
+            "Reject multiline and oversized chat");
+        board.HostView(false,"Hello");
+        var zip = Path.Combine(data,"chat-pack.zip");
+        File.WriteAllText(zip,"event");
+        service.Attach(zip,"Pass");
+        var view = await Send(poll);
+        check(view.Messages.Length==2 && view.Messages.Last().Contains("Hello") && service.Offer!=null,
+            "Lobby stays active on the same socket while the event pack is prepared");
+        board.HostView(true);
+        var green = await Send(poll with {Text="too late",Message=Guid.NewGuid(),QueryReply=true});
+        check(green.Started && green.Messages.Length==2 && board.Remote==null,"Green light closes chat and loopback cannot confirm Internet access");
+        await Send(poll with {Leave=true});
+        check(board.Ready==0,"Leave drops connected player");
+        var remote = IPAddress.Parse("192.0.2.1");
+        var now = Environment.TickCount64;
+        board.HostView(false);
+        board.Apply(poll,remote,now);
+        board.HostView(true);
+        board.Apply(poll with {QueryReply=true},remote,now);
+        check(board.Remote==true && board.Apply(poll,remote,now+13000).Error!=null,"Outside member reports a query and abandoned membership expires");
     }
 
     private static async Task Transfer(string data, Action<bool,string> check)
@@ -181,9 +263,9 @@ internal static class MultiplayerTests
         using var service = new EventTransfer(zip,0,"Race123",false,IPAddress.Loopback);
         var room = new LanRoom(Guid.NewGuid(),"D3D9/1.255","Test",34397,"TEST","MILLS_LONG","Practice",8,true,true,
             CarFilter:"|RC2", Offer:service.Offer);
-        check(room.Valid && !(room with {Started=false}).Valid && !(room with { Offer=service.Offer with {Bytes=-1}}).Valid,
+        check(room.Valid && !(room with {Started=false}).Valid && !(room with { Offer=service.Offer! with {Bytes=-1}}).Valid,
             "Sharing needs a running server and a bounded offer");
-        async Task Get(string name, string password) => await EventTransfer.Receive(service.Offer,IPAddress.Loopback,service.Port,
+        async Task Get(string name, string password) => await EventTransfer.Receive(service.Offer!,IPAddress.Loopback,service.Port,
             password,Path.Combine(folder,name),default);
         try { await Get("bad.zip","Wrong"); check(false,"Refuse wrong sharing password"); }
         catch (IOException) { check(true,"Wrong sharing password rejected"); }
@@ -191,7 +273,7 @@ internal static class MultiplayerTests
             "Never install code from the server");
         await Get("download.zip","Race123");
         var received = Path.Combine(folder,"download.zip");
-        check(SafeFiles.Sha256(received)==service.Offer.Sha256,"Password-protected direct ZIP transfer and SHA-256");
+        check(SafeFiles.Sha256(received)==service.Offer!.Sha256,"Password-protected direct ZIP transfer and SHA-256");
         var client = Directory.CreateDirectory(Path.Combine(folder,"client")).FullName;
         File.WriteAllBytes(Path.Combine(client,"rFactor.exe"),[]);
         var plan = ModArchiveInstaller.Inspect(received,folder,EventPack.Limits);
@@ -334,7 +416,8 @@ internal static class MultiplayerTests
                 var room = JsonSerializer.Deserialize<LanRoom>(Calls[0].Data!)!;
                 json = path == "/v1/rooms" ? JsonSerializer.Serialize(new[] {room with {Port=0,Region="EU",EdgePing=17},room,
                     room with {Port=0,Started=false},room with {Port=0,Started=false,Connected=null,Ready=1}}) :
-                    path == "/v1/rooms/"+room.Id ? JsonSerializer.Serialize(new {Address,room.Port}) : "{}";
+                    path == "/v1/rooms/"+room.Id || path == "/v1/rooms/"+room.Id+"/lobby" ?
+                        JsonSerializer.Serialize(new {Address,room.Port}) : "{}";
             }
             return new(HttpStatusCode.OK) { Content = new StringContent(json) };
         }
@@ -359,6 +442,8 @@ internal static class MultiplayerTests
         handler.Expired = true;
         var target = await InternetRooms.Resolve(room.Id,CancellationToken.None,client);
         check(target.Endpoint == "192.0.2.1:"+room.Port && handler.Sessions == 2 && calls[2].Key == "", "Join transparently renews expired credentials");
+        check(await InternetRooms.Resolve(room.Id,CancellationToken.None,client,waiting:true)==target && calls[^1].Key=="",
+            "Explicit waiting-lobby resolution is signed without host credentials");
         foreach (var ip in new[] {"127.0.0.1","10.0.0.1","100.65.0.1","::1","224.1.1.1"})
         {
             handler.Address = ip;

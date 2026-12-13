@@ -116,6 +116,11 @@ internal static class GameSession
             if (request.QuickRfmName is not null || request.Lobby != null) journaled.Add((key, value));
             else persistent.Add((key, value));
         }
+        if (request.Lobby?.CarFilter is { } filter)
+        {
+            journaled.Add(("CURNT Allowed Vehicles",filter));
+            journaled.Add(("MULTI Allowed Vehicles",filter));
+        }
         foreach (var (key, value) in request.RaceKeys ?? []) persistent.Add((key, value));
         journaled.AddRange(SessionPlayerKeys(request));
         return (persistent, journaled);
@@ -322,6 +327,9 @@ internal static class GameSession
                 CheckVideoStartup(logFolder);
             }
             server?.Dispose();
+            var networkResult = request.Lobby == null ? null : MultiplayerLog.Result(ResultsArchive.GameFolder(game),journal.StartedUtc);
+            MultiplayerLog.Write(request.Lobby?.Diagnostics == true,$"32-bit game stopped code={process.ExitCode}. {networkResult}");
+            if (networkResult != null) Note(networkResult);
             if (request.TraceGame && !privateRoom) CopyGameTrace(game, logFolder, journal.StartedUtc, Note);
             panelWheel?.Dispose();
             filterSaves?.Dispose();
@@ -340,7 +348,8 @@ internal static class GameSession
             }
             var neural = request.ProxyEnvironment?.ContainsKey("RF1VR_NEURAL") == true ? NeuralRendering.SessionWarning(logFolder) : "";
             Report(game, SessionStatus.Finished, (kept.Count == 0 ? "Session ended; the original files are back." :
-                "Session ended. " + string.Join(" ", kept)) + lapTimes + saved + videoFallback + crashed + neural, 0, logFolder);
+                "Session ended. " + string.Join(" ", kept)) + lapTimes + saved + videoFallback + crashed + neural +
+                (networkResult == null ? "" : " " + networkResult), 0, logFolder);
             return 0;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException or ArgumentException)
@@ -574,8 +583,8 @@ internal static class GameSession
 
         var (persistent, journaled) = PlayerKeyPlan(request);
         request.Lobby?.StageClassic(journal);
-        // A guest has no staged car. The native team picker can still replace the offline vehicle.
-        if (request.Lobby is { Host: false } && player.Get("Vehicle File") is { } offlineCar)
+        // A direct-IP guest has no staged car. The native picker may replace the offline vehicle.
+        if (request.Lobby is { Host: false } && !request.Selection.ContainsKey("Vehicle File") && player.Get("Vehicle File") is { } offlineCar)
             journal.Keys.Add(new JournalKey(playerRelative, "Vehicle File", offlineCar, offlineCar));
         foreach (var (key, value) in journaled)
         {
@@ -590,7 +599,7 @@ internal static class GameSession
         note($"Player file: {string.Join(", ", persistent.Concat(journaled).Select(p => $"{p.Key}=\"{p.Value}\""))}.");
 
         // The mod's career file remembers the player's car too; the game creates it on first use.
-        if (request.CareerFile is { } careerRelative && request.CareerVehicle is { } vehicle)
+        if (!ClassicGrid.Stage(request,ref journal,note) && request.CareerFile is { } careerRelative && request.CareerVehicle is { } vehicle)
         {
             var career = SessionJournal.CheckRelative(game, careerRelative);
             if (File.Exists(career))
@@ -598,6 +607,12 @@ internal static class GameSession
                 var file = GameTextFile.Load(career);
                 var updatedFilter = request.QuickRfmName == QuickDriveRfm.FileName && request.QuickRfm is { } quick &&
                     QuickDriveRfm.UpdateOpponentFilter(file, quick);
+                if (request.Lobby?.CarFilter is { } classes && file.Get("MultiPlayerFilter") is { } originalFilter)
+                {
+                    journal.Keys.Add(new JournalKey(careerRelative,"MultiPlayerFilter",originalFilter,classes));
+                    journal.Save();
+                    updatedFilter = file.Set("MultiPlayerFilter",classes);
+                }
                 if (request.Lobby != null && file.Get("SinglePlayerVehicle") is { } previous)
                 {
                     journal.Keys.Add(new JournalKey(careerRelative, "SinglePlayerVehicle", previous, vehicle));
@@ -608,7 +623,7 @@ internal static class GameSession
                 {
                     SafeFiles.WriteAtomically(career, file.ToBytes());
                     if (updatedVehicle) note($"{careerRelative}: SinglePlayerVehicle=\"{vehicle}\".");
-                    if (updatedFilter) note($"Quick Drive opponents: {file.Get("SinglePlayerFilter")}.");
+                    if (updatedFilter && request.Lobby == null) note($"Quick Drive opponents: {file.Get("SinglePlayerFilter")}.");
                 }
             }
         }

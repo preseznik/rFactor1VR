@@ -13,6 +13,36 @@ internal sealed partial class MultiplayerPage
     private readonly TextBox allowed = new TextBox { IsReadOnly=true, Height=96, VerticalScrollBarVisibility=ScrollBarVisibility.Auto }.Named("AllowedCars");
     private readonly HashSet<string> extras = new(StringComparer.OrdinalIgnoreCase);
     private string? gridKey;
+    private readonly ComboBox joinCar = Ui.Combo("AssignedCar");
+    private readonly PageStack assignment = new();
+
+    private void OfferCars(LanEntry? entry)
+    {
+        var restricted = entry?.Room.CarFilter != null;
+        Ui.Shown(assignment,restricted);
+        Ui.Shown(joinWithCar,OpenSelected && !restricted);
+        if (entry?.Room is not { CarFilter: { } classes } room) { joinCar.ItemsSource = null; return; }
+        var selected = (joinCar.SelectedItem as OpenItem)?.Id;
+        var preferred = OpenSelected ? Selection.Car : catalog()?.FindCar(Selection.Car ?? "")?.Path;
+        var cars = Eligible(room.Series+".rfm",classes).OrderBy(c=>c.ToString(),StringComparer.OrdinalIgnoreCase).ToArray();
+        joinCar.ItemsSource = cars;
+        joinCar.SelectedItem = cars.FirstOrDefault(c=>c.Id == selected) ??
+            cars.FirstOrDefault(c=>c.Id.Equals(preferred,StringComparison.OrdinalIgnoreCase)) ?? cars.FirstOrDefault();
+    }
+
+    private NetworkCar Assignment(LanRoom room)
+    {
+        var series = room.Series+".rfm";
+        if (joinCar.SelectedItem is not OpenItem car || !Eligible(series,room.CarFilter!).Any(c=>c.Id==car.Id))
+            throw new IOException("No eligible car selected. Install the event content before joining.");
+        if (openPages is { } open && open.LobbySeries(series) is { } group &&
+            group.Tracks.FirstOrDefault(t=>LanRoom.ContentId(t.Id)==room.Track) is { } layout)
+            return new(group.Item.Id,car.Id,layout.Id);
+        if (!OpenSelected && catalog()?.FindMod(series) is { } mod &&
+            mod.Tracks.FirstOrDefault(t=>LanRoom.ContentId(t.ScnPath)==room.Track) is { } track)
+            return new(mod.FileName,car.Id,track.ScnPath);
+        throw new IOException("The event layout is no longer installed.");
+    }
 
     private string Filter(string primary) => "|" + primary + (mixed.Checked ?
         string.Concat(extras.Order(StringComparer.OrdinalIgnoreCase).Select(c => "|" + c)) : "");

@@ -19,6 +19,10 @@ function advert(r) {
       !["Weekend","Track day","Co-op"].includes(Mode)) return null;
   const room = { Id, Engine, Name, Port, Series, Track, Weekend, Seats, Connected, Locked, Mode, Weather, Started:r.Started };
   if (!r.Started) room.Ready = r.Ready;
+  if (r.LobbyCertificate != null) {
+    if (typeof r.LobbyCertificate !== "string" || !/^[A-F0-9]{64}$/.test(r.LobbyCertificate)) return null;
+    room.LobbyCertificate = r.LobbyCertificate;
+  }
   if (r.CarFilter != null) {
     if (typeof r.CarFilter !== "string" || r.CarFilter.length > 120 ||
         !/^(?:\|[a-zA-Z0-9_.-]{1,48})+$/.test(r.CarFilter)) return null;
@@ -37,7 +41,7 @@ export default {
   async fetch(request, env) {
     const { pathname, search, protocol } = new URL(request.url);
     const method = request.method;
-    const join = pathname.match(/^\/v1\/rooms\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/);
+    const join = pathname.match(/^\/v1\/rooms\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(\/lobby)?$/);
     if (protocol !== "https:" || search || !(join ? method === "GET" :
         pathname === "/v1/session" ? method === "POST" :
         pathname === "/v1/rooms" && ["GET","PUT","DELETE"].includes(method)))
@@ -51,9 +55,13 @@ export default {
     const result = await authorize(request,env,ip,pathname,body,now);
     if (result) return result;
     if (join) {
+      // The same join limits apply. Only hosts offering a pinned chat socket
+      // can be resolved before launch. The Worker never opens a connection.
+      const condition = join[2] ? "json_extract(advert,'$.Started')=0 AND json_extract(advert,'$.LobbyCertificate') IS NOT NULL" :
+        "json_extract(advert,'$.Started')=1";
       const row = await env.DB.prepare(
         "SELECT ip,port,json_extract(advert,'$.LanId') AS lanId FROM rooms " +
-        "WHERE json_extract(advert,'$.Id')=? AND expires>? AND json_extract(advert,'$.Started')=1")
+        "WHERE json_extract(advert,'$.Id')=? AND expires>? AND " + condition)
         .bind(join[1],now).first();
       if (!row) return reply(404,{error:"Server unavailable"});
       const target = {Address:row.ip,Port:row.port};

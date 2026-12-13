@@ -491,14 +491,16 @@ same player name for every round of a co-op championship.
 2. Choose **Host** on Multiplayer. Set the server name, driver slots, optional password,
    event, AI, time, weather and race rules. Practice and qualifying can each be turned off.
    Turning both off leaves a two-minute warm-up so drivers can take their grid slots.
-3. Optionally choose **Open lobby** and stay on the page. LAN drivers can use
-   **Browse and join → Refresh LAN**, select the lobby and click **Ready**.
-   The count includes the host. With **Internet** enabled, the launcher also lists
-   the waiting lobby online. Select it to watch for the start. Only LAN drivers can signal readiness.
-4. The host clicks **Host** or **Host in VR**. Once the server opens, guests enter
-   any required password and click **Join** or **Join in VR**. Pick a car in the game.
+3. Optionally choose **Open lobby** and stay on the page. Drivers select the event in
+   **Refresh LAN** or **Refresh Internet**, enter the server password if needed and
+   click **Join lobby**. The five red lights mean the host is still preparing the race.
+   The lobby shows connected players and the last 24 messages. Click **Ready** once
+   you have the content. The ready count includes the host. Selecting a listing alone
+   does not send your name or enter chat.
+4. The host clicks **Host** or **Host in VR**. Once the server opens,
+   the lights turn green. Check **Your car**, then click **Join** or **Join in VR**.
    On original rFactor, guests can join even while the host is still choosing a car.
-   Open-rFactor can also try your Quick drive car if it is available.
+   Direct IP and older listings without class details use the native car picker.
 
 Hosting directly also advertises on the LAN. For a direct connection enter the host's
 IPv4 address and game port, for example `192.168.1.20:34397`. Saved favourites
@@ -511,7 +513,13 @@ compatibility checks.
 
 The host's Quick drive car sets the default class. Check **Allowed cars** to see
 which vehicles the installed series assigns to that class. Turn on **Mixed classes**
-to add more. Co-op uses the round's car class. On a launcher-hosted Open-rFactor
+to add more. Co-op uses the round's car class. For a restricted listing the launcher
+selects your Quick drive car if eligible, otherwise the first available car in the
+allowed classes. You can change it within that list. Original rFactor may still ask
+you to confirm **Load Circuit**. For vehicles such as the Kodi, the launcher applies
+the mod's matching upgrade package for the session and restores the offline career
+afterwards. Changing upgrades manually can take the vehicle out of class.
+On a launcher-hosted Open-rFactor
 server, the host checks each driver's vehicle. The updated launcher also filters
 the 64-bit team picker when joining a listed event. Stock 0.8.1 clients can still
 join by IP with the right content. Their native picker may show other classes.
@@ -521,7 +529,7 @@ Choosing one of those cars causes the host to refuse entry.
 On Host, the launcher asks before building a temporary ZIP for the selected series,
 layout and eligible cars. Share only files you have permission to redistribute.
 The host must keep the launcher running. Downloads use TCP one above the game
-port (34398 by default). Allow this port only when sharing. Password-protected
+port (34398 by default). Lobby chat uses the same port. Password-protected
 events require the same password for downloads.
 
 Select a running server and click **Download event content** to request its ZIP directly.
@@ -550,8 +558,8 @@ Tick **Internet** next to **Host** or **List this host on the Internet** below
 the game port. Both control the same setting for the current session.
 Other players can see your engine, room name, event details, series, track,
 password requirement, human driver count, approximate region and ping to
-Cloudflare. The list omits the host address and port. Joining or requesting an
-offered download resolves a running server's address. When the host and guest
+Cloudflare. The list omits the host address and port. Entering a chat lobby, joining
+a race or requesting an offered download resolves the host address. When the host and guest
 share a public IP, the launcher tries to match that server on the LAN first.
 Leave listing off if you only want to share your address with invited friends.
 
@@ -567,6 +575,20 @@ is also listed online. If the host's network blocks incoming connections, a list
 server can still be unreachable. Refresh the list before joining. Search by room,
 series or layout and filter by engine, event, weather, password or installed
 content. Click a column heading to sort.
+
+For Internet lobby chat or event downloads, also forward TCP 34398 (game port plus one).
+Chat goes directly to the host over TLS. The host checks the server password for locked
+lobbies. The launcher keeps chat in memory and closes it when the game server opens.
+The host automatically checks the local query port. An Internet lobby participant
+on another network also queries that same host when the lights turn green and reports
+whether the query got a reply. This is a driver report. It cannot guarantee that the
+game port is reachable or that a driver will pass the game's content checks.
+
+For troubleshooting, turn on **Multiplayer diagnostics** on both PCs before connecting.
+It starts off. **Open log folder** opens the folder containing `multiplayer.log`.
+The log records UTC times, engine, classes, ports, query results and session events.
+It omits player names, IP addresses, passwords and chat. The game's own logs and
+race results can contain personal details. Review them before sharing.
 
 - **Slots** shows connected human drivers and capacity. For example, **1/12**
   means one driver and eleven free places. AI cars are excluded. Before a LAN
@@ -812,7 +834,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.24` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.25` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

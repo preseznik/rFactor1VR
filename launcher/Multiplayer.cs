@@ -10,7 +10,7 @@ namespace RFactor1VR;
 // The password travels separately in the child process environment. Never serialize it in the request or favourites.
 internal sealed record Multiplayer(string Address, int Port, string Room, int Players, int Practice, int Qualify,
     int Weather, int Scale, RaceSettings Rules, bool JoinWithCar = false, bool TrackDay = false, CoopRound? Round = null,
-    string PlayerName = "Player", string? CarFilter = null)
+    string PlayerName = "Player", string? CarFilter = null, NetworkCar? Assigned = null, bool Diagnostics = false)
 {
     internal const int NameLimit = 16;
     internal const string NameHint = "Use 1–16 letters (A–Z, a–z) or digits (0–9).";
@@ -145,3 +145,6 @@ internal sealed record Multiplayer(string Address, int Port, string Room, int Pl
         throw new IOException("Multiplayer needs the updated rFactor 1 VR build of rfpc.exe. Choose it on Quick drive.");
     }
 }
+
+// Only local catalog values may reach the game. Never use a remote path as a launch argument.
+internal sealed record NetworkCar(string Series, string Car, string Track);

@@ -1,0 +1,229 @@
+namespace RFactor1VR.Modern;
+
+using System.Net;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+internal sealed partial class MultiplayerPage
+{
+    private readonly PageStack waitingPanel = new();
+    private readonly PageStack chatPanel = new();
+    private readonly TextBlock lightsText = Ui.TextLabel("").Named("LobbySignal"), chatInfo = Ui.Hint(""), networkInfo = Ui.Hint("");
+    private readonly TextButton enter = Ui.Button("Join lobby","JoinLobby"), send = Ui.Button("Send","LobbySend");
+    private readonly TextBox roster = ChatArea("LobbyPlayers"), history = ChatArea("LobbyHistory");
+    private readonly TextBox message = new TextBox { MaxLength=160, MinHeight=32 }.Named("LobbyMessage");
+    private readonly List<Ellipse> lights = [];
+    private LobbyBoard? board;
+    private CancellationTokenSource? chatting;
+    private bool inChat, live;
+    private LobbyPoll? outgoing;
+    private static TextBox ChatArea(string name) => new TextBox {
+        Height=105, IsReadOnly=true, TextWrapping=TextWrapping.Wrap, VerticalContentAlignment=VerticalAlignment.Top,
+        VerticalScrollBarVisibility=ScrollBarVisibility.Auto
+    }.Named(name);
+
+    private void BuildWaitingPanel()
+    {
+        multiplayerPanel.Add(waitingPanel);
+        var body = new PageStack();
+        waitingPanel.Add(Ui.Card(body));
+        var row = Ui.Row();
+        for (int i=0; i<5; ++i)
+        {
+            var lamp = new Ellipse { Width=20, Height=20, Margin=new Thickness(0,0,6,0) };
+            lights.Add(lamp);
+            row.Children.Add(lamp);
+        }
+        lightsText.FontWeight = FontWeights.SemiBold;
+        lightsText.VerticalAlignment = VerticalAlignment.Center;
+        lightsText.Margin = new Thickness(10,0,16,0);
+        row.Children.Add(lightsText);
+        row.Children.Add(enter);
+        readyButton.Margin = new Thickness(8,0,0,0);
+        row.Children.Add(readyButton);
+        body.Add(row);
+        var conversation = new PageStack();
+        conversation.Add(Ui.TextLabel("Lobby chat"));
+        conversation.Add(history);
+        var people = new PageStack();
+        people.Add(Ui.TextLabel("Connected players"));
+        people.Add(roster);
+        var panels = new Columns(conversation,people,620,.68,16);
+        body.Add(chatPanel);
+        chatPanel.Add(panels);
+        var input = new DockPanel { Margin=new Thickness(0,6,0,0) };
+        DockPanel.SetDock(send,Dock.Right);
+        send.Margin = new Thickness(8,0,0,0);
+        input.Children.Add(send);
+        input.Children.Add(message);
+        chatPanel.Add(input);
+        body.Add(chatInfo);
+        body.Add(networkInfo);
+        enter.Click += (_,_) => {
+            if (chatting != null) { LeaveChat(); if (chosenRoom != null) DisplayLobby(chosenRoom); }
+            else if (chosenRoom is { Room.Started:false, Room.LobbyCertificate:not null } entry) _ = JoinChat(entry);
+        };
+        send.Click += (_,_) => SendChat();
+        message.PreviewKeyDown += (_,e) => { if (e.Key == Key.Enter) { e.Handled=true; SendChat(); } };
+        Ui.Shown(waitingPanel,false);
+    }
+
+    private void FocusLobby() => waitingPanel.Dispatcher.InvokeAsync(() => {
+        if (Ui.IsShown(waitingPanel)) waitingPanel.BringIntoView();
+    }, System.Windows.Threading.DispatcherPriority.Loaded);
+
+    private void Signal(bool started)
+    {
+        live = started;
+        foreach (var light in lights) light.Fill = started ? Brushes.MediumSeaGreen : Brushes.Red;
+        lightsText.Text = started ? (hosting ? "Server open" : "Server open · Join to race") :
+            hosting && InSession ? "Starting server…" : "Waiting for the host";
+        Ui.Shown(enter,!hosting && !started && chosenRoom?.Room.LobbyCertificate != null);
+        Ui.Shown(readyButton,!hosting && !started && (inChat || chosenRoom is {Internet:false,Room.LobbyCertificate:null}));
+        Ui.Shown(chatPanel,!started && (board != null || inChat));
+        enter.Text = chatting == null ? "Join lobby" : "Leave lobby";
+        Ui.Shown(networkInfo,hosting && started);
+        send.IsEnabled = message.IsEnabled = !started && (board != null || inChat);
+    }
+
+    private void ShowChat(LobbyView view)
+    {
+        var lines = string.Join(Environment.NewLine,view.Messages);
+        if (history.Text != lines) { history.Text = lines; history.ScrollToEnd(); }
+        var names = string.Join(Environment.NewLine,view.Players);
+        if (roster.Text != names) roster.Text = names;
+    }
+
+    private void SendChat()
+    {
+        var text = message.Text.Trim();
+        if (!message.IsEnabled || !LobbyBoard.Plain(text,160)) return;
+        if (board != null) ShowChat(board.HostView(false,text));
+        else if (outgoing != null && outgoing.Text == "") outgoing = outgoing with {Text=text,Message=Guid.NewGuid()};
+        else return;
+        message.Clear();
+    }
+
+    private void LeaveChat()
+    {
+        chatting?.Cancel();
+        chatting = null;
+        inChat = readyForRoom = false;
+        outgoing = null;
+        message.Clear();
+        history.Clear();
+        roster.Clear();
+        chatInfo.Text = networkInfo.Text = "";
+        playerName.IsEnabled = roomPassword.IsEnabled = true;
+        readyButton.Text = "Ready";
+        readyButton.IsEnabled = false;
+        Ui.Shown(waitingPanel,false);
+    }
+
+    private void DisplayLobby(LanEntry entry)
+    {
+        if (entry.Native || entry.Room.Started && !Ui.IsShown(waitingPanel)) return;
+        Ui.Shown(waitingPanel,true);
+        Signal(entry.Room.Started);
+        if (chatting == null && !entry.Room.Started)
+            chatInfo.Text = entry.Room.LobbyCertificate == null ? "This host does not offer lobby chat." :
+                "Join the lobby to see drivers and chat. Your player name is visible to everyone in the lobby.";
+    }
+
+    private async Task JoinChat(LanEntry entry)
+    {
+        var room = entry.Room;
+        if (!Multiplayer.ValidName(playerName.Text)) { chatInfo.Text = Multiplayer.NameHint; return; }
+        var password = roomPassword.Password;
+        if (room.Locked && password.Length == 0) { chatInfo.Text = "Enter the server password first."; return; }
+        var poll = new LobbyPoll(Guid.NewGuid(),playerName.Text,false);
+        using var request = new CancellationTokenSource();
+        var token = request.Token;
+        chatting = request;
+        playerName.IsEnabled = roomPassword.IsEnabled = false;
+        chatInfo.Text = "Connecting to lobby…";
+        Trace(entry.Internet ? "Joining Internet lobby" : "Joining LAN lobby");
+        Signal(false);
+        var address = entry.Source;
+        var port = room.Port;
+        bool joined = false;
+        bool external = false;
+        try
+        {
+            if (entry.Internet)
+            {
+                var target = await InternetRooms.Resolve(room.Id,token,waiting:true);
+                var local = await LanLobby.FindHost(room,target,token);
+                address = local?.Source ?? IPAddress.Parse(target.Address);
+                external = target.LanId == null;
+                port = target.Port;
+            }
+            token.ThrowIfCancellationRequested();
+            outgoing = poll;
+            while (!token.IsCancellationRequested)
+            {
+                poll = outgoing! with {Ready=readyForRoom};
+                var view = await EventTransfer.Chat(room.LobbyCertificate!,address!,port+1,password,poll,token);
+                token.ThrowIfCancellationRequested();
+                if (view.Error != null) { chatInfo.Text = view.Error; break; }
+                if (!joined) Trace("Lobby TLS connected");
+                joined = inChat = true;
+                if (outgoing?.Message == poll.Message) outgoing = poll with {Text="",Message=Guid.Empty};
+                ShowChat(view);
+                if (view.Started || chosenRoom?.Room.Started == true)
+                {
+                    Signal(true);
+                    chatInfo.Text = "Server started. Chat has closed.";
+                    nextSearch = 0;
+                    if (entry.Internet && browsing == null) _ = RefreshInternet(waiting:true);
+                    if (external && view.Started)
+                    {
+                        // Only the pinned host the driver joined, using the directory port. No peer-supplied targets.
+                        var answer = await RoomOccupancy.Read(room with {Started=true,Port=port},address,token);
+                        token.ThrowIfCancellationRequested();
+                        await EventTransfer.Chat(room.LobbyCertificate!,address!,port+1,password,
+                            outgoing! with {QueryReply=answer.HasValue},token);
+                    }
+                    break;
+                }
+                readyButton.IsEnabled = true;
+                Signal(false);
+                chatInfo.Text = readyForRoom ? "Ready. Waiting for the host." : "Connected. Choose Ready when you have the event content.";
+                if (poll.Text != "") await Task.Delay(1050,token);
+                for (int i=0; i<20 && outgoing?.Text=="" && poll.Ready==readyForRoom; i++) await Task.Delay(100,token);
+            }
+        }
+        catch (Exception e) when (ContentError(e))
+        {
+            if (!token.IsCancellationRequested && !live)
+            {
+                Trace("Lobby failed: " + e.GetType().Name);
+                chatInfo.Text = port == 0 ? "Lobby lookup unavailable. Try refreshing the server list." :
+                    $"Lobby unavailable. Check your password and TCP {port+1}. You can still join the game once it starts.";
+            }
+        }
+        finally
+        {
+            if (chatting == request)
+            {
+                chatting = null;
+                inChat = readyForRoom = false;
+                outgoing = null;
+                playerName.IsEnabled = !InSession;
+                roomPassword.IsEnabled = true;
+                readyButton.IsEnabled = false;
+                readyButton.Text = "Ready";
+                Signal(live);
+                if (!live) { roster.Clear(); history.Clear(); }
+            }
+            if (joined && address != null)
+            {
+                try { await EventTransfer.Chat(room.LobbyCertificate!,address,port+1,password,poll with {Leave=true},CancellationToken.None); }
+                catch (Exception e) when (ContentError(e)) { } // Membership also expires without polls.
+            }
+        }
+    }
+}

@@ -12,6 +12,7 @@ internal sealed record JournalKey(string File, string Key, string Original, stri
 // A line a session added to a list file (UserData\KnownRFMs.ini), removed again afterwards.
 internal sealed record JournalLine(string File, string Line);
 internal sealed record JournalVideoConfig(byte[]? Original, string AppliedSha256);
+internal sealed record JournalCareer(string File, byte[]? Original, string AppliedSha256);
 
 // The record of everything a session changed, saved (atomically) before each change is made, so a
 // crash, a killed launcher or a power cut can always be undone: by the session itself when the game
@@ -31,7 +32,8 @@ internal sealed record SessionJournal(
     List<JournalFile> Files,
     List<JournalKey> Keys,
     List<JournalLine>? Lines = null,
-    JournalVideoConfig? VideoConfig = null)
+    JournalVideoConfig? VideoConfig = null,
+    JournalCareer? Career = null)
 {
     public const int CurrentVersion = 1;
     public const string Staging = "staging", Running = "running", Restoring = "restoring";
@@ -76,6 +78,27 @@ internal sealed record SessionJournal(
     public List<string> Restore(bool endingMultiplayer = false)
     {
         var kept = new List<string>();
+        if (Career is { } career)
+        {
+            var path = CheckRelative(Game,career.File);
+            if (!path.EndsWith(".cch",StringComparison.OrdinalIgnoreCase) || SafeFiles.CrossesReparsePoint(path,Game) ||
+                !SafeFiles.IsInside(path,CheckRelative(Game,Path.Combine("UserData",Profile))))
+                throw new IOException("Invalid temporary multiplayer career.");
+            // rFactor rewrites the career on exit. Keep a separate copy of the
+            // session changes, even when recovering after an interrupted race.
+            if (File.Exists(path) && SafeFiles.Sha256(path) != career.AppliedSha256)
+            {
+                var current = File.ReadAllBytes(path);
+                if (!current.AsSpan().SequenceEqual(career.Original))
+                {
+                    var backup = Path.Combine(Installations.DataFolder(Game),$"multiplayer-{StartedUtc:yyyyMMdd-HHmmss}.cch");
+                    SafeFiles.WriteAtomically(backup,current);
+                    if (!endingMultiplayer) kept.Add($"Saved the interrupted multiplayer career in {backup}.");
+                }
+            }
+            if (career.Original != null) SafeFiles.WriteAtomically(path,career.Original);
+            else if (File.Exists(path)) File.Delete(path);
+        }
         foreach (var group in Keys.GroupBy(k => k.File, StringComparer.OrdinalIgnoreCase))
         {
             var path = CheckRelative(Game, group.Key);
@@ -92,7 +115,8 @@ internal sealed record SessionJournal(
                 if (current is null) continue;
                 // Joining a room automatically writes its assigned car into both offline slots.
                 // Only undo that substitution at game exit. Later recovery still respects edits.
-                if (current == key.Applied || endingMultiplayer && key.Key is ("Vehicle File" or "SinglePlayerVehicle"))
+                if (current == key.Applied || endingMultiplayer && (key.Key is "Vehicle File" or "SinglePlayerVehicle" ||
+                    key.Key is "Scene File" or "AI Database File" && current.Equals(key.Applied,StringComparison.OrdinalIgnoreCase)))
                 {
                     if (key.Original != current) { file.Set(key.Key, key.Original); changed = true; }
                 }

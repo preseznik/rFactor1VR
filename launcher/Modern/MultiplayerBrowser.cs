@@ -53,7 +53,7 @@ internal sealed partial class MultiplayerPage
         ((GridViewColumnHeader)columns[^1].Header).ToolTip = EdgeTip + "\n" + LanTip;
         var online = Ui.Button("Refresh Internet", "SearchInternet");
         online.Click += async (_, _) => await RefreshInternet();
-        joinPanel.Add(Ui.Row(online, browse, readyButton));
+        joinPanel.Add(Ui.Row(online, browse));
         var filters = Ui.Row(engineFilter, modeFilter, accessFilter, weatherFilter);
         void Filter(ComboBox box, params string[] choices)
         {
@@ -134,7 +134,8 @@ internal sealed partial class MultiplayerPage
             var target = await InternetRooms.Resolve(entry.Room.Id,request.Token);
             var local = await LanLobby.FindHost(entry.Room,target,request.Token);
             var endpoint = local?.Address ?? target.Endpoint;
-            if (!entry.Room.Vulkan)
+            Trace(local != null ? "Internet join via LAN" : "Internet join via public address");
+            if (!entry.Room.Vulkan || entry.Room.Engine.StartsWith("Vulkan/24/",StringComparison.Ordinal))
             {
                 var server = entry.Room with { Port=target.Port };
                 var address = local?.Source ?? System.Net.IPAddress.Parse(target.Address);
@@ -143,6 +144,7 @@ internal sealed partial class MultiplayerPage
                     await RoomOccupancy.Read(server,address,token) == null)
                 {
                     if (token.IsCancellationRequested) return;
+                    Trace("Server query timed out twice");
                     string hint = target.LanId != null ?
                         "On the same network, try Refresh LAN or enter the host’s LAN IP and game port." :
                         "Ask the host to allow and forward both UDP ports.";
@@ -153,6 +155,7 @@ internal sealed partial class MultiplayerPage
                         return;
                     }
                 }
+                else Trace("Server query replied");
             }
             if (!request.IsCancellationRequested && chosenRoom == entry && !hosting && !InSession && downloading == null)
                 StartLobby(vr,endpoint);

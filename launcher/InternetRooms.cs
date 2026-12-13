@@ -46,9 +46,9 @@ internal sealed class InternetRooms
             .Select(r => new LanEntry(r,null,0)).ToArray();
     }
 
-    internal static async Task<Target> Resolve(Guid id, CancellationToken cancel, DirectorySession? client = null)
+    internal static async Task<Target> Resolve(Guid id, CancellationToken cancel, DirectorySession? client = null, bool waiting = false)
     {
-        var data = await (client ?? Shared).Send(HttpMethod.Get,$"{Rooms}/{id:D}",cancel);
+        var data = await (client ?? Shared).Send(HttpMethod.Get,$"{Rooms}/{id:D}" + (waiting ? "/lobby" : ""),cancel);
         var target = JsonSerializer.Deserialize<Target>(data);
         if (target is not { Port: >=1125 and <=65526 } || !IPAddress.TryParse(target.Address,out var ip) ||
             ip.AddressFamily != AddressFamily.InterNetwork || ip.ToString() != target.Address || LanLobby.Local(ip) ||
@@ -78,8 +78,8 @@ internal sealed class InternetRooms
                 await Send(HttpMethod.Put,room,stop.Token);
                 sent = true;
                 if (!stop.IsCancellationRequested) status(room.Started ?
-                    "Server listed on the Internet. Remote connectivity is unverified." :
-                    "Lobby listed on the Internet. Drivers can join once you start the server.");
+                    "Server listed on the Internet." :
+                    "Lobby listed on the Internet. Start the server when everyone is ready.");
             }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException) {
                 if (!stop.IsCancellationRequested) status("Internet listing failed. Retrying in one minute. " + e.Message);

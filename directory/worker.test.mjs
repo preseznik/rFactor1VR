@@ -124,6 +124,30 @@ test("a waiting lobby has no join address and keeps its listing when the server 
   assert.deepEqual(await other.json(),{Address:"192.0.2.1",Port:room.Port});
 });
 
+test("lobby lookup is signed, rate limited and only resolves waiting hosts with a TLS pin", async () => {
+  const {env,send,list,join} = await fixture();
+  const waiting = {...room,Started:false,Ready:1};
+  await send("PUT",waiting);
+  const [{Id}] = await list();
+  const path = "/v1/rooms/"+Id+"/lobby";
+  assert.equal((await join(Id+"/lobby")).status,404);
+  assert.equal((await send("PUT",{...waiting,LobbyCertificate:"wrong"})).status,400);
+  const pinned = {...waiting,LobbyCertificate:"B".repeat(64),Address:"127.0.0.1",Chat:"private"};
+  assert.equal((await send("PUT",pinned)).status,200);
+  const [entry] = await list();
+  assert.equal(entry.LobbyCertificate,pinned.LobbyCertificate);
+  assert.ok(!("Address" in entry || "Chat" in entry || "Port" in entry || "LanId" in entry));
+  assert.equal((await worker.fetch(new Request("https://example.test"+path,{headers:{"CF-Connecting-IP":"192.0.2.1"}}),env)).status,401);
+  assert.equal((await join(Id)).status,404);
+  assert.deepEqual(await (await send("GET",undefined,"a","192.0.2.2",path)).json(),{Address:"192.0.2.1",Port:room.Port});
+  await send("PUT",{...pinned,Started:true});
+  assert.equal((await join(Id+"/lobby")).status,404);
+  assert.equal((await join(Id)).status,200);
+  await send("PUT",pinned);
+  env.JOIN.limit=()=>({success:false});
+  assert.equal((await join(Id+"/lobby")).status,429);
+});
+
 test("event sharing permits only a size, checksum and certificate on a live class-restricted server",async () => {
   const {send,list} = await fixture();
   const Offer = {Bytes:3000,Sha256:"A".repeat(64),Certificate:"D".repeat(64)};

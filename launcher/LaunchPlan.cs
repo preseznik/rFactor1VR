@@ -8,9 +8,14 @@ internal static class LaunchPlan
         string series, string? car, string? track, Choices choices, IReadOnlyList<ModPreset> presets, DrivingControls controls)
     {
         if (lobby.Round is { } round) (series, car, track) = (round.Series, round.Car, round.Track);
+        if (!lobby.Host && lobby.Assigned is { } assigned)
+            (series,car,track) = (assigned.Series,assigned.Car,assigned.Track);
+        if (lobby.CarFilter is { } filter && (!Multiplayer.ValidFilter(filter) || car == null ||
+            content.FindCar(car) is not { Drivable:true } picked || !RfFilter.Compile(filter).Matches(RfFilter.Words(picked.Classes))))
+            throw new IOException("Choose a car allowed by this server.");
         var request = Request(game, profile, vr, content, series, car, track, choices with { Start = StartModes.Menu }, presets, driving: controls);
-        // A guest picks from the server's cars. Do not mount a temporary single-player series or edit the career.
-        if (!lobby.Host) request = request with { Selection = [], CareerFile = null, CareerVehicle = null, QuickRfm = null, QuickRfmName = null };
+        // Direct IP and legacy listings carry no trusted list of cars.
+        if (!lobby.Host && lobby.Assigned == null) request = request with { Selection = [], CareerFile = null, CareerVehicle = null, QuickRfm = null, QuickRfmName = null };
         return request with { Lobby = lobby };
     }
 

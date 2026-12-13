@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.25 (Experimental)
+
+**Lobby chat and starting lights**
+
+- Select a waiting LAN or Internet server and click **Join lobby** to chat, see who’s connected and mark yourself **Ready**. Update both launchers to use lobby chat.
+- Five red lights stay on while you wait. When the server opens, they turn green and chat closes. Choose **Join** or **Join in VR** to race.
+
+**Car selection and disconnects**
+
+- In both engines, **Your car** only shows installed cars in the server’s allowed classes. The launcher selects your Quick Drive car if it qualifies, or another eligible car if it doesn’t. Direct IP connections and listings without class details still use the game’s picker.
+- Fixed a 32-bit issue where cars such as Kodi #60 could get drivers kicked while loading the track. The launcher applies the matching upgrade package for the session and restores your offline career afterwards.
+
+**Connection checks and diagnostics**
+
+- Hosts can see whether the local server answers queries. When an Internet lobby driver on another network checks the server at startup, the host also sees the result. A reply confirms the query port works, but the game connection can still fail.
+- For Internet hosting, forward **UDP 34397** for the game, **UDP 34297** for queries and **TCP 34398** for lobby chat or event downloads. These are the default ports. LAN play needs no forwarding.
+- If a join fails, enable **Multiplayer diagnostics** on both PCs before retrying. Use **Open log folder** to find `multiplayer.log`. Logging is off by default and excludes names, IP addresses, passwords and chat.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.24 (Experimental)
 
 **Multiplayer lobbies**

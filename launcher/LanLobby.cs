@@ -9,7 +9,8 @@ namespace RFactor1VR;
 // Addresses always come from the UDP sender. The game performs its own authentication and content checks.
 internal sealed record LanRoom(Guid Id, string Engine, string Name, int Port, string Series, string Track, string Weekend,
     int Seats, bool Locked, bool Started, int Ready = 0, string Mode = "Weekend", int Weather = 0,
-    int? Connected = null, string? Region = null, int? EdgePing = null, string? CarFilter = null, EventOffer? Offer = null)
+    int? Connected = null, string? Region = null, int? EdgePing = null, string? CarFilter = null, EventOffer? Offer = null,
+    string? LobbyCertificate = null)
 {
     internal static string ContentId(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/')).ToUpperInvariant();
     internal bool Vulkan => Engine.StartsWith("Vulkan/", StringComparison.Ordinal);
@@ -20,6 +21,7 @@ internal sealed record LanRoom(Guid Id, string Engine, string Name, int Port, st
     internal bool Valid => Port is >= 1125 and <= 65526 && ValidSummary;
     internal bool ValidSummary => Id != Guid.Empty && Seats is >= 2 and <= 104 && Ready >= 0 && Ready <= Seats &&
         (CarFilter == null || Multiplayer.ValidFilter(CarFilter)) &&
+        (LobbyCertificate == null || LobbyCertificate.Length == 64 && LobbyCertificate.All(char.IsAsciiHexDigitUpper)) &&
         (Offer == null || Started && CarFilter != null && Offer.Valid) &&
         (Connected == null || Connected >= 0 && Connected <= Seats) && EdgePing is null or (>= 1 and <= 9999) &&
         Region is null or "US" or "EU" or "NA" or "SA" or "AS" or "AF" or "OC" or "AN" &&
@@ -58,9 +60,11 @@ internal sealed class LanLobby : IDisposable
     private byte[] openQuery = [];
     private long sent;
     internal LanRoom? Host { get; set; }
-    internal int Ready => ready.Count;
+    internal int Ready => Math.Min((Host?.Seats ?? 1) - 1, ready.Count + (Board?.Ready ?? 0));
+    internal LobbyBoard? Board { get; set; }
     internal static bool MatchesHost(LanEntry item, LanRoom listing, InternetRooms.Target target) =>
-        !item.Internet && !item.Native && item.Room.Started && item.Room.Id == target.LanId &&
+        !item.Internet && !item.Native && item.Room.Started == listing.Started && item.Room.Id == target.LanId &&
+        item.Room.LobbyCertificate == listing.LobbyCertificate &&
         item.Room.Port == target.Port && item.Room.Engine == listing.Engine && item.Room.Name == listing.Name &&
         item.Room.Series == listing.Series && item.Room.Track == listing.Track && item.Room.Locked == listing.Locked &&
         item.Room.CarFilter == listing.CarFilter && item.Room.Offer == listing.Offer;
@@ -148,7 +152,7 @@ internal sealed class LanLobby : IDisposable
                 if (Host is { } host && packet.Room == null)
                 {
                     if (packet.ReadyFor == host.Id && (ready.Count < host.Seats - 1 || ready.ContainsKey(peer))) ready[peer] = now;
-                    var reply = new Packet(Protocol, packet.Query, Guid.Empty, host with { Ready = ready.Count + 1 });
+                    var reply = new Packet(Protocol, packet.Query, Guid.Empty, host with { Ready = Ready + 1 });
                     socket.SendTo(JsonSerializer.SerializeToUtf8Bytes(reply), peer);
                 }
                 else if (Host == null && peer.Port == Port && packet.Query == query && packet.Room is { Valid: true } room &&

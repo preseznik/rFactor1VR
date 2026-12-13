@@ -81,17 +81,23 @@ internal sealed partial class MultiplayerPage
             roomInfo.Text = "Building the event ZIP…";
             await Task.Run(() => EventPack.Write(root,ad.Series,paths,zip,token,mounts),token);
             token.ThrowIfCancellationRequested();
-            var service = await Task.Run(() => new EventTransfer(zip,ad.Port+1,password,online),token);
+            var existing = transfer;
+            var service = await Task.Run(() => {
+                if (existing == null) return new EventTransfer(zip,ad.Port+1,password,online);
+                existing.Attach(zip,password);
+                return existing;
+            },token);
             owned = true;
             if (token.IsCancellationRequested || EventRoot != root || roomPassword.Password != password || online != publish.Checked || !share.Checked)
             {
                 service.Dispose();
+                if (existing != null && existing == transfer) EndLobby();
                 if (!token.IsCancellationRequested) roomInfo.Text = "Sharing settings changed. Start hosting again.";
                 return;
             }
             transfer = service;
             StartLobby(vr,null,ad);
-            if (!InSession) { service.Dispose(); transfer = null; }
+            if (!InSession) { service.Dispose(); transfer = null; if (existing != null) EndLobby(); }
         }
         catch (Exception e) when (ContentError(e))
         {
