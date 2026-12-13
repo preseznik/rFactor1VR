@@ -205,9 +205,13 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
     private string Settings => Path.Combine(Folder, "drive.json");
     private static string Last => Path.Combine(LauncherSettings.DataDirectory, "open-rfactor.json");
     internal static OpenRFactor? Previous() => Read<OpenRFactor>(Last);
-    private static string? ValidData(string? game) =>
+    internal static string? ValidData(string? game) =>
         !string.IsNullOrWhiteSpace(game) && Path.IsPathFullyQualified(game) &&
         File.Exists(Path.Combine(game, "UIData", "UI.OSC")) && Directory.Exists(Path.Combine(game, "GameData")) ? game : null;
+
+    // A data-only install has its own Quick Drive root, even if Steam finds a second copy.
+    internal static string? DataOnlyHome => Installations.LauncherParent is { } folder &&
+        !File.Exists(Path.Combine(folder, Installations.GameExe)) ? ValidData(folder) : null;
 
     // Only an explicit choice for this Direct3D installation takes priority over Quick Drive.
     internal static string GameFolder(string? selected, OpenRFactor? last)
@@ -231,9 +235,11 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         SafeFiles.WriteAtomically(Last, JsonSerializer.Serialize(this));
     }
 
+    internal static string Bundled => Path.Combine(AppContext.BaseDirectory, "rfpc", "rfpc.exe");
+
     internal static string? Detect(string root, string? previous = null)
     {
-        var bundled = Path.Combine(AppContext.BaseDirectory, "rfpc", "rfpc.exe");
+        var bundled = Bundled;
         // A bundle from another launcher directory would silently disable automatic scanning.
         if (File.Exists(previous))
         {

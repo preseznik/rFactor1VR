@@ -5,6 +5,14 @@ track, installs downloaded car and track mods, and keeps seat and HUD settings f
 
 ## Get started
 
+**Already using Open-rFactor?** Run Setup and choose the game data folder containing
+`GameData` and `UIData\UI.OSC`. A data-only installation opens in 64-bit mode without
+`rFactor.exe`. The launcher puts its modified engine in `rFactor1VR\rfpc`, leaving
+your existing engine in place. See [Open-rFactor](#open-rfactor--vulkan-and-experimental-openxr)
+below for setup and compatibility.
+
+### Original rFactor · Direct3D 9
+
 You need:
 - **Windows 10/11 (64-bit)** and a graphics card with Direct3D 12. The game's Direct3D 9 runs
   through Windows' own D3D9On12.
@@ -43,11 +51,15 @@ The Modern interface keeps **Drive**, **Results**, **Content**, **Media** and **
 same order for both engines. Switch back to **rFactor · Direct3D 9** on Quick Drive. The launcher
 remembers your engine choice. Open-rFactor has separate profiles, replays, setups and screenshots.
 
-1. Quick Drive uses your selected Direct3D 9 game folder by default. To use different data, open
+1. Quick Drive defaults to the data folder you installed into when there is no `rFactor.exe`.
+   Otherwise it uses your selected Direct3D 9 game folder. To use different data, open
    **Installation and profile → Choose game data…** and save your choice. The launcher detects the included
    `rfpc/rfpc.exe`. This [modified engine build](openrfactor/README.md) adds Quick Drive and native
    OpenXR to [Open-rFactor, by retromodding90](https://github.com/retromodding90/Open-rFactor).
-   Stock 0.8.0 supports the desktop main menu with original game data.
+   The bundled engine provides Quick Drive, VR, filters, driving apps and the launcher's
+   multiplayer integration. If you previously selected a different executable, click
+   **Use bundled engine** under **Installation and profile**. With original game data,
+   the launcher can open stock 0.8.0 at its desktop main menu, including its own multiplayer.
 2. The bundled engine reads content when you open Quick Drive. **Read content** refreshes the catalog
    after installing mods. The first scan copies UserData into the launcher's separate folder.
    New setups include loose mods. Existing setups keep their saved choice. **Mods → Check content**

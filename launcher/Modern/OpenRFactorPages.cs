@@ -40,6 +40,7 @@ internal sealed partial class OpenRFactorPages
     private readonly ComboBox timeMode = Ui.Combo("OpenTimeMode");
     private bool supportsRules;
     private readonly TextButton scan = Ui.Button("Read content", "OpenScan");
+    private readonly TextButton useBundled = Ui.Button("Use bundled engine", "OpenBundled");
     private readonly Tick directNeural = Ui.Check("OpenDirectNeural","Share matching-frame textures directly (experimental)");
     private readonly TextButton liveNeural = Ui.Button("Configure DLSS 5…", "OpenDesktopNeural");
     private readonly TextBlock appsHelp = Ui.Hint("");
@@ -149,8 +150,9 @@ internal sealed partial class OpenRFactorPages
         Add(drive, "Game folder", root);
         Add(drive, "Profile", profile);
         Add(drive, "Open-rFactor engine", exe);
-        drive.Add(Ui.Row(browseRoot, browseExe));
-        drive.Add(Ui.Hint("Use your own rFactor 1.255 data. The first scan copies UserData into a separate folder. The engine reads ZIP, 7z and unpacked folders in Mods."));
+        drive.Add(Ui.Row(browseRoot, browseExe, useBundled));
+        drive.Add(Ui.Hint("Choose the folder containing GameData and UIData. The first scan copies UserData into a separate folder. The engine reads ZIP, 7z and unpacked folders in Mods."));
+        drive.Add(Ui.Hint("Use the bundled engine for Quick Drive, VR, filters and launcher multiplayer. Your existing Open-rFactor engine stays unchanged."));
         var link = Ui.Button("Open-rFactor by retromodding90 ↗", "OpenUpstream");
         link.Click += (_, _) => Try(() => Process.Start(new ProcessStartInfo("https://github.com/retromodding90/Open-rFactor") { UseShellExecute = true }));
         drive.Add(Ui.Row(link));
@@ -308,6 +310,10 @@ internal sealed partial class OpenRFactorPages
             exe.Text = picker.FileName;
             InvalidateCatalog();
         };
+        useBundled.Click += (_, _) => {
+            exe.Text = OpenRFactor.Bundled;
+            InvalidateCatalog();
+        };
         loose.CheckedChanged += (_, _) => { if (!reloading) { selection = Values(); InvalidateCatalog(); } };
         mode.SelectionChanged += (_, _) => Sync();
         filter.SelectionChanged += (_, _) => Sync();
@@ -329,6 +335,7 @@ internal sealed partial class OpenRFactorPages
 
     private void UseInstallation(string? game, OpenRFactor? last)
     {
+        if (!MainForm.SelfTesting) game = OpenRFactor.DataOnlyHome ?? game;
         selectedGame = game;
         var folder = OpenRFactor.GameFolder(game, last);
         if (!string.Equals(folder, last?.Game, StringComparison.OrdinalIgnoreCase)) last = null;
@@ -344,7 +351,7 @@ internal sealed partial class OpenRFactorPages
         root.Text = folder;
         exe.Text = OpenRFactor.Detect(folder, last?.Engine) ?? "";
         Reload();
-        setup.Collapsed = valid && (!loaded || profile.Items.Count > 0);
+        setup.Collapsed = integrated && (!loaded || profile.Items.Count > 0);
     }
 
     private void QueueBundledScan()
@@ -553,6 +560,7 @@ internal sealed partial class OpenRFactorPages
 
     private void InvalidateCatalog()
     {
+        Ui.Shown(useBundled, !BundledEngine() && File.Exists(OpenRFactor.Bundled));
         library = null;
         resultTrackNames.Clear();
         CatalogChanged?.Invoke();
@@ -577,7 +585,8 @@ internal sealed partial class OpenRFactorPages
             valid = true;
             if (!integrated) mode.SelectedIndex = 0;
             Report(integrated ? "Read content to choose a car and track. The first scan copies UserData." :
-                "Standard engine · Desktop main menu only.");
+                File.Exists(Path.Combine(Install.Game, "OpenRFactor.install")) ? "This data folder requires the bundled engine. Select “Use bundled engine”." :
+                "Stock engine · Desktop main menu only. Switch to the bundled engine for full launcher features.");
             if (integrated && Install.CachedCatalog(loose.Checked) is { } cached) ShowCatalog(cached);
         });
         UpdateRuntime();

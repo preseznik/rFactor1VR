@@ -2,11 +2,16 @@
 
 ## 0.1.23 (Experimental)
 
+**Already using Open-rFactor?**
+
+- Point Setup at your existing game data folder containing `GameData` and `UIData\UI.OSC`. You no longer need `rFactor.exe` to install for 64-bit play. Your existing Open-rFactor engine stays in place.
+- The launcher includes a modified 64-bit engine for Quick Drive, VR, filters, in-game apps and launcher multiplayer. If you previously selected stock `rfpc.exe`, choose **Installation and profile → Use bundled engine**.
+
 **Multiplayer on desktop and in VR**
 
-- Host or join races from **Drive → Multiplayer**. Browse LAN and Internet rooms, connect by IP or save favourites. Selecting a listed room automatically switches to the right engine. The 32-bit and 64-bit games still run separate races.
+- Host or join races from **Drive → Multiplayer**. Browse LAN and Internet servers, connect by IP or save favourites. Selecting a listed server automatically switches to the right engine. The 32-bit and 64-bit games still run separate races.
 - Set a player name for both engines. Host a race weekend, open a track day or run a co-op championship with its own standings. LAN lobbies let drivers mark themselves ready before launch.
-- Search and filter rooms by engine, event, weather or installed content. See human driver counts and approximate regions. Internet ping measures the host’s connection to Cloudflare, so your own latency may differ.
+- Search and filter servers by engine, event, weather or installed content. See human driver counts and approximate regions. Internet ping measures the host’s connection to Cloudflare, so your own latency may differ.
 - Internet listing is opt-in. The launcher handles access automatically, with no account or activation code. It requests the host’s address only when you click **Join**. Hosts still need reachable game and query ports.
 
 **Graphics, weather and VR**
@@ -18,7 +23,7 @@
 
 VR checks used an OpenXR test compositor. Physical headset testing is still pending.
 
-Built on [Open-rFactor, by retromodding90](https://github.com/retromodding90/Open-rFactor).
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
 
 ## 0.1.22 (Experimental)
 

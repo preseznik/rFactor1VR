@@ -199,7 +199,7 @@ internal static class ModernTests
                 Render(window, Path.Combine(shots, "Open-" + page + ".png"));
                 if (page == "Multiplayer") MultiplayerPage(window, shots, true, check);
             }
-            foreach (var name in new[] { "OpenCopyDrive", "OpenLiveFilters", "OpenPresetMirrors", "OpenRefresh", "OpenShader",
+            foreach (var name in new[] { "OpenCopyDrive", "OpenBundled", "OpenLiveFilters", "OpenPresetMirrors", "OpenRefresh", "OpenShader",
                          "OpenLanguage", "OpenWidescreen", "OpenMultiView", "PanelKey0", "PanelPad9", "PanelWheel12",
                          "OpenWet", "OpenAmbient", "OpenShadows", "OpenDirectNeural", "OpenFrameTrace",
                          "OpenExposure", "OpenAppsEdge", "OpenMirrorControls", "OpenMirrorEye", "OpenTimeMode", "OpenNearClip",

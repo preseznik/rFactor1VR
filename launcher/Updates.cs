@@ -177,9 +177,10 @@ internal sealed class Updates(HttpClient http)
     // The rFactor folder this launcher was installed into (<rFactor>\rFactor1VR), else the chosen one.
     public static string? InstallFolder(string? gameFolder)
     {
-        static bool IsGame(string? folder) => !string.IsNullOrEmpty(folder) && File.Exists(Path.Combine(folder, "rFactor.exe"));
-        var parent = Directory.GetParent(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory))?.FullName;
-        return IsGame(parent) ? parent : IsGame(gameFolder) ? gameFolder : null;
+        if (Installations.Home() is { } home) return home;
+        if (OpenRFactor.DataOnlyHome is { } open) return open;
+        return !string.IsNullOrEmpty(gameFolder) && File.Exists(Path.Combine(gameFolder, Installations.GameExe))
+            ? gameFolder : OpenRFactor.ValidData(gameFolder);
     }
     public static ProcessStartInfo InstallerCommand(string path, ReleaseInstaller asset, string gameFolder)
     {

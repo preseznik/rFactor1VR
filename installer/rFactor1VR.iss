@@ -47,11 +47,11 @@ SetupIconFile=..\launcher\assets\logo.ico
 InfoAfterFile={#ReleaseNotes}
 
 [Messages]
-WizardSelectDir=Browse rFactor Installation
-SelectDirDesc=Keep the detected folder or choose a different rFactor installation.
-SelectDirBrowseLabel=Click Next to use this folder, or Browse to choose another installation.
-BrowseDialogTitle=Browse rFactor Installation
-BrowseDialogLabel=Select the rFactor folder containing rFactor.exe.
+WizardSelectDir=Choose game folder
+SelectDirDesc=Choose your rFactor installation or Open-rFactor game data.
+SelectDirBrowseLabel=Click Next to use this folder, or Browse to choose another game folder.
+BrowseDialogTitle=Choose game folder
+BrowseDialogLabel=Select the rFactor installation or the folder containing GameData and UIData.
 
 [Files]
 Source: "{#Stage}\rFactor1VR.exe"; DestDir: "{app}\rFactor1VR"; Flags: ignoreversion
@@ -111,13 +111,14 @@ begin
   ExplicitDirectory := False;
   for I := 1 to ParamCount do
     if CompareText(Copy(ParamStr(I), 1, 5), '/DIR=') = 0 then ExplicitDirectory := True;
-  WizardForm.SelectDirLabel.Caption := 'Select the existing rFactor 1.255 folder (Steam or the 2007 release) containing rFactor.exe. No game files or saves are included.';
+  WizardForm.SelectDirLabel.Caption := 'Choose your rFactor 1.255 folder or the Open-rFactor data folder containing GameData and UIData\UI.OSC. Only Direct3D 9 requires rFactor.exe.';
   ExtractTemporaryFile('rFactor1VR.exe');
   if Exec(ExpandConstant('{tmp}\rFactor1VR.exe'), '--discover "' + ExpandConstant('{tmp}\game-path.txt') + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
     if LoadStringFromFile(ExpandConstant('{tmp}\game-path.txt'), Discovered) then
     begin
       SuggestedGame := UTF8Decode(Discovered);
-      if not ExplicitDirectory and (SuggestedGame <> '') and not FileExists(WizardDirValue() + '\rFactor.exe') then
+      if not ExplicitDirectory and (SuggestedGame <> '') and not FileExists(WizardDirValue() + '\rFactor.exe') and
+         not (DirExists(WizardDirValue() + '\GameData') and FileExists(WizardDirValue() + '\UIData\UI.OSC')) then
         WizardForm.DirEdit.Text := SuggestedGame;
     end;
 end;
@@ -133,7 +134,7 @@ begin
     Result := 'Close rFactor 1 VR (and rFactor, if a VR session is running) before installing.';
     exit;
   end;
-  // Checks the rFactor build; refuses while the game runs or a VR session's files are staged.
+  // The launcher checks the classic build or the Open-rFactor data layout and any pending session.
   if not Exec(ExpandConstant('{tmp}\rFactor1VR.exe'), '--check-install --game "' + WizardDirValue() + '" --error-log "' + ExpandConstant('{tmp}\install-error.txt') + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
   begin
     Result := 'Game-folder check failed. No files were installed.';

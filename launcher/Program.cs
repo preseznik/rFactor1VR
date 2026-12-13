@@ -250,9 +250,11 @@ internal static class Program
 
     internal static string? InstallProblem(bool install, string game)
     {
-        if (install && Installations.Problem(game) is { } problem) return problem;
-        if (!File.Exists(Path.Combine(game, Installations.GameExe))) return null; // moved or removed: nothing of ours can be there
-        if (Installations.IsRunning(game)) return "rFactor is running from this folder. Close it first.";
+        var classic = File.Exists(Path.Combine(game, Installations.GameExe));
+        if (install && classic && Installations.Problem(game) is { } problem) return problem;
+        if (!classic && OpenRFactor.ValidData(game) == null)
+            return install ? @"Select an rFactor 1.255 installation or an Open-rFactor data folder containing GameData and UIData\UI.OSC." : null;
+        if (classic && Installations.IsRunning(game)) return "rFactor is running from this folder. Close it first.";
         if (GameSession.Pending(game))
             return "An rFactor 1 VR session is active or was interrupted. Close the game, open rFactor 1 VR and choose Restore original files first.";
         return null;

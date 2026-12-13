@@ -157,8 +157,24 @@ internal static class OpenRFactorTests
         File.WriteAllText(Path.Combine(folder, "UIData", "UI.OSC"), "");
         var other = Path.Combine(output, "data", "second install");
         Directory.CreateDirectory(Path.Combine(other, "GameData"));
+        check(Program.InstallProblem(true,other) != null, "GameData alone is not an Open-rFactor installation");
         Directory.CreateDirectory(Path.Combine(other, "UIData"));
+        check(Program.InstallProblem(true,other) != null, "Open-rFactor setup requires UIData/UI.OSC");
         File.WriteAllText(Path.Combine(other, "UIData", "UI.OSC"), "");
+        check(Program.InstallProblem(true,other) == null && Installations.Problem(other) != null &&
+              Updates.InstallFolder(other) == other, "Data-only installs support setup and updates but cannot launch Direct3D 9");
+        File.WriteAllText(Path.Combine(other, "OpenRFactor.install"), "");
+        check(Program.InstallProblem(true,other) == null && Program.InstallProblem(false,other) == null,
+            "Setup and uninstall accept an existing Open-rFactor data copy");
+        Reject(() => (game with { Game = other }).Plan(new(), false), "Stock engine cannot write directly into managed data");
+        var journal = SessionJournal.PathFor(other);
+        SafeFiles.WriteAtomically(journal, "{}");
+        check(Program.InstallProblem(true,other) != null && Program.InstallProblem(false,other) != null,
+            "A pending session blocks changes to a data-only installation");
+        File.Delete(journal);
+        File.WriteAllText(Path.Combine(other, Installations.GameExe), "unsupported");
+        check(Program.InstallProblem(true,other) != null, "Existing rFactor.exe still requires a supported build");
+        File.Delete(Path.Combine(other, Installations.GameExe));
         check(OpenRFactor.GameFolder(other, null) == other && OpenRFactor.GameFolder(other, game) == other,
             "Open-rFactor defaults to the current Direct3D installation even after a previous launch elsewhere");
         var overrideGame = game with { DataOverrideFor = other };
@@ -181,6 +197,9 @@ internal static class OpenRFactorTests
             file.Seek(65531, SeekOrigin.Begin);
             file.Write(System.Text.Encoding.ASCII.GetBytes(marker));
         }
+        Fixture("Stock engine");
+        check(!game.CheckEngine(out var stockVr, out _, out var stockFilters) && !stockVr && !stockFilters,
+            "Stock rfpc has no launcher VR or filter integration");
         Fixture("rFactor1VR desktop integration 1");
         check(game.CheckEngine(out var legacyVr) && !legacyVr, "Legacy desktop build remains available without VR");
         Fixture(OpenRFactor.StereoMarker);

@@ -244,7 +244,7 @@ internal sealed partial class ModernWindow : Window
         ShowPage("Drive");
         LoadChoices();
         RestoreWindow();
-        if (windowPrefs.OpenEngine) engine.SelectedIndex = 1;
+        if (windowPrefs.OpenEngine || !SelfTesting && OpenRFactor.DataOnlyHome != null) engine.SelectedIndex = 1;
     }
 
     private static void AutomationPropertiesName(FrameworkElement element, string name) => System.Windows.Automation.AutomationProperties.SetName(element, name);

@@ -105,9 +105,10 @@ internal static partial class Installations
         return null;
     }
 
-    // The rFactor folder this launcher is installed in (<rFactor>\rFactor1VR), if any: a copy from 2007
-    // is found nowhere else.
-    public static string? Home() => Updates.InstallFolder(null) is { } folder ? Normalize(folder) : null;
+    internal static string? LauncherParent => Directory.GetParent(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory))?.FullName;
+
+    // Only list folders with the original executable in the Direct3D 9 picker.
+    public static string? Home() => LauncherParent is { } folder && File.Exists(Path.Combine(folder, GameExe)) ? folder : null;
 
     // The folders the launcher lists: Steam's copy, its own rFactor folder (Home), then those added with
     // Add folder…, each once.

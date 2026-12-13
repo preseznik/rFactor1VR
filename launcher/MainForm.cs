@@ -1015,7 +1015,7 @@ internal sealed partial class MainForm : LauncherForm
     private void RestoreWindow()
     {
         window = LauncherSettings.LoadWindow();
-        if (window.OpenEngine) engine.SelectedIndex = 1;
+        if (window.OpenEngine || !SelfTesting && OpenRFactor.DataOnlyHome != null) engine.SelectedIndex = 1;
         var work = Screen.FromControl(this).WorkingArea;
         MinimumSize = new Size(Math.Min(LauncherAppearance.Px(this, 560), work.Width), Math.Min(LauncherAppearance.Px(this, 540), work.Height));
         var available = new Size(work.Width - (Width - ClientSize.Width), work.Height - (Height - ClientSize.Height));

@@ -70,7 +70,7 @@ internal sealed partial class OpenRFactorPages
         Damage: race.Damage.Value, Failures: int.Parse(Ui.Selected(race.Failures) ?? "2"), Fuel: race.Fuel.Value, Tires: race.Tires.Value);
 
     private readonly Dictionary<(bool, string), OpenItem> catalogItems = [];
-    private bool BundledEngine() => string.Equals(exe.Text, Path.Combine(AppContext.BaseDirectory, "rfpc", "rfpc.exe"), StringComparison.OrdinalIgnoreCase);
+    private bool BundledEngine() => string.Equals(exe.Text, OpenRFactor.Bundled, StringComparison.OrdinalIgnoreCase);
     private OpenItem? ContentItem(ComboBox box) => Ui.Selected(box) is { } key ? catalogItems.GetValueOrDefault((box == track, key)) : null;
 
     private PreviewSource PreviewFor(OpenItem item, bool layout)
