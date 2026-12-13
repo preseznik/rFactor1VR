@@ -60,6 +60,7 @@ remembers your engine choice. Open-rFactor has separate profiles, replays, setup
    multiplayer integration. If you previously selected a different executable, click
    **Use bundled engine** under **Installation and profile**. With original game data,
    the launcher can open stock 0.8.0 at its desktop main menu, including its own multiplayer.
+   Stock 0.8.0 and the bundled engine use different network IDs and cannot race together.
 2. The bundled engine reads content when you open Quick Drive. **Read content** refreshes the catalog
    after installing mods. The first scan copies UserData into the launcher's separate folder.
    New setups include loose mods. Existing setups keep their saved choice. **Mods → Check content**
@@ -469,6 +470,8 @@ Open **Drive → Multiplayer** in Modern or the **Multiplayer** tab in Classic.
 The engine selector here and on Quick drive stays in sync. Original rFactor and
 Open-rFactor run separate races. **Refresh LAN** and **Refresh Internet** show
 both engines by default. Select a server to switch engines automatically.
+For 64-bit races, the host and all drivers need matching builds of the bundled
+engine. Stock Open-rFactor 0.8.0 servers and clients are incompatible with it.
 Check the version, series and layout before joining. The launcher can detect
 missing content but the game makes the final file checks. For an unlisted direct
 address choose the engine yourself.
