@@ -105,6 +105,44 @@ test("host counts, approximate regions and host-to-edge latency remain separate 
   for (const Connected of [-1,9,1.5,"2"]) assert.equal((await send("PUT",{...room,Connected})).status,400);
 });
 
+test("a waiting lobby has no join address and keeps its listing when the server opens", async () => {
+  const {send,list,join} = await fixture();
+  const waiting = {...room,Started:false,Ready:2};
+  assert.equal((await send("PUT",waiting)).status,200);
+  const [entry] = await list();
+  assert.equal(entry.Started,false);
+  assert.equal(entry.Ready,2);
+  assert.ok(!("Port" in entry || "Address" in entry || "LanId" in entry));
+  assert.equal((await join(entry.Id)).status,404);
+  for (const change of [{Ready:0},{Ready:9},{Connected:1}])
+    assert.equal((await send("PUT",{...waiting,...change})).status,400);
+  assert.equal((await send("PUT",room)).status,200);
+  assert.equal((await list())[0].Id,entry.Id);
+  assert.ok(!("LanId" in (await list())[0]));
+  assert.equal((await (await join(entry.Id)).json()).LanId,room.Id);
+  const other = await send("GET",undefined,"a","192.0.2.2","/v1/rooms/"+entry.Id);
+  assert.deepEqual(await other.json(),{Address:"192.0.2.1",Port:room.Port});
+});
+
+test("event sharing permits only a size, checksum and certificate on a live class-restricted server",async () => {
+  const {send,list} = await fixture();
+  const Offer = {Bytes:3000,Sha256:"A".repeat(64),Certificate:"D".repeat(64)};
+  const live = {...room,CarFilter:"|RC2|RC3",Offer};
+  assert.equal((await send("PUT",{...live,Offer:{...Offer,Host:"1.2.3.4",Path:"C:/private"}})).status,200);
+  const [entry] = await list();
+  assert.deepEqual(entry.Offer,Offer);
+  assert.equal(entry.CarFilter,live.CarFilter);
+  const vulkan = {...live,Engine:"Vulkan/24/"+"b".repeat(64)};
+  assert.equal((await send("PUT",{...vulkan,Started:false,Ready:1,Offer:null})).status,200);
+  assert.equal((await list())[0].CarFilter,live.CarFilter);
+  assert.equal((await send("PUT",vulkan)).status,200);
+  assert.deepEqual((await list())[0].Offer,Offer);
+  assert.equal((await send("PUT",{...vulkan,CarFilter:"|RC2|*"})).status,400);
+  for (const change of [{Started:false,Ready:1},{CarFilter:"*"}, {CarFilter:"|RC2\nOther"},
+    {Offer:{...Offer,Bytes:2**32}},{Offer:{...Offer,Sha256:"bad"}},{CarFilter:null}])
+    assert.equal((await send("PUT",{...live,...change})).status,400);
+});
+
 test("protected listings, join resolution, ownership, expiry and cleanup", async () => {
   const {env,db,send,list,join} = await fixture();
   assert.equal((await send("PUT",{...room,Address:"10.1.1.1",Password:"abc"})).status,200);
@@ -112,10 +150,10 @@ test("protected listings, join resolution, ownership, expiry and cleanup", async
   const {Port,...summary} = room;
   assert.notEqual(Id,room.Id);
   assert.deepEqual(await list(),[{...summary,Id}]);
-  assert.deepEqual(await (await join(Id)).json(),{Address:"192.0.2.1",Port});
+  assert.deepEqual(await (await join(Id)).json(),{Address:"192.0.2.1",Port,LanId:room.Id});
   assert.equal((await send("PUT",{...room,Id},"b","192.0.2.2")).status,200);
   assert.equal(new Set((await list()).map(r=>r.Id)).size,2);
-  assert.deepEqual(await (await join(Id)).json(),{Address:"192.0.2.1",Port});
+  assert.deepEqual(await (await join(Id)).json(),{Address:"192.0.2.1",Port,LanId:room.Id});
   await send("DELETE",room,"b","192.0.2.2");
   assert.equal((await join(room.Id)).status,404);
   assert.equal((await send("PUT",room,"b")).status,409);

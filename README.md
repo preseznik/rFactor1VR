@@ -488,24 +488,57 @@ same player name for every round of a co-op championship.
    For hosting, select an installed
    series, car and track. Temporary Quick drive series and Open-rFactor folder mods
    inside `Mods` are for offline driving.
-2. Choose **Host** on Multiplayer. Set the room name, driver slots, optional password,
+2. Choose **Host** on Multiplayer. Set the server name, driver slots, optional password,
    event, AI, time, weather and race rules. Practice and qualifying can each be turned off.
    Turning both off leaves a two-minute warm-up so drivers can take their grid slots.
-3. Choose **Open LAN lobby** and stay on the page. Other drivers can choose
-   **Browse and join → Refresh LAN**, select the room and click **Ready**.
-   The count includes the host. It shows who is ready in the launcher.
+3. Optionally choose **Open lobby** and stay on the page. LAN drivers can use
+   **Browse and join → Refresh LAN**, select the lobby and click **Ready**.
+   The count includes the host. With **Internet** enabled, the launcher also lists
+   the waiting lobby online. Select it to watch for the start. Only LAN drivers can signal readiness.
 4. The host clicks **Host** or **Host in VR**. Once the server opens, guests enter
    any required password and click **Join** or **Join in VR**. Pick a car in the game.
+   On original rFactor, guests can join even while the host is still choosing a car.
    Open-rFactor can also try your Quick drive car if it is available.
 
-For a direct connection, the host can skip opening the LAN lobby. Enter the host's
+Hosting directly also advertises on the LAN. For a direct connection enter the host's
 IPv4 address and game port, for example `192.168.1.20:34397`. Saved favourites
 remember their engine and switch to it when selected. The launcher handles the query port
 (34297 by default, always 100 below the game port). LAN discovery uses UDP 34498
-and lists rooms opened in this launcher. Direct connections rely on the game's own
+on the local network only. Direct connections rely on the game's own
 compatibility checks.
 
-### Internet rooms
+### Cars and optional downloads
+
+The host's Quick drive car sets the default class. Check **Allowed cars** to see
+which vehicles the installed series assigns to that class. Turn on **Mixed classes**
+to add more. Co-op uses the round's car class. On a launcher-hosted Open-rFactor
+server, the host checks each driver's vehicle. The updated launcher also filters
+the 64-bit team picker when joining a listed event. Stock 0.8.1 clients can still
+join by IP with the right content. Their native picker may show other classes.
+Choosing one of those cars causes the host to refuse entry.
+
+**Share this event’s cars and track** starts off. Enable it before opening the lobby.
+On Host, the launcher asks before building a temporary ZIP for the selected series,
+layout and eligible cars. Share only files you have permission to redistribute.
+The host must keep the launcher running. Downloads use TCP one above the game
+port (34398 by default). Allow this port only when sharing. Password-protected
+events require the same password for downloads.
+
+Select a running server and click **Download event content** to request its ZIP directly.
+Only accept content from a host you trust. Review the files before confirming installation.
+The launcher checks the ZIP and refuses conflicting loose files. Original rFactor
+gets an uninstall receipt in Mods. Open-rFactor gets a separate ZIP in the selected
+game data folder's Mods subfolder. Disable it in Mods to stop using it. Waiting for
+the content scan to finish before joining lets the launcher check compatibility.
+
+Open-rFactor hosts can share standard loose files and selected content from ZIP or
+7z archives. Use **Read content** after updating to capture the archive names.
+Folder mods inside Mods are offline only. Event downloads require the updated
+launcher on both PCs. Standard GameData folders are supported,
+with a limit of 20,000 files and 2 GB. Custom paths and external dependencies may
+still require the mod author's installer. The launcher leaves native auto-downloads off.
+
+### Internet servers
 
 Choose **Drive → Multiplayer → Browse and join → Refresh Internet**. The first
 Internet request creates a signing key in your Windows user profile. The launcher
@@ -517,9 +550,9 @@ Tick **Internet** next to **Host** or **List this host on the Internet** below
 the game port. Both control the same setting for the current session.
 Other players can see your engine, room name, event details, series, track,
 password requirement, human driver count, approximate region and ping to
-Cloudflare. The list omits the host address and
-port. When a player clicks **Join**, the launcher requests the selected server's
-public IPv4 address and game port. The game checks any password after that.
+Cloudflare. The list omits the host address and port. Joining or requesting an
+offered download resolves a running server's address. When the host and guest
+share a public IP, the launcher tries to match that server on the LAN first.
 Leave listing off if you only want to share your address with invited friends.
 
 The launcher renews the listing once a minute and reports changes in the
@@ -528,7 +561,9 @@ It requests removal on exit. A listing stops appearing after three minutes
 without an update. Keep the launcher open while hosting.
 
 The directory does not relay traffic or configure routers. Hosts need reachable
-game and query ports. If the host's network blocks incoming connections, a listed
+game and query ports (UDP 34397 and UDP 34297 by default). On the same LAN,
+try Refresh LAN or use the host's local IP with the game port, even if the server
+is also listed online. If the host's network blocks incoming connections, a listed
 server can still be unreachable. Refresh the list before joining. Search by room,
 series or layout and filter by engine, event, weather, password or installed
 content. Click a column heading to sort.
@@ -777,7 +812,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.23` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.24` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

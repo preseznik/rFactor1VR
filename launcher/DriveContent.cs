@@ -273,7 +273,9 @@ internal sealed class DriveContent
     private bool IsQuickDrive(string file) => file.Equals(QuickDrive, StringComparison.OrdinalIgnoreCase);
     private static bool IsStockCatchAll(ModInfo? mod) => mod is { IsCatchAll: true } &&
         mod.FileName.Equals("ANY_DEV_ONLY.rfm", StringComparison.OrdinalIgnoreCase);
-    private ModInfo? FindMod(string file) => mods.FirstOrDefault(m => m.FileName.Equals(file, StringComparison.OrdinalIgnoreCase));
+    internal ModInfo? FindMod(string file) => mods.FirstOrDefault(m => m.FileName.Equals(file, StringComparison.OrdinalIgnoreCase));
+    internal CarInfo? FindCar(string path) => catalog.FindCar(path);
+    internal TrackInfo? FindTrack(string path) => catalog.FindTrack(path);
     private string Plr(string path) => ModCatalog.PlrPath(catalog, path);
 
     private static string ModLabel(ModInfo mod) => ModCatalog.FirstNonEmpty(mod.Name, Path.GetFileNameWithoutExtension(mod.FileName));

@@ -587,9 +587,9 @@ internal static partial class ModArchiveInstaller
 
     // ---------------------------------------------------------------- Preview
 
-    public static ModArchivePreview Preview(ModArchivePlan plan, string gameFolder)
+    public static ModArchivePreview Preview(ModArchivePlan plan, string gameFolder, bool openData = false)
     {
-        var game = CheckGameFolder(gameFolder);
+        var game = openData && OpenRFactor.ValidData(gameFolder) != null ? Path.GetFullPath(gameFolder) : CheckGameFolder(gameFolder);
         var result = new List<ModPreviewFile>(plan.Files.Count);
         foreach (var (relative, staged, target, size) in ResolveTargets(plan, game))
         {
@@ -608,7 +608,8 @@ internal static partial class ModArchiveInstaller
     // rewritten to list every file and directory about to be touched, with backups of the files to be replaced,
     // before the first copy; whatever subset of the copies landed before a crash, Rollback undoes exactly that.
     // Any other failure rolls back at once and throws an IOException. progress gets (files copied, total).
-    public static ModInstallReceipt Install(ModArchivePlan plan, string gameFolder, string receiptsFolder, Action<int, int>? progress = null)
+    public static ModInstallReceipt Install(ModArchivePlan plan, string gameFolder, string receiptsFolder, Action<int, int>? progress = null,
+        bool newFilesOnly = false)
     {
         if (!plan.CanInstall) throw new ModArchiveException(plan.Problem ?? $"{plan.ArchiveName} has nothing to install.");
         var game = CheckGameFolder(gameFolder);
@@ -648,6 +649,7 @@ internal static partial class ModArchiveInstaller
                 }
                 var existingHash = SafeFiles.Sha256(target);
                 if (existingHash == stagedHash) { unchanged.Add(relative); continue; }
+                if (newFilesOnly) throw new IOException($"{relative} already exists and differs. No files installed.");
                 var backup = Path.Combine(BackupFolderName, relative);
                 var backupHash = CopyWithHash(target, Path.Combine(folder, backup), overwrite: false);
                 if (backupHash != existingHash) throw new IOException($"{relative} changed while it was being backed up.");

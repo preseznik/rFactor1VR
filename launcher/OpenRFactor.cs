@@ -22,13 +22,14 @@ internal sealed record OpenDrive(string Mode = "menu", string Profile = "", stri
     int Shader = 0, bool? Widescreen = null, bool? MultiView = null, string? Language = null, int Refresh = 0,
     bool FloatingApps = true);
 
-internal sealed record OpenItem(string Id, string Label, string Metadata = "", string Preview = "", string Mount = "", string Team = "", string Classes = "", string Issue = "")
+internal sealed record OpenItem(string Id, string Label, string Metadata = "", string Preview = "", string Mount = "", string Team = "", string Classes = "", string Issue = "", string Archive = "")
 {
     public override string ToString() => string.IsNullOrWhiteSpace(Label) ? Path.GetFileNameWithoutExtension(Id) : Label;
 }
 
 internal sealed record OpenSeries(OpenItem Item)
 {
+    internal string Archive { get; set; } = "";
     public List<OpenItem> Cars { get; } = [];
     public List<OpenItem> Tracks { get; } = [];
     public override string ToString() => Item.ToString();
@@ -95,15 +96,16 @@ internal sealed class OpenCatalog
         foreach (var line in lines)
         {
             var parts = line.Split('\t');
-            if (complete || (parts.Length != 3 && !(parts.Length is 6 or 7 or 9 && parts[0] is "C" or "T")) || parts[1].Length == 0 || !started && parts[0] != "V")
+            if (complete || (parts.Length != 3 && !(parts.Length is 6 or 7 or 9 or 10 && parts[0] is "C" or "T")) || parts[1].Length == 0 || !started && parts[0] != "V")
                 throw new IOException("Invalid Open-rFactor catalog.");
             var item = new OpenItem(parts[1], parts[2], parts.ElementAtOrDefault(3) ?? "", parts.ElementAtOrDefault(4) ?? "", parts.ElementAtOrDefault(5) ?? "", parts.ElementAtOrDefault(6) ?? "",
-                parts.ElementAtOrDefault(7) ?? "", parts.ElementAtOrDefault(8) ?? "");
+                parts.ElementAtOrDefault(7) ?? "", parts.ElementAtOrDefault(8) ?? "", parts.ElementAtOrDefault(9) ?? "");
             switch (parts[0])
             {
                 case "V" when !started && item.Id is "1" or "2": started = true; break;
                 case "P": catalog.Profiles.Add(item.Id); break;
                 case "S": catalog.Series.Add(series = new(item)); break;
+                case "A" when series != null: series.Archive = item.Id; break;
                 case "C" when series != null: series.Cars.Add(item); break;
                 case "T" when series != null: series.Tracks.Add(item); break;
                 case "E" when item.Id == "1": complete = true; break;
@@ -419,6 +421,11 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
                 throw new IOException("Choose a profile and the current Open-rFactor build for multiplayer.");
             if (!Multiplayer.ValidName(lobby.PlayerName)) throw new IOException("Invalid player name. " + Multiplayer.NameHint);
             Arg("RF1VRPlayerName", lobby.PlayerName);
+            if (lobby.CarFilter != null)
+            {
+                if (!Multiplayer.ValidFilter(lobby.CarFilter)) throw new IOException("Invalid multiplayer classes.");
+                Arg("RF1VRClasses",lobby.CarFilter);
+            }
             Toggle("Internet List", false);
             Toggle("Router Port", false);
             Toggle("Mod Downloads", false);
@@ -737,7 +744,7 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         if (lobby != null)
         {
             lobby.Validate(password);
-            Multiplayer.OpenIdentity(Engine);
+            Multiplayer.OpenIdentity(Engine,lobby.Host && lobby.CarFilter != null);
             if (lobby.Round is { } round) drive = drive with { Series = round.Series, Car = round.Car, Track = round.Track, TrackMount = round.Mount };
             drive = lobby.Host ? drive with { Mode = "race", Rules = lobby.Rules, Laps = lobby.Rules.Laps!.Value,
                 Opponents = lobby.Rules.Opponents!.Value, Minutes = lobby.Rules.StartTime!.Value, Weather = lobby.Weather, Scale = lobby.Scale }

@@ -1,0 +1,205 @@
+using System.IO.Compression;
+
+namespace RFactor1VR;
+
+// Only standard rFactor content folders. No recursive game-folder export or file paths from clients.
+internal static class EventPack
+{
+    internal static readonly ModArchiveLimits Limits = new(20000, 2L * 1024 * 1024 * 1024);
+    private static readonly HashSet<string> Vehicle = new(StringComparer.OrdinalIgnoreCase) {
+        ".veh",".hdv",".gen",".gmt",".mas",".dds",".tga",".bmp",".cam",".pm",".ini",".tbc",".sfx",".rfc",".rcd",".dam",".tyr"
+    };
+    private static readonly HashSet<string> Circuit = new(StringComparer.OrdinalIgnoreCase) {
+        ".gdb",".scn",".aiw",".cam",".mas",".gmt",".dds",".tga",".bmp",".jpg",".tdf",".wet",".wav",".hat"
+    };
+
+    internal static bool Allowed(string relative, string series)
+    {
+        var path = relative.Replace('/','\\');
+        if (ModArchiveInstaller.CheckRelativePath(path,out var problem) != path || problem != null) return false;
+        if (path.Equals(@"rFm\" + series + ".rfm",StringComparison.OrdinalIgnoreCase))
+            return Path.GetFileName(path).Equals(series + ".rfm",StringComparison.OrdinalIgnoreCase);
+        var parts = path.Split('\\');
+        if (parts.Length < 4 || !parts[0].Equals("GameData",StringComparison.OrdinalIgnoreCase)) return false;
+        string ext = Path.GetExtension(path);
+        return parts[1].ToLowerInvariant() switch {
+            "vehicles" => Vehicle.Contains(ext),
+            "locations" => Circuit.Contains(ext),
+            "sounds" => ext.Equals(".wav",StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+    }
+
+    internal static string[] Select(string game, ModInfo mod, TrackInfo track, IEnumerable<CarInfo> cars)
+    {
+        return SelectFiles(game,mod.Path,track.ScnPath,track.GdbPath,cars.Select(c => c.Path),null);
+    }
+
+    internal static string[] SelectOpen(string game, OpenSeries series, OpenItem layout, OpenItem[] cars, EventMounts mounts, CancellationToken token)
+    {
+        if (series.Item.Id != Path.GetFileName(series.Item.Id) || !series.Item.Id.EndsWith(".rfm",StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Choose a standard rFm series to share.");
+        var selected = cars.Append(layout).ToArray();
+        if (selected.Any(i => i.Mount.Length > 0 && i.Archive.Length == 0))
+            throw new IOException("Read content again with the updated Open-rFactor engine before sharing mounted mods.");
+        mounts.Load(selected.Select(i => i.Archive).Prepend(series.Archive),token);
+        var rfm = Path.Combine(game,"rFm",series.Item.Id);
+        if (series.Archive.Length > 0 && mounts.Resolve(rfm) == rfm ||
+            selected.Any(i => i.Archive.Length > 0 && mounts.Resolve(Path.GetFullPath(i.Id,game)) == Path.GetFullPath(i.Id,game)))
+            throw new IOException("The selected package no longer contains the catalog files. Read content again.");
+        var gdb = Path.ChangeExtension(Path.GetFullPath(layout.Id,game),".gdb");
+        return SelectFiles(game,rfm,Path.ChangeExtension(gdb,".scn"),gdb,
+            cars.Select(c => Path.GetFullPath(c.Id,game)),mounts);
+    }
+
+    internal static string[] SelectFiles(string game, string rfm, string scene, string gdb, IEnumerable<string> cars, EventMounts? mounts)
+    {
+        string series = LanRoom.ContentId(rfm);
+        string Source(string file) => mounts?.Resolve(file) ?? file;
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var vehicles = cars.ToArray();
+        if (vehicles.Length == 0) throw new IOException("No cars selected for sharing.");
+        void Check(string file)
+        {
+            if (!SafeFiles.IsInside(file,game) || SafeFiles.CrossesReparsePoint(file,game))
+                throw new IOException("Only local content inside the game folder can be shared.");
+        }
+        void Add(string file)
+        {
+            Check(file);
+            var relative = Path.GetRelativePath(game,file);
+            if (!Allowed(relative,series) || !File.Exists(Source(file)))
+                throw new IOException($"Unsupported or missing event file: {relative}");
+            files.Add(relative);
+            if (files.Count > Limits.MaxEntries) throw new IOException("The event has too many files to share.");
+        }
+        Add(rfm);
+        Add(scene);
+        Add(gdb);
+        // Include layout files and the MAS archives named in its scene, not sibling layouts.
+        var maps = File.ReadLines(Source(scene),CodePages.Windows1252)
+            .Select(s => s.Split("//")[0].Split('=',2))
+            .Where(s => s.Length == 2 && s[0].Trim().Equals("MASFile",StringComparison.OrdinalIgnoreCase))
+            .Select(s => Path.GetFileName(s[1].Trim().Trim('"'))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        void Walk(string source, string category, Action<string,bool> add)
+        {
+            string root = Path.Combine(game,"GameData",category);
+            var leaf = Path.GetDirectoryName(source)!;
+            for (var dir = leaf; dir != null && SafeFiles.IsInside(dir,root) &&
+                 !dir.Equals(root,StringComparison.OrdinalIgnoreCase); dir = Path.GetDirectoryName(dir))
+            {
+                if (!visited.Add(dir)) break;
+                Check(dir);
+                if (Directory.Exists(dir))
+                    foreach (string file in Directory.EnumerateFiles(dir)) add(file,dir == leaf);
+                if (mounts != null)
+                    foreach (var file in mounts.Children(dir)) add(file,dir == leaf);
+            }
+        }
+        var layout = Path.GetFileNameWithoutExtension(scene);
+        var stems = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {layout,layout+"_loading",layout+"mini",layout+"Thmb"};
+        Walk(scene,"Locations",(file,leaf) => {
+            if (maps.Contains(Path.GetFileName(file)) || leaf && Circuit.Contains(Path.GetExtension(file)) &&
+                stems.Contains(Path.GetFileNameWithoutExtension(file)))
+                Add(file);
+        });
+        foreach (var car in vehicles)
+        {
+            Add(car);
+            Walk(car,"Vehicles",(file,leaf) => {
+                var ext = Path.GetExtension(file);
+                if (!Vehicle.Contains(ext) || ext.Equals(".veh",StringComparison.OrdinalIgnoreCase)) return;
+                // Shared physics, models and textures live above the selected team folders.
+                if (!leaf && ext.ToLowerInvariant() is ".dds" or ".tga" or ".bmp") return;
+                Add(file);
+            });
+        }
+        // Team folders sometimes contain personal configuration alongside vehicle data.
+        // Keep only INIs referenced by a vehicle or physics file. Engine names can omit .ini.
+        var configs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in files.Where(p => Path.GetExtension(p).ToLowerInvariant() is ".veh" or ".hdv" or ".gen"))
+        foreach (var line in File.ReadLines(Source(Path.Combine(game,path)),CodePages.Windows1252))
+        {
+            if (!RfText.TrySplit(RfText.StripComment(line),out _,out var value)) continue;
+            var name = Path.GetFileName(value);
+            configs.Add(name.EndsWith(".ini",StringComparison.OrdinalIgnoreCase) ? name : name+".ini");
+        }
+        files.RemoveWhere(p => p.EndsWith(".ini",StringComparison.OrdinalIgnoreCase) && !configs.Contains(Path.GetFileName(p)));
+        // Sound references are relative to GameData\Sounds. Never follow absolute paths or "..".
+        foreach (var sfx in files.Where(p => p.EndsWith(".sfx",StringComparison.OrdinalIgnoreCase)).ToArray())
+        foreach (var line in File.ReadLines(Source(Path.Combine(game,sfx)),CodePages.Windows1252))
+        {
+            var sound = line.Split("//")[0].Split('=').Last().Split(',').Last().Trim().Trim('"').Replace('/','\\');
+            var rel = @"GameData\Sounds\"+sound;
+            if (sound.EndsWith(".wav",StringComparison.OrdinalIgnoreCase) && Allowed(rel,series) &&
+                File.Exists(Source(Path.Combine(game,rel)))) Add(Path.Combine(game,rel));
+        }
+        return files.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    internal static void Write(string game, string series, string[] paths, string zip, CancellationToken cancel, EventMounts? mounts = null)
+    {
+        if (paths.Length is 0 || paths.Length > Limits.MaxEntries) throw new IOException("Invalid event package size.");
+        using var output = new FileStream(zip,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        using var archive = new ZipArchive(output,ZipArchiveMode.Create);
+        long total = 0;
+        foreach (var path in paths)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var file = SessionJournal.CheckRelative(game,path);
+            if (!Allowed(path,series) || SafeFiles.CrossesReparsePoint(file,game)) throw new IOException("Unsafe event file.");
+            using var input = File.OpenRead(mounts?.Resolve(file) ?? file);
+            total += input.Length;
+            if (total > Limits.MaxTotalBytes) throw new IOException("Event sharing is limited to 2 GB uncompressed.");
+            using var entry = archive.CreateEntry(path.Replace('\\','/'),CompressionLevel.Fastest).Open();
+            input.CopyTo(entry);
+        }
+    }
+
+    internal static string OpenPackage(string game, ModArchivePlan plan) =>
+        Path.Combine(game,"Mods",$"rf1vr-event-{plan.ArchiveSha256[..20].ToLowerInvariant()}.zip");
+
+    // Let Open-rFactor mount the reviewed files without modifying the original game data.
+    // Repack the staged entries so the engine never has to interpret an untrusted ZIP directory.
+    internal static void InstallOpen(ModArchivePlan plan, string game, LanRoom room, CancellationToken token)
+    {
+        if (!room.Vulkan || OpenRFactor.ValidData(game) == null) throw new IOException("Choose valid Open-rFactor game data.");
+        Review(plan,game,room);
+        string destination = OpenPackage(game,plan);
+        if (SafeFiles.CrossesReparsePoint(destination,game)) throw new IOException("Cannot install into a linked Mods folder.");
+        var folder = Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        string temp = Path.Combine(folder.FullName,Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            Write(plan.StagingFolder,room.Series,plan.Files.Select(f => f.StagedPath).ToArray(),temp,token);
+            token.ThrowIfCancellationRequested();
+            File.Move(temp,destination,false);
+        }
+        finally { File.Delete(temp); }
+    }
+
+    internal static ModArchivePreview Review(ModArchivePlan plan, string game, LanRoom room)
+    {
+        if (room.CarFilter == null || room.Offer == null || !room.Offer.Valid || !room.Offer.Sha256.Equals(plan.ArchiveSha256,StringComparison.OrdinalIgnoreCase) ||
+            !plan.CanInstall || plan.Ignored.Count != 0 || plan.NestedArchives.Count != 0 ||
+            plan.Files.Any(f => !Allowed(f.TargetPath,room.Series) || !f.TargetPath.Equals(f.StagedPath,StringComparison.OrdinalIgnoreCase) ||
+                Path.GetExtension(f.TargetPath).ToLowerInvariant() is ".gdb" or ".scn" && LanRoom.ContentId(f.TargetPath)!=room.Track) ||
+            !plan.Files.Any(f => f.TargetPath.EndsWith(".rfm",StringComparison.OrdinalIgnoreCase)) ||
+            !plan.Files.Any(f => f.TargetPath.EndsWith(".veh",StringComparison.OrdinalIgnoreCase)) ||
+            !plan.Files.Any(f => f.TargetPath.EndsWith(".gdb",StringComparison.OrdinalIgnoreCase) && LanRoom.ContentId(f.TargetPath)==room.Track) ||
+            !plan.Files.Any(f => f.TargetPath.EndsWith(".scn",StringComparison.OrdinalIgnoreCase) && LanRoom.ContentId(f.TargetPath)==room.Track))
+            throw new IOException("The ZIP contains unexpected files or is missing the selected cars or layout.");
+        var filter = RfFilter.Compile(room.CarFilter);
+        foreach (var car in plan.Files.Where(f => f.TargetPath.EndsWith(".veh",StringComparison.OrdinalIgnoreCase)))
+        {
+            var text = RfText.ReadText(Path.Combine(plan.StagingFolder,car.StagedPath),256*1024);
+            var classes = RfText.Get(RfText.Parse(text),"Classes");
+            if (string.IsNullOrWhiteSpace(classes) || !filter.Matches(RfFilter.Words(classes)))
+                throw new IOException("The ZIP contains a car outside the advertised classes.");
+        }
+        var preview = ModArchiveInstaller.Preview(plan,game,openData:room.Vulkan);
+        if (preview.ReplacedCount > 0) throw new IOException("Existing files differ. No files installed. Check the mod versions with the host.");
+        return preview;
+    }
+}

@@ -1,11 +1,22 @@
 diff --git a/game/apps.c b/game/apps.c
-index b958804..9470957 100644
+index b958804..6bc1347 100644
 --- a/game/apps.c
 +++ b/game/apps.c
-@@ -1349,6 +1349,23 @@ int apps_test_series(const char *file) {
+@@ -1349,6 +1349,34 @@ int apps_test_series(const char *file) {
      return 1;
  }
  
++/* The server resolves the submitted filename exactly as apps_net_entry_add does.
++   Never trust a class supplied by a joining client. */
++int apps_rf_permitted(const char *file) {
++    if (!rf_mp_classes[0]) return 1;
++    const CatalogItem *car = vehicle_named(file);
++    if (!car || !car->accepted || !rfm_filter_match(rf_mp_classes, car->classes)) return 0;
++    for (int i = 0; i < g_cat->visible_count; ++i)
++        if (&g_cat->vehicles[g_cat->visible[i]] == car) return 1;
++    return 0;
++}
++
 +/* The desktop launcher sends exact catalog paths, never a partial label. */
 +int apps_launch_pick(const char *vehicle, const char *track) {
 +    char path[PATH_CAP * 3];
@@ -27,10 +38,19 @@ index b958804..9470957 100644
      const CatalogItem *car = vehicle_named(file);
      /* The series' list only: the car must be one the rFm shows. */
 diff --git a/game/apps.h b/game/apps.h
-index db9d912..3a4fd7c 100644
+index db9d912..2b48571 100644
 --- a/game/apps.h
 +++ b/game/apps.h
-@@ -258,6 +258,7 @@ const struct RfmList *apps_rfm_list(void);
+@@ -197,6 +197,8 @@ const struct Rfm *apps_rfm(void);
+    the field's next entry (its VEH's file name, its driver, its upgrade code or 0), the entry's index or -1 when the VEH
+    is not installed; the player's VEH file name and the series' rFm file name for the messages. */
+ void apps_net_field(int on);
++extern char rf_mp_classes[121];
++int apps_rf_permitted(const char *file);
+ int apps_net_entry_add(const char *veh_file, const char *driver, const unsigned char *code);
+ /* 1 when the VEH of that file name is installed. */
+ int apps_net_vehicle_known(const char *veh_file);
+@@ -258,6 +260,7 @@ const struct RfmList *apps_rfm_list(void);
     returns the count; apps_replay_describe gives its description on one line ('|' between lines); apps_replay_path the
     picked file. apps_replay_prepare, for PLAY REPLAY: the GDB of its track, our car's VEH, and the slots of the other
     cars found installed, which become the opponent field while the replay session is loaded. */
@@ -83,7 +103,7 @@ index 4cf31de..9c978e3 100644
      replay_files_refresh();
      if (index >= 0 && index < g_rp_count) g_rp_pick = index;
 diff --git a/game/content.c b/game/content.c
-index 28b24d8..e6f50f7 100644
+index 28b24d8..0a0653d 100644
 --- a/game/content.c
 +++ b/game/content.c
 @@ -1047,12 +1047,16 @@ static unsigned name_hash(const char *s) {
@@ -132,7 +152,27 @@ index 28b24d8..e6f50f7 100644
          car->accepted = rfm_filter_match(filter, car->classes);
          if (car->accepted) g_acc_count++;
          else g_acc_pace++;
-@@ -1216,11 +1226,12 @@ void content_filter(Catalog *catalog, const Rfm *rfm, OwnedTest owned, void *ctx
+@@ -1160,6 +1170,9 @@ void content_filter_report(char *out, size_t cap) {
+     }
+ }
+ 
++/* Per-process launcher selection. Empty for native servers and offline sessions. */
++char rf_mp_classes[121];
++
+ void content_filter(Catalog *catalog, const Rfm *rfm, OwnedTest owned, void *ctx) {
+     char filter[200], keep_track[PATH_CAP];
+     const CatalogItem *current = content_selected_vehicle(catalog);
+@@ -1182,7 +1195,8 @@ void content_filter(Catalog *catalog, const Rfm *rfm, OwnedTest owned, void *ctx
+     catalog->visible_count = 0;
+     for (i = 0; i < catalog->vehicle_count; i++) {
+         const CatalogItem *car = &catalog->vehicles[i];
+-        if (!car->accepted || !rfm_filter_match(filter, car->classes)) {
++        if (!car->accepted || !rfm_filter_match(filter, car->classes) ||
++            (rf_mp_classes[0] && !rfm_filter_match(rf_mp_classes, car->classes))) {
+             continue;
+         }
+         if (catalog->only_owned && owned && !owned(ctx, car)) {
+@@ -1216,11 +1230,12 @@ void content_filter(Catalog *catalog, const Rfm *rfm, OwnedTest owned, void *ctx
              continue;
          }
          for (k = 0; k < catalog->visible_track_count && !same; k++) same = strcasecmp(catalog->tracks[catalog->visible_tracks[k]].stem, t->stem) == 0;
@@ -4426,3 +4466,23 @@ index 5251add..05465c1 100644
      pc.tex[0] = VK_TEX_WORD(hi, VK_SAMPLER(0, 0));
      pc.tex[1] = VK_TEX_WORD(li, VK_SAMPLER(0, 0));
      vkCmdPushConstants(cb, vk_prog_layout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+diff --git a/game/net_cars.c b/game/net_cars.c
+index cf5c7ed..4a21ce9 100644
+--- a/game/net_cars.c
++++ b/game/net_cars.c
+@@ -530,6 +530,15 @@ void host_ready(Peer *pe, const uint8_t *p, int n) {
+         net_say("net: %s: Not Ready In Time For Race", pe->name);
+         return;
+     }
++    /* Keep protocol 24 and its normal vehicle refusal for stock clients. */
++    if (!apps_rf_permitted(r.veh)) {
++        NetBye b = {5, "Vehicle class not allowed on this server"};
++        send_rel(pe, NET_BYE, pl, net_write_bye(pl, NET_PAYLOAD, &b));
++        pe->closing = 1;
++        pe->close_at = thread_now_s() + 2.0;
++        net_say("net: vehicle %s refused by host class filter %s", r.veh, rf_mp_classes);
++        return;
++    }
+     /* Unique Vehicle Check (spec_multijoueur 13.5). */
+     if (net_option("Unique Vehicle Check", 0) > 0.5f) {
+         for (s = 0; s < NET_SLOTS; s++) {

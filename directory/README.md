@@ -1,9 +1,11 @@
 # rFactor 1 VR Internet directory
 
 The launcher uses `GET /v1/rooms` to refresh the protected list on demand. A host
-opts in separately for each run. After the game binds its ports, the launcher
-sends an authenticated `PUT` once a minute, sooner if the human driver count
-changes (at most once per ten seconds), and a `DELETE` when hosting ends.
+opts in separately for each run. Opening a lobby advertises a waiting event
+with a ready count. Hosting directly skips that step. Once both game ports are
+bound, the launcher advertises the same event as joinable. It sends a signed
+`PUT` once a minute, sooner on start or count changes (at most once per ten
+seconds for counts), and a `DELETE` when hosting ends.
 Clients never send their game password to the directory. The launcher's random
 per-room key authorizes changes to one address and port. The Worker
 stores only a SHA-256 digest and uses the Cloudflare-provided source IPv4 address.
@@ -37,8 +39,13 @@ renewal. Never log tokens, signatures, host keys or personal addresses.
 
 Browsing returns room details and an opaque ID. Only a separate signed
 `GET /v1/rooms/{id}` returns the current address and port, subject to tighter
-limits. The launcher requests it on Join. A game password protects entry after
-the address is resolved. Direct connections expose the address to that client.
+limits. Waiting lobbies cannot be resolved. The launcher requests the endpoint
+on Join or after the driver confirms a download. If the driver and host share
+a public IPv4 address, the response also includes the host's LAN discovery ID.
+The list omits the address, port and LAN ID. For shared events the list includes
+the ZIP size, SHA-256 and TLS certificate fingerprint. Content goes directly
+from the host launcher to the driver. Both engines use the same validated class
+list and optional download metadata. The game and host launcher handle passwords.
 
 Enrollment is automatic. This proves possession of a registered key. It cannot
 prove that a caller runs an unmodified launcher or prevent a custom client from

@@ -76,6 +76,15 @@ internal static class MultiplayerTests
         File.WriteAllBytes(engine, Encoding.ASCII.GetBytes(new string(' ',65532) + "rf1vr-mp/1/24/" + hash + "     "));
         var identity = Multiplayer.OpenIdentity(engine);
         check(identity == "Vulkan/24/" + hash, "Embedded network identity read across buffers");
+        check(Refused(() => Multiplayer.OpenIdentity(engine,requireClasses:true)),
+            "An older host cannot silently advertise unenforced car restrictions");
+        File.AppendAllText(engine,"RF1VRClasses");
+        check(Multiplayer.OpenIdentity(engine,requireClasses:true) == identity,
+            "Host class support keeps the stock multiplayer identity");
+        var forward = Modern.MultiplayerPage.ForwardingHint(35492,true);
+        check(forward.Contains("UDP 35492") && forward.Contains("UDP 35392") && forward.Contains("forward TCP 35493") &&
+            !Modern.MultiplayerPage.ForwardingHint(35492,false).Contains("forward TCP") && forward.Contains("LAN only"),
+            "Forwarding instructions use the selected game, query and optional download ports");
         var open = new OpenRFactor(game, engine);
         var drive = new OpenDrive("race", "Driver", "series.rfm", "car.veh", "layout.gdb", Laps: 8, Opponents: 2, Rules: rules);
         var args = open.Plan(drive, true, rulesBuild:true, lobby:host).ArgumentList;
@@ -86,6 +95,14 @@ internal static class MultiplayerTests
         args = open.Plan(drive with { Mode = "menu" }, true, rulesBuild:true, lobby:join).ArgumentList;
         check(Value("RF1VRSession") == "join" && Value("RF1VRPlayerName") == "Racer42" && Value("RF1VRAddress") == join.Endpoint && Value("RF1VRCar") == null,
             "Open join uses game port and native vehicle selection");
+        check(Value("RF1VRClasses") == null && Refused(() => (join with { CarFilter="|RC2|*" }).Validate("")),
+            "Unrestricted stock joins keep the normal picker and untrusted filters are refused");
+        foreach (var lobby in new[] {host,join})
+        {
+            args = open.Plan(drive,true,rulesBuild:true,lobby:lobby with {CarFilter="|RC2|RC3"}).ArgumentList;
+            check(Value("RF1VRClasses") == "|RC2|RC3" && Value("~Mod Downloads") == "0",
+                "Open host and launcher join use the same local mixed-class selection without native downloads");
+        }
         var room = new LanRoom(Guid.NewGuid(),identity,"Saturday GP",35492,"SERIES","LAYOUT","8 laps",6,true,false);
         check(room.Problem(identity,[("Series.rfm",@"folder\layout.scn")]) == null &&
             room.Problem(identity,[]) != null && room.Problem("D3D9/1.255",[]) != null && room.Problem("Vulkan/24/other",[]) != null,
@@ -103,6 +120,17 @@ internal static class MultiplayerTests
         check(Until(() => client.Entries.Single().Room is { Ready: 2, Started: true, Slots: "1/6" }) &&
               entry.Room.Drivers == "1/6 ready", "LAN distinguishes ready drivers from connected drivers");
         Occupancy(server.Host,check);
+        var target = new InternetRooms.Target("192.0.2.1",room.Port,room.Id);
+        var listing = room with { Id=Guid.NewGuid(), Port=0, Started=true };
+        check(LanLobby.MatchesHost(client.Entries.Single(),listing,target) &&
+            !LanLobby.MatchesHost(client.Entries.Single(),listing,target with {LanId=Guid.NewGuid()}) &&
+            !LanLobby.MatchesHost(client.Entries.Single(),listing,target with {Port=34397}) &&
+            !LanLobby.MatchesHost(client.Entries.Single(),listing with {Track="OTHER"},target),
+            "Internet join can only use the matching local server on the same connection");
+        check((host with { CarFilter="|RC2|RC3" }).PlayerKeys()["MULTI Allowed Vehicles"]=="|RC2|RC3" &&
+            new[] { "RC2","|","|RC2\nOther","|RC2|*","|RC2\\x" }.All(s=>Refused(()=>(host with {CarFilter=s}).Validate(""))),
+            "Dedicated class restriction replaces stale filters and accepts only simple class names");
+        Task.Run(() => Transfer(data,check)).GetAwaiter().GetResult();
         var day = host with { Practice=165, Qualify=0, TrackDay=true };
         day.Validate("");
         args = open.Plan(drive,true,rulesBuild:true,lobby:day).ArgumentList;
@@ -111,6 +139,104 @@ internal static class MultiplayerTests
             "Track Day is practice only on both engines");
         Task.Run(() => DirectoryLoop(server.Host!,check)).GetAwaiter().GetResult();
         Coop(data,check);
+    }
+
+    private static async Task Transfer(string data, Action<bool,string> check)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(data,"event-"+Guid.NewGuid().ToString("N"))).FullName;
+        var source = Path.Combine(folder,"source");
+        string Add(string relative, string text)
+        {
+            string path = Path.Combine(source,relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path,text);
+            return path;
+        }
+        var vehicles = Path.Combine(source,@"GameData\Vehicles");
+        var layouts = Path.Combine(source,@"GameData\Locations");
+        string prefix = @"GameData\Vehicles\Rayzor\RC2\Kodi\";
+        string circuit = @"GameData\Locations\Mills\Long\Mills_Long";
+        var car = new CarInfo(Add(prefix+"Kodi_60.veh","Classes=RC2 Rayzor"),"Kodi #60","Kodi","60","", "RC2 Rayzor","",vehicles);
+        var track = new TrackInfo(Add(circuit+".gdb","Mills_Long"),Add(circuit+".scn","MASFile=Mills.mas"),null,
+            "Mills_Long","Mills","","","","",layouts,"");
+        var mod = new ModInfo("Test.rfm",Add(@"rFm\Test.rfm","Mod Name = Test"),"Test","",null,"*","*",new Dictionary<string,string>(),
+            [],[],vehicles,layouts,true,[car],[track]);
+        Add(@"GameData\Locations\Mills\Mills.mas","map");
+        Add(@"GameData\Locations\Mills\Short\Mills_Short.scn","unselected");
+        Add(@"GameData\Vehicles\Rayzor\RC.hdv","Normal=RC_Engine // engine");
+        Add(@"GameData\Vehicles\Rayzor\RC_Engine.ini","engine");
+        Add(prefix+"private.ini","private");
+        Add(prefix+"Kodi_60.dds","paint");
+        Add(prefix+"Other.veh","Classes=RC1");
+        Add(prefix+"helper.dll","program");
+        Add(@"UserData\Player\Player.PLR","private");
+        var paths = EventPack.Select(source,mod,track,[car]);
+        check(Multiplayer.PrimaryClass(car.Classes)=="RC2" && paths.Length==8 &&
+            paths.Contains(@"GameData\Vehicles\Rayzor\RC_Engine.ini") && !paths.Contains(prefix+"private.ini") &&
+            paths.Contains(prefix+"Kodi_60.dds") && !paths.Contains(prefix+"Other.veh") &&
+            !EventPack.Allowed(@"GameData\Vehicles\..\UserData\a.ini","TEST") &&
+            !EventPack.Allowed(@"rFm\Other.rfm","TEST"),"Event ZIP includes selected content and shared assets only");
+        string zip = Path.Combine(folder,"event.zip");
+        EventPack.Write(source,"TEST",paths,zip,default);
+        using var service = new EventTransfer(zip,0,"Race123",false,IPAddress.Loopback);
+        var room = new LanRoom(Guid.NewGuid(),"D3D9/1.255","Test",34397,"TEST","MILLS_LONG","Practice",8,true,true,
+            CarFilter:"|RC2", Offer:service.Offer);
+        check(room.Valid && !(room with {Started=false}).Valid && !(room with { Offer=service.Offer with {Bytes=-1}}).Valid,
+            "Sharing needs a running server and a bounded offer");
+        async Task Get(string name, string password) => await EventTransfer.Receive(service.Offer,IPAddress.Loopback,service.Port,
+            password,Path.Combine(folder,name),default);
+        try { await Get("bad.zip","Wrong"); check(false,"Refuse wrong sharing password"); }
+        catch (IOException) { check(true,"Wrong sharing password rejected"); }
+        check(!EventPack.Allowed(@"GameData\Vehicles\RC2\plugin.dll","TEST"),
+            "Never install code from the server");
+        await Get("download.zip","Race123");
+        var received = Path.Combine(folder,"download.zip");
+        check(SafeFiles.Sha256(received)==service.Offer.Sha256,"Password-protected direct ZIP transfer and SHA-256");
+        var client = Directory.CreateDirectory(Path.Combine(folder,"client")).FullName;
+        File.WriteAllBytes(Path.Combine(client,"rFactor.exe"),[]);
+        var plan = ModArchiveInstaller.Inspect(received,folder,EventPack.Limits);
+        try
+        {
+            try { EventPack.Review(plan with {ArchiveSha256=SafeFiles.Sha256("Other data"u8)},client,room);
+                  check(false,"Modified ZIP rejected"); }
+            catch(IOException) { check(true,"Modified ZIP rejected before installation"); }
+            try { EventPack.Review(plan,client,room with {CarFilter="|RC1"}); check(false,"Other class rejected"); }
+            catch(IOException) { check(true,"Reject cars outside the advertised classes"); }
+            check(EventPack.Review(plan,client,room).NewCount==8,"Inspect before installing files");
+            var vulkan = room with {Engine=RoomOccupancy.Stock081};
+            var dataOnly = Path.Combine(folder,"open");
+            Directory.CreateDirectory(Path.Combine(dataOnly,"GameData"));
+            Directory.CreateDirectory(Path.Combine(dataOnly,"UIData"));
+            File.WriteAllText(Path.Combine(dataOnly,@"UIData\UI.OSC"),"");
+            check(vulkan.Valid && (vulkan with {Port=0}).ValidSummary &&
+                EventPack.Review(plan,dataOnly,vulkan).NewCount == 8,
+                "Open-rFactor accepts a verified event in a separate data-only installation");
+            EventPack.InstallOpen(plan,dataOnly,vulkan,default);
+            var package = EventPack.OpenPackage(dataOnly,plan);
+            check(File.Exists(package) && !File.Exists(Path.Combine(dataOnly,prefix+"Kodi_60.veh")),
+                "Open event installs as one Mods ZIP without writing loose files");
+            try { EventPack.InstallOpen(plan,dataOnly,vulkan,default); check(false,"Existing ZIP preserved"); }
+            catch(IOException) { check(true,"An existing Open-rFactor package is never overwritten"); }
+            var name = Path.GetFileName(package);
+            var series = OpenCatalog.Read(["V\t2\tBridge","S\tTest.rfm\tTest","A\t"+name+"\t",
+                $"C\t{prefix}Kodi_60.veh\tKodi\t\t\tTest.rfm\tKodi\tRC2 Rayzor\t\t{name}",
+                $"T\t{circuit}.gdb\tMills\t\t\tTest.rfm\t\t\t\t{name}","E\t1\t"]).Series.Single();
+            using (var mounts = new EventMounts(dataOnly))
+            {
+                var openPaths = EventPack.SelectOpen(dataOnly,series,series.Tracks.Single(),series.Cars.ToArray(),mounts,default);
+                check(paths.SequenceEqual(openPaths,StringComparer.OrdinalIgnoreCase),
+                    "Mounted series, car and track re-export only the same eligible event files");
+                EventPack.Write(dataOnly,"TEST",openPaths,Path.Combine(folder,"shared-again.zip"),default,mounts);
+                try { mounts.Load([@"..\outside.zip"],default); check(false,"Outside source refused"); }
+                catch(IOException) { check(true,"Mounted archive names cannot escape Mods"); }
+            }
+            var receipt = ModArchiveInstaller.Install(plan,client,Path.Combine(folder,"receipts"),newFilesOnly:true);
+            check(EventPack.Review(plan,client,room).NewCount==0 && receipt.Files.Count==8,"Install missing event files once");
+            File.WriteAllText(Path.Combine(client,prefix+"Kodi_60.dds"),"other");
+            try { EventPack.Review(plan,client,room); check(false,"Conflict refused"); }
+            catch(IOException) { check(true,"Conflicting local files prevent installation"); }
+        }
+        finally { ModArchiveInstaller.DeleteStaging(plan); }
     }
 
     private static void Occupancy(LanRoom room, Action<bool,string> check)
@@ -206,7 +332,8 @@ internal static class MultiplayerTests
             if (request.Method == HttpMethod.Get)
             {
                 var room = JsonSerializer.Deserialize<LanRoom>(Calls[0].Data!)!;
-                json = path == "/v1/rooms" ? JsonSerializer.Serialize(new[] {room with {Port=0,Region="EU",EdgePing=17},room,room with {Port=0,Started=false}}) :
+                json = path == "/v1/rooms" ? JsonSerializer.Serialize(new[] {room with {Port=0,Region="EU",EdgePing=17},room,
+                    room with {Port=0,Started=false},room with {Port=0,Started=false,Connected=null,Ready=1}}) :
                     path == "/v1/rooms/"+room.Id ? JsonSerializer.Serialize(new {Address,room.Port}) : "{}";
             }
             return new(HttpStatusCode.OK) { Content = new StringContent(json) };
@@ -225,12 +352,13 @@ internal static class MultiplayerTests
         await posted.Task.WaitAsync(TimeSpan.FromSeconds(2));
         var list = await InternetRooms.Browse(CancellationToken.None,client);
         var calls = handler.Calls;
-        check(list is [{ Internet:true,Address:"" }] && list[0].Room == (room with { Port=0,Region="EU",EdgePing=17 }) && calls.Count == 2 &&
+        check(list is [{ Internet:true,Address:"" }, { Internet:true, Address:"",Room.Started:false }] &&
+              list[0].Room == (room with { Port=0,Region="EU",EdgePing=17 }) && calls.Count == 2 &&
               handler.Sessions == 1 && calls[0].Method == HttpMethod.Put && calls[0].Key?.Length == 64 &&
               calls[1].Key == "" && !calls[0].Data!.Contains(calls[0].Key!), "Authenticated browse never resolves an address or shares host credentials");
         handler.Expired = true;
         var target = await InternetRooms.Resolve(room.Id,CancellationToken.None,client);
-        check(target == "192.0.2.1:"+room.Port && handler.Sessions == 2 && calls[2].Key == "", "Join transparently renews expired credentials");
+        check(target.Endpoint == "192.0.2.1:"+room.Port && handler.Sessions == 2 && calls[2].Key == "", "Join transparently renews expired credentials");
         foreach (var ip in new[] {"127.0.0.1","10.0.0.1","100.65.0.1","::1","224.1.1.1"})
         {
             handler.Address = ip;

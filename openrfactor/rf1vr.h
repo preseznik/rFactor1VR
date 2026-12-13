@@ -130,7 +130,11 @@ static void rf_content_row(int fd, char kind, const CatalogItem *item, const cha
                 plat_close(in);
             }
     }
-    int n = snprintf(line,sizeof(line),"%c\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",kind,path,label,meta,art,mount,team,classes,issue);
+    char source[PATH_CAP] = "";
+    if (mounted) modfs_archive_of(virtual_path,source,sizeof(source));
+    if (strpbrk(source,"\t\r\n")) rf_fail("Invalid archive name.");
+    int n = snprintf(line,sizeof(line),"%c\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",kind,path,label,meta,art,mount,team,classes,issue,
+                     path_to_system(source,raw,sizeof(raw)));
     if (n < 0 || (size_t)n >= sizeof(line) || plat_write(fd,line,n) != n) rf_fail("Catalog export failed.");
 }
 
@@ -152,6 +156,7 @@ static void rf_catalog(const char *root) {
         rfm_set_current(series);
         content_filter(cat, series, 0, 0);
         rf_row(fd, 'S', series->file, series->name);
+        if (*modfs_selected()) rf_row(fd, 'A', modfs_selected(), "");
         for (j = 0; j < cat->visible_count; ++j) {
             const CatalogItem *car = &cat->vehicles[cat->visible[j]];
             rf_content_row(fd, 'C', car, series->file);
@@ -214,6 +219,17 @@ static void rf_multiplayer(int host) {
     apps_test_game_mode(GAME_MODE_MULTIPLAYER);
     settings_multi(1);
     apps_mods_online(1);
+    const char *classes = rf_option("RF1VRClasses");
+    if (*classes) {
+        if (strlen(classes) >= sizeof(rf_mp_classes) || classes[0] != '|' ||
+            classes[strspn(classes, "|ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")])
+            rf_fail("Invalid multiplayer vehicle classes.");
+        str_copy(rf_mp_classes,sizeof(rf_mp_classes),classes);
+        if (host) apps_test_filter(classes);
+        char line[160];
+        snprintf(line,sizeof(line),"Multiplayer vehicle classes: %s",classes);
+        log_line(line);
+    }
     rf_net_launch(host ? rf_option("RF1VRRoom") : NULL, password ? password : "",
                   host ? rf_int("RF1VRPort", 1125, 65526) : 0, host ? rf_int("RF1VRPlayers", 2, 104) : 0,
                   host ? rf_int("RF1VROpponents", 0, 32) : 0, practice, qualify);

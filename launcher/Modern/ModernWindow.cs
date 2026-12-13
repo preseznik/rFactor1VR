@@ -185,9 +185,9 @@ internal sealed partial class ModernWindow : Window
         BuildDrivePage();
         BuildChampionshipsPage();
         multiplayer = new(() => OpenSelected ? openPages : null,
-            () => new(Ui.Selected(profile), Ui.Selected(mod), Ui.Selected(track), car.Text, track.Text, CurrentRace()),
+            () => new(Ui.Selected(profile), Ui.Selected(mod), Ui.Selected(track), car.Text, track.Text, CurrentRace(), Ui.Selected(car)),
             () => content, StartMultiplayer, () => ShowPage("Drive"),
-            useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall);
+            useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall, () => RescanContent(asked:true));
         multiplayer.ActionChanged += text => { launchDesktop.Text = text; launchVr.Text = text + " in VR"; };
         Page("Multiplayer", "Drive", "Multiplayer", 1300).Add(multiplayer.Content);
         RegisterOpenSections(multiplayer.Content);

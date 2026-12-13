@@ -1,0 +1,109 @@
+namespace RFactor1VR.Modern;
+
+using System.Windows;
+using System.Windows.Controls;
+
+internal sealed partial class MultiplayerPage
+{
+    private readonly Action rescan;
+    private readonly PageStack carPanel = new();
+    private readonly Tick mixed = Ui.Check("MixedClasses","Mixed classes");
+    private readonly ComboBox extraClass = Ui.Combo("ExtraClass");
+    private readonly TextBlock classInfo = Ui.Hint("");
+    private readonly TextBox allowed = new TextBox { IsReadOnly=true, Height=96, VerticalScrollBarVisibility=ScrollBarVisibility.Auto }.Named("AllowedCars");
+    private readonly HashSet<string> extras = new(StringComparer.OrdinalIgnoreCase);
+    private string? gridKey;
+
+    private string Filter(string primary) => "|" + primary + (mixed.Checked ?
+        string.Concat(extras.Order(StringComparer.OrdinalIgnoreCase).Select(c => "|" + c)) : "");
+
+    private void BuildCars()
+    {
+        hostPanel.Add(carPanel);
+        var add = Ui.Button("Add class","AddClass");
+        var reset = Ui.Button("Clear extras","ClearClasses");
+        var edit = Ui.Row(extraClass, add, reset);
+        extraClass.Width = 255;
+        Field(carPanel,"Allowed cars",mixed);
+        carPanel.Add(edit);
+        Ui.Shown(edit,false);
+        carPanel.Add(classInfo);
+        carPanel.Add(allowed);
+        mixed.CheckedChanged += (_,_) => { Ui.Shown(edit,mixed.Checked); ShowCars(); };
+        add.Click += (_,_) => {
+            if (extraClass.SelectedItem is Option option)
+            {
+                extras.Add(option.Value);
+                ShowCars();
+            }
+        };
+        reset.Click += (_,_) => { extras.Clear(); ShowCars(); };
+    }
+
+    private string? EventRoot => openPages is { } open ? open.Install.Game : game();
+
+    // Vulkan's catalog includes mounted paths that the Direct3D catalog cannot see.
+    private IEnumerable<OpenItem> GridCars(string series)
+    {
+        if (openPages is { } open)
+            return (open.LobbySeries(series)?.Cars ?? []).Where(c => !RfFilter.Words(c.Classes).Overlaps(["AI_ONLY","PaceCar"]));
+        return (catalog()?.FindMod(series)?.Cars ?? []).Where(c => c.Drivable)
+            .Select(c => new OpenItem(c.Path,c.Description,Team:c.Team,Classes:c.Classes));
+    }
+
+    private string? SelectedClass(string? series, string? file)
+    {
+        if (series == null || file == null) return null;
+        var path = OpenSelected ? file : catalog()?.FindCar(file)?.Path;
+        var car = GridCars(series).FirstOrDefault(c => c.Id.Equals(path,StringComparison.OrdinalIgnoreCase));
+        return car == null ? null : Multiplayer.PrimaryClass(car.Classes);
+    }
+
+    private IEnumerable<OpenItem> Eligible(string series, string classes)
+    {
+        var filter = RfFilter.Compile(classes);
+        return GridCars(series).Where(c => filter.Matches(RfFilter.Words(c.Classes)));
+    }
+
+    private void UpdateCars()
+    {
+        Ui.Shown(carPanel,!Coop);
+        if (Coop) return;
+        var drive = Selection;
+        var key = $"{OpenSelected}|{EventRoot}|{drive.Series}|{drive.Car}";
+        if (gridKey != key)
+        {
+            gridKey = key;
+            extras.Clear();
+            mixed.Checked = false;
+        }
+        var primary = SelectedClass(drive.Series,drive.Car);
+        var groups = GridCars(drive.Series ?? "").GroupBy(c => Multiplayer.PrimaryClass(c.Classes),StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Key != null && !string.Equals(g.Key,primary,StringComparison.OrdinalIgnoreCase))
+            .OrderBy(g => g.Key,StringComparer.OrdinalIgnoreCase)
+            .Select(g => new Option(g.Key!, $"{g.Key} · {g.First()}")).ToArray();
+        extras.IntersectWith(groups.Select(g => g.Value));
+        extraClass.ItemsSource = groups;
+        extraClass.SelectedIndex = groups.Length > 0 ? 0 : -1;
+        mixed.IsEnabled = groups.Length > 0;
+        ShowCars();
+    }
+
+    private void ShowCars()
+    {
+        var drive = Selection;
+        if (drive.Series == null || SelectedClass(drive.Series,drive.Car) is not { } primary)
+        {
+            classInfo.Text = "Choose an installed series and a car with a class on Quick drive.";
+            allowed.Clear();
+            return;
+        }
+        var filter = Filter(primary);
+        var names = Eligible(drive.Series,filter).Select(c => string.Join("  ·  ",
+                new[] { OpenSelected ? Path.GetFileNameWithoutExtension(c.Id) : null, c.ToString(), c.Team }
+                    .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase)))
+            .Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        classInfo.Text = $"{filter[1..].Replace("|",", ")}  ·  {names.Length} cars. Drivers choose a vehicle within the permitted classes.";
+        allowed.Text = string.Join(Environment.NewLine,names);
+    }
+}

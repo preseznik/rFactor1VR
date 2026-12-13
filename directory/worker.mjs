@@ -14,9 +14,23 @@ function advert(r) {
       !number(Port,1125,65526) || !number(Seats,2,Engine.startsWith("D3D9") ? 32 : 104) ||
       (Connected != null && !number(Connected,0,Seats)) ||
       ![Series, Track, Weekend].every(text) || [Series, Track].some(v => /[\\/:]/.test(v)) ||
-      typeof Locked !== "boolean" || r.Started !== true || !number(Weather,0,4) ||
+      typeof Locked !== "boolean" || typeof r.Started !== "boolean" || !number(Weather,0,4) ||
+      (!r.Started && (Connected != null || !number(r.Ready,1,Seats))) ||
       !["Weekend","Track day","Co-op"].includes(Mode)) return null;
-  return { Id, Engine, Name, Port, Series, Track, Weekend, Seats, Connected, Locked, Mode, Weather, Started: true };
+  const room = { Id, Engine, Name, Port, Series, Track, Weekend, Seats, Connected, Locked, Mode, Weather, Started:r.Started };
+  if (!r.Started) room.Ready = r.Ready;
+  if (r.CarFilter != null) {
+    if (typeof r.CarFilter !== "string" || r.CarFilter.length > 120 ||
+        !/^(?:\|[a-zA-Z0-9_.-]{1,48})+$/.test(r.CarFilter)) return null;
+    room.CarFilter = r.CarFilter;
+  }
+  if (r.Offer != null) {
+    const {Bytes,Sha256,Certificate} = r.Offer;
+    const hash = h => typeof h === "string" && /^[A-F0-9]{64}$/.test(h);
+    if (!room.CarFilter || !room.Started || !number(Bytes,1,2147483648) || !hash(Sha256) || !hash(Certificate)) return null;
+    room.Offer = {Bytes,Sha256,Certificate};
+  }
+  return room;
 }
 
 export default {
@@ -38,13 +52,18 @@ export default {
     if (result) return result;
     if (join) {
       const row = await env.DB.prepare(
-        "SELECT ip,port FROM rooms WHERE json_extract(advert, '$.Id')=? AND expires>?")
+        "SELECT ip,port,json_extract(advert,'$.LanId') AS lanId FROM rooms " +
+        "WHERE json_extract(advert,'$.Id')=? AND expires>? AND json_extract(advert,'$.Started')=1")
         .bind(join[1],now).first();
-      return row ? reply(200,{Address:row.ip,Port:row.port}) : reply(404,{error:"Room unavailable"});
+      if (!row) return reply(404,{error:"Server unavailable"});
+      const target = {Address:row.ip,Port:row.port};
+      // Only a joining client behind the same public IP can match this host's LAN beacon.
+      if (row.ip === ip && row.lanId) target.LanId = row.lanId;
+      return reply(200,target);
     }
     if (method === "GET") {
       const {results} = await env.DB.prepare(
-        "SELECT json_remove(advert,'$.Port') AS summary FROM rooms WHERE expires > ? ORDER BY expires DESC LIMIT 128").bind(now).all();
+        "SELECT json_remove(advert,'$.Port','$.LanId') AS summary FROM rooms WHERE expires > ? ORDER BY expires DESC LIMIT 128").bind(now).all();
       return reply(200, results.map(row => JSON.parse(row.summary)));
     }
     // Cloudflare sets this header at ingress. Never accept a forwarded address in JSON.
@@ -72,6 +91,7 @@ export default {
     // Namespace the handle by the private lease. A host cannot copy another
     // room's visible ID and redirect its join requests to a different endpoint.
     const id = await digest([hash,ip,room.Port,room.Id].join("/"));
+    room.LanId = room.Id;
     room.Id = [id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20,32)].join("-");
     // A second host can't take over a live lease. One indexed statement per heartbeat.
     const write = await env.DB.prepare("INSERT INTO rooms(ip,port,owner,advert,expires) SELECT ?,?,?,?,? WHERE " +

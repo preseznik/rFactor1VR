@@ -24,7 +24,10 @@ internal sealed class InternetRooms
     }) { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 512 * 1024 };
 
     private static readonly DirectorySession Shared = new(Client);
-    private sealed record Target(string Address, int Port);
+    internal sealed record Target(string Address, int Port, Guid? LanId = null)
+    {
+        internal string Endpoint => $"{Address}:{Port}";
+    }
     private readonly string key = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
     private readonly int port;
     private readonly DirectorySession session;
@@ -38,11 +41,12 @@ internal sealed class InternetRooms
     {
         var data = await (client ?? Shared).Send(HttpMethod.Get,Rooms,cancel);
         var rows = JsonSerializer.Deserialize<LanRoom[]>(data) ?? [];
-        return rows.Take(128).Where(r => r is { ValidSummary:true, Started:true, Port:0 })
+        return rows.Take(128).Where(r => r is { ValidSummary:true, Port:0 } &&
+                (r.Started || r is { Ready:>0, Connected:null }))
             .Select(r => new LanEntry(r,null,0)).ToArray();
     }
 
-    internal static async Task<string> Resolve(Guid id, CancellationToken cancel, DirectorySession? client = null)
+    internal static async Task<Target> Resolve(Guid id, CancellationToken cancel, DirectorySession? client = null)
     {
         var data = await (client ?? Shared).Send(HttpMethod.Get,$"{Rooms}/{id:D}",cancel);
         var target = JsonSerializer.Deserialize<Target>(data);
@@ -50,7 +54,7 @@ internal sealed class InternetRooms
             ip.AddressFamily != AddressFamily.InterNetwork || ip.ToString() != target.Address || LanLobby.Local(ip) ||
             ip.GetAddressBytes()[0] is 0 or >=224 || ip.GetAddressBytes() is [100, >=64 and <=127, _, _])
             throw new HttpRequestException("Invalid Internet server address.");
-        return $"{ip}:{target.Port}";
+        return target;
     }
 
     private Task Send(HttpMethod method, object data, CancellationToken token) =>
@@ -58,7 +62,8 @@ internal sealed class InternetRooms
 
     internal void Publish(LanRoom room, Action<string> status)
     {
-        if (room is not { Valid:true, Started:true } || room.Port != port) throw new IOException("Invalid public room.");
+        if (!room.Valid || room.Port != port || !room.Started && (room.Ready == 0 || room.Connected != null))
+            throw new IOException("Invalid Internet listing.");
         latest = room;
         running ??= Maintain(status);
     }
@@ -72,17 +77,20 @@ internal sealed class InternetRooms
             try {
                 await Send(HttpMethod.Put,room,stop.Token);
                 sent = true;
-                if (!stop.IsCancellationRequested) status("Listed on the Internet. Remote connectivity is unverified.");
+                if (!stop.IsCancellationRequested) status(room.Started ?
+                    "Server listed on the Internet. Remote connectivity is unverified." :
+                    "Lobby listed on the Internet. Drivers can join once you start the server.");
             }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException) {
                 if (!stop.IsCancellationRequested) status("Internet listing failed. Retrying in one minute. " + e.Message);
             }
-            // Keep the one-minute heartbeat. Coalesce joins/leaves into at most one update per ten seconds.
+            // Signal a start promptly. Coalesce count changes and keep the one-minute heartbeat.
             try {
-                for (int i = 0; i < 6; i++)
+                for (int i = 1; i <= 60; i++)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(10),stop.Token);
-                    if (sent && latest!.Connected != room.Connected) break;
+                    await Task.Delay(TimeSpan.FromSeconds(1),stop.Token);
+                    if (latest!.Started != room.Started ||
+                        sent && i >= 10 && (latest.Connected != room.Connected || latest.Ready != room.Ready)) break;
                 }
             }
             catch (OperationCanceledException) { break; }

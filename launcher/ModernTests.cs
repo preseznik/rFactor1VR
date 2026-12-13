@@ -54,6 +54,10 @@ internal static class ModernTests
             window.FindForTest<Modern.ValueSlider>("RoomClock") != null && window.FindForTest<NumberBox>("RoomSeats")?.Maximum == (open ? 104 : 32),
             "Multiplayer host uses this engine’s driver limit and shared time slider");
         check(online.IsEnabled && !online.Checked && !publish.Checked, "Internet hosting requires opt-in");
+        var share = window.FindForTest<Tick>("ShareEvent")!;
+        var classes = window.FindForTest<Tick>("MixedClasses")!;
+        check(!share.Checked && !classes.Checked && window.FindForTest<TextButton>("OpenLobby")?.Text=="Open lobby",
+            "Optional event ZIP sharing and additional vehicle classes start off");
         online.Checked = true;
         check(publish.Checked, "Header Internet checkbox enables listing");
         publish.Checked = false;

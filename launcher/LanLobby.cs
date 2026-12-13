@@ -9,7 +9,7 @@ namespace RFactor1VR;
 // Addresses always come from the UDP sender. The game performs its own authentication and content checks.
 internal sealed record LanRoom(Guid Id, string Engine, string Name, int Port, string Series, string Track, string Weekend,
     int Seats, bool Locked, bool Started, int Ready = 0, string Mode = "Weekend", int Weather = 0,
-    int? Connected = null, string? Region = null, int? EdgePing = null)
+    int? Connected = null, string? Region = null, int? EdgePing = null, string? CarFilter = null, EventOffer? Offer = null)
 {
     internal static string ContentId(string path) => Path.GetFileNameWithoutExtension(path.Replace('\\', '/')).ToUpperInvariant();
     internal bool Vulkan => Engine.StartsWith("Vulkan/", StringComparison.Ordinal);
@@ -19,6 +19,8 @@ internal sealed record LanRoom(Guid Id, string Engine, string Name, int Port, st
     internal string Version => Vulkan ? $"64-bit · net {Engine.Split('/')[1]}" : "32-bit · 1.255";
     internal bool Valid => Port is >= 1125 and <= 65526 && ValidSummary;
     internal bool ValidSummary => Id != Guid.Empty && Seats is >= 2 and <= 104 && Ready >= 0 && Ready <= Seats &&
+        (CarFilter == null || Multiplayer.ValidFilter(CarFilter)) &&
+        (Offer == null || Started && CarFilter != null && Offer.Valid) &&
         (Connected == null || Connected >= 0 && Connected <= Seats) && EdgePing is null or (>= 1 and <= 9999) &&
         Region is null or "US" or "EU" or "NA" or "SA" or "AS" or "AF" or "OC" or "AN" &&
         new[] { Engine, Name, Series, Track, Weekend }.All(x => x is { Length: >0 and <=96 } && !x.Any(char.IsControl)) &&
@@ -57,6 +59,32 @@ internal sealed class LanLobby : IDisposable
     private long sent;
     internal LanRoom? Host { get; set; }
     internal int Ready => ready.Count;
+    internal static bool MatchesHost(LanEntry item, LanRoom listing, InternetRooms.Target target) =>
+        !item.Internet && !item.Native && item.Room.Started && item.Room.Id == target.LanId &&
+        item.Room.Port == target.Port && item.Room.Engine == listing.Engine && item.Room.Name == listing.Name &&
+        item.Room.Series == listing.Series && item.Room.Track == listing.Track && item.Room.Locked == listing.Locked &&
+        item.Room.CarFilter == listing.CarFilter && item.Room.Offer == listing.Offer;
+
+    // The directory confirms the shared public IP on Join. Discover the private
+    // address from the responding socket only, never from a directory field.
+    internal static async Task<LanEntry?> FindHost(LanRoom listing, InternetRooms.Target target, CancellationToken cancel)
+    {
+        if (target.LanId is not Guid id || id == Guid.Empty) return null;
+        try
+        {
+            using var search = new LanLobby();
+            for (int n = 0; n < 20; n++)
+            {
+                if (n % 10 == 0) search.Search(launcherOnly:true);
+                await Task.Delay(50,cancel);
+                search.Poll();
+                if (search.Entries.FirstOrDefault(e => MatchesHost(e,listing,target)) is { } local)
+                    return local;
+            }
+        }
+        catch (SocketException) { } // Public routing may still work.
+        return null;
+    }
     // A launcher host can answer both queries. Keep its extra lobby and event information.
     internal IEnumerable<LanEntry> Entries => rooms.Values.Select(x => x.Entry)
         .OrderBy(x => x.Native).DistinctBy(x => (x.Source, x.Room.Port, x.Room.Engine)).OrderBy(x => x.Room.Name);
@@ -74,13 +102,13 @@ internal sealed class LanLobby : IDisposable
         catch { socket.Dispose(); throw; }
     }
 
-    internal void Search(LanEntry? selected = null, IPAddress? target = null)
+    internal void Search(LanEntry? selected = null, IPAddress? target = null, bool launcherOnly = false)
     {
         query = Guid.NewGuid();
         sent = Environment.TickCount64;
         var packet = new Packet(Protocol, query, selected?.Room.Id ?? Guid.Empty, null);
         socket.SendTo(JsonSerializer.SerializeToUtf8Bytes(packet), new IPEndPoint(selected?.Source ?? target ?? IPAddress.Broadcast, Port));
-        if (Host != null || selected != null || Port != DiscoveryPort) return;
+        if (launcherOnly || Host != null || selected != null || Port != DiscoveryPort) return;
         // Same ten local query ports as Open-rFactor's own Refresh LAN.
         openQuery = RoomOccupancy.OpenQuery();
         for (int i = 0; i < 10; i++)

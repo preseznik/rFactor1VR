@@ -77,7 +77,7 @@ internal sealed partial class MultiplayerPage
     {
         var r = item.Room;
         int? ping = item.Internet ? r.EdgePing : item.Ping;
-        var row = ListRow.Of(item,(r.Name,null),(r.Version,null),(item.Native ? r.Weekend : r.Mode,null),(r.Series,null),(r.Track,null),
+        var row = ListRow.Of(item,(r.Name,null),(r.Version,null),(!r.Started ? "Lobby" : item.Native ? r.Weekend : r.Mode,null),(r.Series,null),(r.Track,null),
             (r.Slots,r.Occupied),(item.Native ? "—" : roomWeather.Items[r.Weather].ToString()!,null),(r.Locked ? "Password" : "Open",null),
             (item.Internet ? r.Region ?? "—" : "LAN",null),(ping.HasValue ? $"{ping} ms" : "—",ping));
         row.Tip = (item.Internet ? $"{EdgeTip}\n{RegionTip}" : $"{LanTip}\n{item.Address}") +
@@ -99,13 +99,16 @@ internal sealed partial class MultiplayerPage
         catch (IOException) { return false; }
     }
 
-    private async Task RefreshInternet()
+    private async Task RefreshInternet(bool waiting = false)
     {
-        EndLobby();
-        internet = true;
+        if (!waiting)
+        {
+            EndLobby();
+            internet = true;
+            roomInfo.Text = "Reading Internet servers…";
+        }
         using var request = new CancellationTokenSource();
         browsing = request;
-        roomInfo.Text = "Reading Internet servers…";
         try
         {
             var entries = await InternetRooms.Browse(request.Token);
@@ -128,8 +131,30 @@ internal sealed partial class MultiplayerPage
         roomInfo.Text = "Connecting to the selected room…";
         try
         {
-            var endpoint = await InternetRooms.Resolve(entry.Room.Id,request.Token);
-            if (!request.IsCancellationRequested && chosenRoom == entry && !hosting && !InSession)
+            var target = await InternetRooms.Resolve(entry.Room.Id,request.Token);
+            var local = await LanLobby.FindHost(entry.Room,target,request.Token);
+            var endpoint = local?.Address ?? target.Endpoint;
+            if (!entry.Room.Vulkan)
+            {
+                var server = entry.Room with { Port=target.Port };
+                var address = local?.Source ?? System.Net.IPAddress.Parse(target.Address);
+                var token = request.Token;
+                if (await RoomOccupancy.Read(server,address,token) == null &&
+                    await RoomOccupancy.Read(server,address,token) == null)
+                {
+                    if (token.IsCancellationRequested) return;
+                    string hint = target.LanId != null ?
+                        "On the same network, try Refresh LAN or enter the host’s LAN IP and game port." :
+                        "Ask the host to allow and forward both UDP ports.";
+                    if (MessageBox.Show($"No reply to the server query on UDP {target.Port - 100}. The game also needs UDP {target.Port}.\n\n{hint}\n\nTry joining anyway?",
+                        "Server reachability",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No) != MessageBoxResult.Yes)
+                    {
+                        roomInfo.Text = hint;
+                        return;
+                    }
+                }
+            }
+            if (!request.IsCancellationRequested && chosenRoom == entry && !hosting && !InSession && downloading == null)
                 StartLobby(vr,endpoint);
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or OperationCanceledException)

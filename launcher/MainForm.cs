@@ -149,9 +149,9 @@ internal sealed partial class MainForm : LauncherForm
         BuildReplaysPage();
         BuildChampionshipsPage();
         multiplayer = new(() => OpenSelected ? openPages : null,
-            () => new(Selected(profile), Selected(mod), Selected(track), car.Text, track.Text, CurrentRace()),
+            () => new(Selected(profile), Selected(mod), Selected(track), car.Text, track.Text, CurrentRace(), Selected(car)),
             () => content, StartMultiplayer, () => Tabs.SelectedIndex = 0,
-            useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall);
+            useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall, () => RescanContent(asked:true));
         multiplayer.ActionChanged += text => { launchDesktop.Text = text; launchVr.Text = text + " in VR"; };
         var lobby = new System.Windows.Controls.ScrollViewer {
             Content = multiplayer.Content, Padding = new System.Windows.Thickness(22,16,22,18),

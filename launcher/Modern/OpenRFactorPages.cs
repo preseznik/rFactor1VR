@@ -691,6 +691,10 @@ internal sealed partial class OpenRFactorPages
     internal Task RunMultiplayer(bool vr, Multiplayer lobby, string password) => Run(false, vr, lobby: lobby, password: password);
     internal string? LobbyCar => ContentItem(car)?.ToString();
     internal string? LobbyTrack => ContentItem(track)?.ToString();
+    internal OpenItem? LobbyVehicle => ContentItem(car);
+    internal OpenItem? LobbyLayout => ContentItem(track);
+    internal OpenSeries? LobbySeries(string file) =>
+        library?.Series.FirstOrDefault(s => s.Item.Id.Equals(file,StringComparison.OrdinalIgnoreCase));
     internal IEnumerable<(string Series, string Track)> OnlineLayouts() =>
         library?.Series.SelectMany(s => s.Tracks.Select(t => (s.Item.Id, t.Id))) ?? [];
 

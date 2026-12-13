@@ -75,6 +75,12 @@ internal sealed class ClassicServer : IDisposable
         foreach (var (key, value) in lobby.PlayerKeys())
             if (!player.Set(key, value)) throw new IOException($"The profile is missing {key}.");
         player.Set("Game Description", series);
+        if (lobby.CarFilter != null)
+        {
+            // Dedicated inherits the player's previous multiplayer class unless we set it explicitly.
+            player.Set("CURNT Allowed Vehicles",lobby.CarFilter);
+            note($"Dedicated vehicle classes: {lobby.CarFilter}");
+        }
         SafeFiles.WriteAtomically(Path.Combine(folder, profile + ".PLR"), player.ToBytes());
         var settings = GameTextFile.Load(Path.Combine(Path.GetDirectoryName(playerFile)!, "Multiplayer.ini"));
         void Set(string key, object value)

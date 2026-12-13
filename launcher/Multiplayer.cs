@@ -10,7 +10,7 @@ namespace RFactor1VR;
 // The password travels separately in the child process environment. Never serialize it in the request or favourites.
 internal sealed record Multiplayer(string Address, int Port, string Room, int Players, int Practice, int Qualify,
     int Weather, int Scale, RaceSettings Rules, bool JoinWithCar = false, bool TrackDay = false, CoopRound? Round = null,
-    string PlayerName = "Player")
+    string PlayerName = "Player", string? CarFilter = null)
 {
     internal const int NameLimit = 16;
     internal const string NameHint = "Use 1–16 letters (A–Z, a–z) or digits (0–9).";
@@ -21,6 +21,10 @@ internal sealed record Multiplayer(string Address, int Port, string Room, int Pl
     internal bool Host => Address.Length == 0;
     internal string Endpoint => $"{Address}:{Port}";
     internal bool Assembly => !TrackDay && Practice == 0 && Qualify == 0;
+    internal static bool ValidFilter(string? filter) => filter is { Length: > 1 and <= 120 } &&
+        Regex.IsMatch(filter, @"\A(?:\|[a-zA-Z0-9_.-]{1,48})+\z");
+    internal static string? PrimaryClass(string classes) => RfFilter.WordList(classes).FirstOrDefault(
+        word => !word.Equals("NO_AI",StringComparison.OrdinalIgnoreCase) && ValidFilter("|"+word));
     internal static HashSet<int> UdpPorts() =>
         IPGlobalProperties.GetIPGlobalProperties().GetActiveUdpListeners().Select(p => p.Port).ToHashSet();
 
@@ -40,6 +44,7 @@ internal sealed record Multiplayer(string Address, int Port, string Room, int Pl
         if (!ValidName(PlayerName)) throw new IOException("Invalid player name. " + NameHint);
         if (password.Length > 15 || password.Any(c => !char.IsAsciiLetterOrDigit(c) && !"._-!".Contains(c)))
             throw new IOException("Use up to 15 letters, digits, dots, hyphens, underscores or exclamation marks for the room password.");
+        if (CarFilter != null && !ValidFilter(CarFilter)) throw new IOException("Choose valid car classes (up to 120 characters combined).");
         if (!Host) { ParseAddress(Endpoint); return; }
         if (!Regex.IsMatch(Room, @"\A[A-Za-z0-9][A-Za-z0-9 ._()-]{0,25}\z"))
             throw new IOException("Use 1–26 letters, digits, spaces, dots, brackets, hyphens or underscores for the room name. Begin with a letter or digit.");
@@ -54,6 +59,7 @@ internal sealed record Multiplayer(string Address, int Port, string Room, int Pl
     {
         if (!Host) return [];
         var keys = Rules.Changes(new()).ToDictionary(p => p.Key.Replace("QUICK ", "MULTI "), p => p.Value);
+        if (CarFilter != null) keys["MULTI Allowed Vehicles"] = CarFilter;
         keys["MULTI Weather"] = Weather.ToString();
         keys["MULTI RaceTimeScale"] = Scale.ToString();
         keys["QualifyingStartingTime"] = keys["WarmupStartingTime"] = keys["Practice1StartingTime"] = Rules.StartTime!.Value.ToString();
@@ -113,24 +119,29 @@ internal sealed record Multiplayer(string Address, int Port, string Room, int Pl
     }
 
     // The engine embeds its actual protocol and simulation hash. Keep the native handshake authoritative.
-    internal static string OpenIdentity(string engine)
+    internal static string OpenIdentity(string engine, bool requireClasses = false)
     {
         using var file = File.OpenRead(engine);
         var buffer = new byte[65536];
         var used = 0;
         int n;
+        string? identity = null;
+        bool supportsClasses = false;
         while ((n = file.Read(buffer, used, buffer.Length - used)) > 0)
         {
             var block = buffer.AsSpan(0, used + n);
+            supportsClasses |= block.IndexOf("RF1VRClasses"u8) >= 0;
             int i = block.IndexOf("rf1vr-mp/1/"u8);
             if (i >= 0 && block.Length - i >= 80)
             {
                 var match = Regex.Match(Encoding.ASCII.GetString(block.Slice(i,80)), @"^rf1vr-mp/1/(\d{1,3}/[a-f0-9]{64})");
-                if (match.Success) return "Vulkan/" + match.Groups[1].Value;
+                if (match.Success) identity = "Vulkan/" + match.Groups[1].Value;
             }
+            if (identity != null && (!requireClasses || supportsClasses)) return identity;
             used = Math.Min(79, block.Length);
             block[^used..].CopyTo(buffer);
         }
+        if (identity != null) throw new IOException("This engine cannot enforce car classes. Choose the updated bundled engine on Quick drive.");
         throw new IOException("Multiplayer needs the updated rFactor 1 VR build of rfpc.exe. Choose it on Quick drive.");
     }
 }

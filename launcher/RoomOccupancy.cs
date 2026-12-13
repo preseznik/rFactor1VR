@@ -10,7 +10,7 @@ namespace RFactor1VR;
 // A loading or unsupported server must not look like an empty race.
 internal static class RoomOccupancy
 {
-    internal static async Task<int?> Read(LanRoom room)
+    internal static async Task<int?> Read(LanRoom room, IPAddress? host = null, CancellationToken cancel = default)
     {
         if (!room.Valid || !room.Started) return null;
         byte[] query;
@@ -23,9 +23,10 @@ internal static class RoomOccupancy
 
         try
         {
-            using var timeout = new CancellationTokenSource(1000);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            timeout.CancelAfter(1000);
             using var udp = new UdpClient(AddressFamily.InterNetwork);
-            udp.Connect(IPAddress.Loopback, room.Port - 100);
+            udp.Connect(host ?? IPAddress.Loopback, room.Port - 100);
             await udp.SendAsync(query, timeout.Token).ConfigureAwait(false);
             var reply = await udp.ReceiveAsync(timeout.Token).ConfigureAwait(false);
             return Parse(room, query, reply.Buffer);

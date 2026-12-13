@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.24 (Experimental)
+
+**Multiplayer lobbies**
+
+- Use **Open lobby** to list an event before starting the game. Tick **Internet** to show it online too. LAN drivers can mark themselves ready. Choose **Host** or **Host in VR** to start racing.
+- In 32-bit rFactor, guests can join as soon as the dedicated server opens, even while the host is choosing a car.
+
+**Car classes and content sharing**
+
+- In both engines, your Quick Drive car sets the default class. See every eligible car under **Allowed cars**, or enable **Mixed classes** to add more. This fixes 32-bit servers sometimes using the wrong class from a previous session.
+- Hosts can offer the selected cars and track as a ZIP. Sharing is off by default. Drivers confirm before downloading and again before installing. Both sides need the updated launcher.
+- Open-rFactor installs event content as a separate ZIP you can disable in **Mods**. Stock 0.8.1 drivers can still join by IP with matching content. Their car picker may show cars the host won’t accept.
+
+**Connections and ports**
+
+- When you join an Internet listing from the host’s network, the launcher tries the local address first. For 32-bit rFactor, the launcher also warns you if the server query gets no reply.
+- The Host page shows which ports to forward for your settings. The defaults are **UDP 34397** for the game, **UDP 34297** for queries and **TCP 34398** only for event downloads. LAN play needs no forwarding.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.23 (Experimental)
 
 **Already using Open-rFactor?**
