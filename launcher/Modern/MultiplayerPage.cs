@@ -433,6 +433,8 @@ internal sealed partial class MultiplayerPage
         var layout = lobby.Round?.Track ?? selection.Track;
         if (string.IsNullOrEmpty(series) || string.IsNullOrEmpty(layout) || series == DriveContent.QuickDrive)
             throw new IOException("Choose an installed series, car and track on Quick drive first.");
+        if (!OpenSelected && game() is { } root && catalog()?.FindTrack(layout) is { } track)
+            EventPack.CheckTerrain(root,track);
         var race = lobby.Rules;
         var length = race.RaceEnd switch { 2 => $"{race.Minutes} min", 3 => $"{race.Laps} laps or {race.Minutes} min", _ => $"{race.Laps} laps" };
         var weekend = (lobby.Practice > 0 ? $"Practice {lobby.Practice} min · " : "") +
@@ -454,6 +456,9 @@ internal sealed partial class MultiplayerPage
         if (entry.Room.Problem(NetworkBuild, available) is { } problem) throw new IOException(problem);
         if (entry.Room.CarFilter is { } classes)
         {
+            if (!OpenSelected && game() is { } root && content?.FindMod(entry.Room.Series+".rfm")?.Tracks
+                .FirstOrDefault(t => LanRoom.ContentId(t.ScnPath) == entry.Room.Track) is { } track)
+                EventPack.CheckTerrain(root,track);
             if (!Eligible(entry.Room.Series + ".rfm",classes).Any())
                 throw new IOException("No cars installed for this server’s classes. Check your mods or download the offered content.");
         }

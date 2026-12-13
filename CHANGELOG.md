@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.27 (Experimental)
+
+**Multiplayer track downloads**
+
+- Fixed incomplete event downloads that could cause “Track Geometry” or terrain file mismatches on tracks such as Targa Florio. Both engines now include shared track files, loose models and textures that older event ZIPs could miss.
+- The launcher checks for missing track files before sharing and again before installation. In 32-bit rFactor, the lobby also tells you when an installed track is missing its terrain file.
+- Hosts can see the uncompressed event size before sharing. If the cars and track exceed the 2 GB limit, the launcher warns you before building the ZIP.
+
+**Already downloaded an affected track?** Update both launchers. Have the host reopen the lobby with sharing enabled, then choose **Download event content** again. In 32-bit rFactor, this adds missing files without overwriting existing ones.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.26 (Experimental)
 
 **Multiplayer**

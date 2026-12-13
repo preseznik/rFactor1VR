@@ -271,11 +271,23 @@ internal static class MultiplayerTests
         string prefix = @"GameData\Vehicles\Rayzor\RC2\Kodi\";
         string circuit = @"GameData\Locations\Mills\Long\Mills_Long";
         var car = new CarInfo(Add(prefix+"Kodi_60.veh","Classes=RC2 Rayzor"),"Kodi #60","Kodi","60","", "RC2 Rayzor","",vehicles);
-        var track = new TrackInfo(Add(circuit+".gdb","Mills_Long"),Add(circuit+".scn","MASFile=Mills.mas"),null,
+        const string terrain = @"GameData\Locations\Mills\shared.tdf";
+        const string dust = @"GameData\Locations\Mills\dustroad.TGA";
+        const string layout = "Mills_Long\n{\n  TerrainDataFile = \"..\\shared.tdf\" // shared by layouts\n}";
+        const string scene = "SearchPath=.\nSearchPath=\"Mills/Shared/\" // priority\nSearchPath=Mills\nSearchPath=Mills\\Long\n" +
+            "MASFile=\"Mills.mas\" // track\nMeshFile=packed.gmt CollTarget=True\nMeshFile=\"road 1.gmt\" HATTarget=True";
+        const string archive = @"GameData\Locations\Mills\Shared\Mills.mas";
+        const string mesh = @"GameData\Locations\Mills\Long\road 1.gmt";
+        const string texture = @"GameData\Locations\Mills\Long\road.dds";
+        const string spray = @"GameData\Locations\Mills\Shared\spray.tga";
+        var track = new TrackInfo(Add(circuit+".gdb",layout),Add(circuit+".scn",scene),Add(circuit+".aiw","grid"),
             "Mills_Long","Mills","","","","",layouts,"");
         var mod = new ModInfo("Test.rfm",Add(@"rFm\Test.rfm","Mod Name = Test"),"Test","",null,"*","*",new Dictionary<string,string>(),
             [],[],vehicles,layouts,true,[car],[track]);
-        Add(@"GameData\Locations\Mills\Mills.mas","map");
+        File.WriteAllBytes(Add(archive,""),ContentCheckTests.Mas("packed.gmt"));
+        Add(@"GameData\Locations\Mills\Mills.mas","wrong version");
+        Add(texture,"surface");
+        Add(@"GameData\Locations\Mills\Long\unrelated.gmt","not referenced");
         Add(@"GameData\Locations\Mills\Short\Mills_Short.scn","unselected");
         Add(@"GameData\Vehicles\Rayzor\RC.hdv","Normal=RC_Engine // engine");
         Add(@"GameData\Vehicles\Rayzor\RC_Engine.ini","engine");
@@ -284,8 +296,39 @@ internal static class MultiplayerTests
         Add(prefix+"Other.veh","Classes=RC1");
         Add(prefix+"helper.dll","program");
         Add(@"UserData\Player\Player.PLR","private");
+        try { EventPack.Select(source,mod,track,[car]); check(false,"Missing terrain rejected"); }
+        catch(IOException e) { check(e.Message.Contains("shared.tdf"),"Host sees the missing terrain filename"); }
+        Add(terrain,"Reaction=dust Tex=dustroad.tga Max=10\nReaction=skid Tex=archived.tga // Tex=other.tga\nReaction=spray Tex=spray.tga");
+        Add(dust,"dust");
+        Add(spray,"wet");
+        Add(@"GameData\Locations\Mills\other.tga","unrelated");
+        Add(@"GameData\Locations\Mills\short.tdf","another layout");
+        Add(@"GameData\Locations\Other\shared.tdf","outside track");
+        foreach (var invalid in new[]{@"..\..\Other\shared.tdf",Path.Combine(source,terrain),@"..\Mills.mas"})
+        {
+            Add(circuit+".gdb","TerrainDataFile="+invalid);
+            try { EventPack.Select(source,mod,track,[car]); check(false,"Out-of-scope terrain rejected"); }
+            catch(IOException) { check(true,"A layout cannot request files outside its own track"); }
+        }
+        Add(circuit+".gdb",layout);
+        try { EventPack.Select(source,mod,track,[car]); check(false,"Missing loose geometry rejected"); }
+        catch(IOException e) { check(e.Message.Contains("road 1.gmt"),"Check both MAS indexes and loose geometry"); }
+        Add(mesh,"model");
+        foreach (var invalid in new[]{@"SearchPath=..\Vehicles",@"MASFile=C:\private.mas",@"MeshFile=..\other.gmt","MASFile=absent.mas"})
+        {
+            Add(circuit+".scn",scene+"\n"+invalid);
+            try { EventPack.Select(source,mod,track,[car]); check(false,"Unsafe or missing scene reference rejected"); }
+            catch(IOException e) { check(!invalid.Contains("absent") || e.Message.Contains("absent.mas"),"Check scene references before sharing"); }
+        }
+        Add(circuit+".scn",scene);
         var paths = EventPack.Select(source,mod,track,[car]);
-        check(Multiplayer.PrimaryClass(car.Classes)=="RC2" && paths.Length==8 &&
+        check(paths.Length==14 && new[]{terrain,dust,archive,mesh,texture,spray,circuit+".aiw"}
+            .All(p=>paths.Contains(p,StringComparer.OrdinalIgnoreCase)),
+            "Honor scene search order, shared terrain textures and loose geometry without unrelated files");
+        using (var empty = new EventMounts(source))
+            check(EventPack.Measure(source,paths,empty,default)==paths.Sum(p=>new FileInfo(Path.Combine(source,p)).Length),
+                "Check the uncompressed event size before building the ZIP");
+        check(Multiplayer.PrimaryClass(car.Classes)=="RC2" &&
             paths.Contains(@"GameData\Vehicles\Rayzor\RC_Engine.ini") && !paths.Contains(prefix+"private.ini") &&
             paths.Contains(prefix+"Kodi_60.dds") && !paths.Contains(prefix+"Other.veh") &&
             !EventPack.Allowed(@"GameData\Vehicles\..\UserData\a.ini","TEST") &&
@@ -316,14 +359,21 @@ internal static class MultiplayerTests
             catch(IOException) { check(true,"Modified ZIP rejected before installation"); }
             try { EventPack.Review(plan,client,room with {CarFilter="|RC1"}); check(false,"Other class rejected"); }
             catch(IOException) { check(true,"Reject cars outside the advertised classes"); }
-            check(EventPack.Review(plan,client,room).NewCount==8,"Inspect before installing files");
+            foreach (var missing in new[]{terrain,archive,mesh,circuit+".aiw"})
+            {
+                try { EventPack.Review(plan with {Files=plan.Files.Where(f=>!f.TargetPath.Equals(missing,StringComparison.OrdinalIgnoreCase)).ToArray()},client,room);
+                      check(false,"Incomplete event rejected"); }
+                catch(IOException e) { check(e.Message.Contains(Path.GetFileName(missing),StringComparison.OrdinalIgnoreCase),
+                    "Incomplete event names the missing file before installation"); }
+            }
+            check(EventPack.Review(plan,client,room).NewCount==paths.Length,"Inspect before installing files");
             var vulkan = room with {Engine=RoomOccupancy.Stock081};
             var dataOnly = Path.Combine(folder,"open");
             Directory.CreateDirectory(Path.Combine(dataOnly,"GameData"));
             Directory.CreateDirectory(Path.Combine(dataOnly,"UIData"));
             File.WriteAllText(Path.Combine(dataOnly,@"UIData\UI.OSC"),"");
             check(vulkan.Valid && (vulkan with {Port=0}).ValidSummary &&
-                EventPack.Review(plan,dataOnly,vulkan).NewCount == 8,
+                EventPack.Review(plan,dataOnly,vulkan).NewCount == paths.Length,
                 "Open-rFactor accepts a verified event in a separate data-only installation");
             EventPack.InstallOpen(plan,dataOnly,vulkan,default);
             var package = EventPack.OpenPackage(dataOnly,plan);
@@ -344,8 +394,16 @@ internal static class MultiplayerTests
                 try { mounts.Load([@"..\outside.zip"],default); check(false,"Outside source refused"); }
                 catch(IOException) { check(true,"Mounted archive names cannot escape Mods"); }
             }
+            var oldTrack = track with {GdbPath=Path.Combine(client,circuit+".gdb")};
+            Directory.CreateDirectory(Path.GetDirectoryName(oldTrack.GdbPath)!);
+            File.Copy(track.GdbPath,oldTrack.GdbPath);
+            try { EventPack.CheckTerrain(client,oldTrack); check(false,"Incomplete installed layout rejected"); }
+            catch(IOException e) { check(e.Message.Contains("shared.tdf"),"An existing layout can still need a terrain download"); }
             var receipt = ModArchiveInstaller.Install(plan,client,Path.Combine(folder,"receipts"),newFilesOnly:true);
-            check(EventPack.Review(plan,client,room).NewCount==0 && receipt.Files.Count==8,"Install missing event files once");
+            EventPack.CheckTerrain(client,oldTrack);
+            check(EventPack.Review(plan,client,room).NewCount==0 && receipt.Files.Count==paths.Length-1 &&
+                File.ReadAllText(Path.Combine(client,terrain))==File.ReadAllText(Path.Combine(source,terrain)),
+                "Install missing event files once and preserve the existing layout");
             File.WriteAllText(Path.Combine(client,prefix+"Kodi_60.dds"),"other");
             try { EventPack.Review(plan,client,room); check(false,"Conflict refused"); }
             catch(IOException) { check(true,"Conflicting local files prevent installation"); }

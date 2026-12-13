@@ -3,7 +3,7 @@ using System.IO.Compression;
 namespace RFactor1VR;
 
 // Only standard rFactor content folders. No recursive game-folder export or file paths from clients.
-internal static class EventPack
+internal static partial class EventPack
 {
     internal static readonly ModArchiveLimits Limits = new(20000, 2L * 1024 * 1024 * 1024);
     private static readonly HashSet<string> Vehicle = new(StringComparer.OrdinalIgnoreCase) {
@@ -35,6 +35,49 @@ internal static class EventPack
         return SelectFiles(game,mod.Path,track.ScnPath,track.GdbPath,cars.Select(c => c.Path),null);
     }
 
+    // TerrainDataFile is relative to the layout's GDB. It often names a shared
+    // file one directory up, sometimes with a completely different stem.
+    private static string? TerrainFile(string game, string gdb, EventMounts? mounts = null, bool sharing = true)
+    {
+        // A nonstandard layout may still be playable locally. Never follow
+        // references outside the track's folder when building or checking a ZIP.
+        string? Unsupported() => sharing
+            ? throw new IOException("The event terrain file must be inside the selected track folder.")
+            : null;
+        var source = mounts?.Resolve(gdb) ?? gdb;
+        foreach (var line in RfText.Lines(RfText.ReadText(source,256*1024)))
+        {
+            if (!RfText.TrySplit(RfText.StripComment(line),out var key,out var value) ||
+                !key.Equals("TerrainDataFile",StringComparison.OrdinalIgnoreCase) || value.Length == 0) continue;
+            var locations = Path.Combine(game,"GameData","Locations");
+            if (!SafeFiles.IsInside(gdb,locations)) return Unsupported();
+            var folder = Path.GetRelativePath(locations,gdb).Split('\\')[0];
+            var dir = Path.GetDirectoryName(gdb)!;
+            value = value.Replace('/','\\');
+            while (value.StartsWith(@"..\",StringComparison.Ordinal))
+            {
+                if (dir.Equals(locations,StringComparison.OrdinalIgnoreCase)) return Unsupported();
+                dir = Path.GetDirectoryName(dir)!;
+                value = value[3..];
+            }
+            var name = ModArchiveInstaller.CheckRelativePath(value,out var problem);
+            if (name == null || problem != null || !name.EndsWith(".tdf",StringComparison.OrdinalIgnoreCase) ||
+                !SafeFiles.IsInside(dir,Path.Combine(locations,folder))) return Unsupported();
+            return Path.Combine(dir,name);
+        }
+        return null;
+    }
+
+    internal static void CheckTerrain(string game, TrackInfo track)
+    {
+        try
+        {
+            if (TerrainFile(game,track.GdbPath,sharing:false) is { } file && !File.Exists(file))
+                throw new IOException($"Missing {Path.GetFileName(file)}. Download the updated event or reinstall the track.");
+        }
+        catch (UnauthorizedAccessException e) { throw new IOException("Cannot read the installed track layout.",e); }
+    }
+
     internal static string[] SelectOpen(string game, OpenSeries series, OpenItem layout, OpenItem[] cars, EventMounts mounts, CancellationToken token)
     {
         if (series.Item.Id != Path.GetFileName(series.Item.Id) || !series.Item.Id.EndsWith(".rfm",StringComparison.OrdinalIgnoreCase))
@@ -49,10 +92,11 @@ internal static class EventPack
             throw new IOException("The selected package no longer contains the catalog files. Read content again.");
         var gdb = Path.ChangeExtension(Path.GetFullPath(layout.Id,game),".gdb");
         return SelectFiles(game,rfm,Path.ChangeExtension(gdb,".scn"),gdb,
-            cars.Select(c => Path.GetFullPath(c.Id,game)),mounts);
+            cars.Select(c => Path.GetFullPath(c.Id,game)),mounts,token);
     }
 
-    internal static string[] SelectFiles(string game, string rfm, string scene, string gdb, IEnumerable<string> cars, EventMounts? mounts)
+    internal static string[] SelectFiles(string game, string rfm, string scene, string gdb, IEnumerable<string> cars, EventMounts? mounts,
+        CancellationToken token = default)
     {
         string series = LanRoom.ContentId(rfm);
         string Source(string file) => mounts?.Resolve(file) ?? file;
@@ -67,6 +111,7 @@ internal static class EventPack
         }
         void Add(string file)
         {
+            token.ThrowIfCancellationRequested();
             Check(file);
             var relative = Path.GetRelativePath(game,file);
             if (!Allowed(relative,series) || !File.Exists(Source(file)))
@@ -77,11 +122,7 @@ internal static class EventPack
         Add(rfm);
         Add(scene);
         Add(gdb);
-        // Include layout files and the MAS archives named in its scene, not sibling layouts.
-        var maps = File.ReadLines(Source(scene),CodePages.Windows1252)
-            .Select(s => s.Split("//")[0].Split('=',2))
-            .Where(s => s.Length == 2 && s[0].Trim().Equals("MASFile",StringComparison.OrdinalIgnoreCase))
-            .Select(s => Path.GetFileName(s[1].Trim().Trim('"'))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        TrackFiles(game,scene,gdb,mounts,Add,token);
         void Walk(string source, string category, Action<string,bool> add)
         {
             string root = Path.Combine(game,"GameData",category);
@@ -100,7 +141,7 @@ internal static class EventPack
         var layout = Path.GetFileNameWithoutExtension(scene);
         var stems = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {layout,layout+"_loading",layout+"mini",layout+"Thmb"};
         Walk(scene,"Locations",(file,leaf) => {
-            if (maps.Contains(Path.GetFileName(file)) || leaf && Circuit.Contains(Path.GetExtension(file)) &&
+            if (leaf && Circuit.Contains(Path.GetExtension(file)) && !file.EndsWith(".mas",StringComparison.OrdinalIgnoreCase) &&
                 stems.Contains(Path.GetFileNameWithoutExtension(file)))
                 Add(file);
         });
@@ -136,6 +177,19 @@ internal static class EventPack
                 File.Exists(Source(Path.Combine(game,rel)))) Add(Path.Combine(game,rel));
         }
         return files.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    internal static long Measure(string game, string[] paths, EventMounts mounts, CancellationToken token)
+    {
+        long total = 0;
+        foreach (var path in paths)
+        {
+            token.ThrowIfCancellationRequested();
+            total += new FileInfo(mounts.Resolve(Path.Combine(game,path))).Length;
+            if (total > Limits.MaxTotalBytes)
+                throw new IOException("The track and cars exceed 2 GB uncompressed. Choose fewer classes or a smaller event.");
+        }
+        return total;
     }
 
     internal static void Write(string game, string series, string[] paths, string zip, CancellationToken cancel, EventMounts? mounts = null)
@@ -190,6 +244,19 @@ internal static class EventPack
             !plan.Files.Any(f => f.TargetPath.EndsWith(".gdb",StringComparison.OrdinalIgnoreCase) && LanRoom.ContentId(f.TargetPath)==room.Track) ||
             !plan.Files.Any(f => f.TargetPath.EndsWith(".scn",StringComparison.OrdinalIgnoreCase) && LanRoom.ContentId(f.TargetPath)==room.Track))
             throw new IOException("The ZIP contains unexpected files or is missing the selected cars or layout.");
+        var paths = plan.Files.Select(f => f.TargetPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var layouts = paths.Where(p => p.EndsWith(".gdb",StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (layouts.Length != 1 || paths.Count(p => p.EndsWith(".scn",StringComparison.OrdinalIgnoreCase)) != 1)
+            throw new IOException("The event ZIP must contain exactly one layout.");
+        var gdb = Path.Combine(plan.StagingFolder,layouts[0]);
+        void Require(string file)
+        {
+            if (!paths.Contains(Path.GetRelativePath(plan.StagingFolder,file)))
+                throw new IOException($"The host’s ZIP is missing {Path.GetFileName(file)}. Ask the host to rebuild the event with the updated launcher.");
+        }
+        var scene = Path.ChangeExtension(gdb,".scn");
+        Require(scene);
+        TrackFiles(plan.StagingFolder,scene,gdb,null,Require,default,game);
         var filter = RfFilter.Compile(room.CarFilter);
         foreach (var car in plan.Files.Where(f => f.TargetPath.EndsWith(".veh",StringComparison.OrdinalIgnoreCase)))
         {

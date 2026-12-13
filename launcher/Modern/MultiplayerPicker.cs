@@ -134,6 +134,8 @@ internal sealed partial class MultiplayerPage
             EventTransfer.Prepared? prepared = null;
             if (host != null && service != null)
             {
+                if (!OpenSelected && game() is { } root && catalog()?.FindTrack(track.Id) is { } selected)
+                    EventPack.CheckTerrain(root,selected);
                 next = host with { Series=LanRoom.ContentId(series), Track=LanRoom.ContentId(track.Id), CarFilter=filter };
                 if (!next.Valid || !EventDetails(next,vehicle.Id,null).Valid) throw new IOException("Check the series, class and layout names.");
                 if (sharing)

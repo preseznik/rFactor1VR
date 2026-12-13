@@ -562,11 +562,23 @@ gets an uninstall receipt in Mods. Open-rFactor gets a separate ZIP in the selec
 game data folder's Mods subfolder. Disable it in Mods to stop using it. Waiting for
 the content scan to finish before joining lets the launcher check compatibility.
 
+The host checks the layout’s grid, terrain, scene archives and geometry before
+building the ZIP. A track can use files from several layout folders. The launcher
+follows the scene’s search paths and includes loose track models and their local
+texture sets. Both PCs still need the base game files, including `CommonMaps.mas`.
+The sharing prompt shows the uncompressed size before you start.
+
+If 32-bit rFactor reports a terrain file (`.tdf`) mismatch after an older event
+download, update both launchers and have the host reopen the lobby with sharing
+enabled. Use **Download event content** again. The launcher can add missing
+files without replacing your existing ones. If files differ, check that both
+PCs have the same track version before joining.
+
 Open-rFactor hosts can share standard loose files and selected content from ZIP or
 7z archives. Use **Read content** after updating to capture the archive names.
 Folder mods inside Mods are offline only. Event downloads require the updated
 launcher on both PCs. Standard GameData folders are supported,
-with a limit of 20,000 files and 2 GB. Custom paths and external dependencies may
+with a limit of 20,000 files and 2 GB uncompressed. Custom paths and external dependencies may
 still require the mod author's installer. The launcher leaves native auto-downloads off.
 
 ### Internet servers
@@ -857,7 +869,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.26` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.27` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

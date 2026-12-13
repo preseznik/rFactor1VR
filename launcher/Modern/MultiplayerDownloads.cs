@@ -59,11 +59,12 @@ internal sealed partial class MultiplayerPage
             var db = catalog();
             if (db?.FindMod(series) is not { } mod || db.FindTrack(layout) is not { } track)
                 throw new IOException("Read content to locate the selected series and layout.");
-            paths = await Task.Run(() => EventPack.SelectFiles(root,mod.Path,track.ScnPath,track.GdbPath,cars.Select(c=>c.Id),null),token);
+            paths = await Task.Run(() => EventPack.SelectFiles(root,mod.Path,track.ScnPath,track.GdbPath,cars.Select(c=>c.Id),null,token),token);
         }
+        var bytes = await Task.Run(() => EventPack.Measure(root,paths,mounts,token),token);
         token.ThrowIfCancellationRequested();
         var audience = online ? "Internet and LAN" : "LAN";
-        if (!Confirm($"Share {paths.Length} files for {series}, {ad.Track} and {cars.Length} cars on the {audience}?\n\n" +
+        if (!Confirm($"Share {paths.Length:N0} files ({bytes/1048576.0:N1} MB uncompressed) for {series}, {ad.Track} and {cars.Length} cars on the {audience}?\n\n" +
             $"Drivers can download the ZIP on TCP {ad.Port+1} while you host. " +
             (ad.Locked ? "The server password is required." : "Any driver who can see this event can request the ZIP.") +
             "\n\nOnly share content you have permission to redistribute.")) return null;

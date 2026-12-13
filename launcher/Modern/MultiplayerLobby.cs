@@ -148,16 +148,17 @@ internal sealed partial class MultiplayerPage
         }
         checkedCatalog = current;
         OfferCars(chosenRoom);
-        bool missing;
-        try { CheckRoom(chosenRoom); missing = false; }
-        catch (IOException) { missing = true; }
+        string? problem = null;
+        try { CheckRoom(chosenRoom); }
+        catch (IOException e) { problem = e.Message; }
+        var missing = problem != null;
         var needCar = !missing && !joinCar.Items.OfType<OpenItem>().Any(c => LanRoom.ContentId(c.Id)==setup.Car);
         var offer = setup.Offer;
         var show = (missing || needCar) && offer != null && EventRoot != null;
         Ui.Shown(lobbyDownload,show);
         if (show) lobbyDownload.Text = $"Download event content ({offer!.Bytes/1048576d:0.0} MB)…";
         readyButton.IsEnabled = !missing;
-        var status = missing ? "Missing event content." : needCar ? "Host car missing. Another eligible car is available." : "Event content installed.";
+        var status = problem ?? (needCar ? "Host car missing. Another eligible car is available." : "Event content installed.");
         if (missing && !show) status += offer == null ? " The host is not sharing this event." : " Choose a game installation first.";
         DescribeEvent(setup,status);
     }
