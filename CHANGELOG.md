@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.26 (Experimental)
+
+**Multiplayer**
+
+- Change the series, car or track from **Multiplayer** while the lobby is open. Confirm with **Update lobby and Quick drive** to update both pages. Everyone stays connected, chat continues and drivers mark themselves ready again.
+- Drivers receive event changes directly from the host. If someone is missing content, the host can offer the updated cars and track for download before the race. Sharing is optional. Both sides need the updated launcher.
+
+**Weather and clouds**
+
+- Try eight skies on desktop and in VR in both engines — **Fair weather**, **High cirrus**, **Broken clouds**, **Approaching storm**, **Golden hour**, **Sunset through broken clouds**, **Blue hour** and **Moonlit night**. The three evening presets adjust to the track’s sunset.
+- Open **Weather → Clouds** while driving to adjust coverage, density, altitude, wind speed and quality. Save separate defaults for desktop and VR in the launcher.
+- Change the time of day even with **Original** weather. The race clock stays unchanged. In 32-bit rFactor, a sun painted into the track’s sky stays in place.
+
+**Fixes**
+
+- The app menu and open apps stay visible when you move the mouse away or click elsewhere. Close them with **×** or **Esc**.
+- Improved sky and lighting changes on custom tracks. In 32-bit rFactor, clouds now curve toward the horizon to reduce distant streaks. With dynamic sky enabled, Open-rFactor supplies a sky dome on tracks that need one.
+- Fixed distant power lines appearing as black dashes above the trees at EuroRing in Open-rFactor.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.25 (Experimental)
 
 **Lobby chat and starting lights**

@@ -277,6 +277,18 @@ internal static class ModernTests
             engine.SelectedIndex = 1;
             check(window.FindForTest<System.Windows.Controls.TextBox>("OpenGameData")?.Text == other,
                 "Modern refreshes the Open-rFactor folder after changing Direct3D installations");
+            var group = new OpenSeries(new("Test.rfm","Sprint"));
+            group.Cars.AddRange([new("A.veh","Alpha",Classes:"RC2"),new("B.veh","Beta",Classes:"RC3")]);
+            group.Tracks.AddRange([new("Circuit.gdb","Short"),new("Circuit.gdb","Tour",Mount:"zip2")]);
+            window.OpenCatalogForTest(new OpenCatalog { Series={group}, Profiles={"Driver"} });
+            window.ShowPage("Multiplayer");
+            Click(window,"LobbyDrive");
+            window.FindForTest<ComboBox>("LobbyCar")!.SelectedIndex=1;
+            window.FindForTest<ComboBox>("LobbyTrack")!.SelectedIndex=1;
+            Click(window,"LobbyApply");
+            check(window.CurrentPage=="Multiplayer" && Ui.Selected(window.FindForTest<ComboBox>("OpenCar")!)=="B.VEH" &&
+                Ui.Selected(window.FindForTest<ComboBox>("OpenTrack")!)==@"ZIP2\CIRCUIT.SCN",
+                "Vulkan lobby choice syncs Quick drive including the selected track mount");
             engine.SelectedIndex = 0;
             installs.Items.Clear();
             var recording = window.SectionHeadings.Single(h => h.Title == "Recording");
@@ -358,6 +370,95 @@ internal static class ModernTests
             $"the car card rates Quick drive's car (4 → saved {saved}, its tile {inBrowser}); its details in Cars change it everywhere ({afterDetails})");
     }
 
+    private static void Click(ModernWindow window,string name) =>
+        window.FindForTest<TextButton>(name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static void ReceiveWaitingEvent(ModernWindow window, string shots, LanRoom server, Action<bool,string> check)
+    {
+        var board = new LobbyBoard("Host",8);
+        using var service = new EventTransfer(null,0,"",false,System.Net.IPAddress.Loopback,board);
+        var lobby = server with { Id=Guid.NewGuid(), Port=service.Port-1, LobbyCertificate=service.Pin, Started=false };
+        var initial = new LobbySetup(0,server.Series,"KODI_60",server.Track,"|RC2",null);
+        board.SetEvent(initial);
+        var rooms = window.FindForTest<SortableList>("LanRooms")!;
+        rooms.Fill([ListRow.Of(new LanEntry(lobby,System.Net.IPAddress.Loopback,4),("LAN",null))]);
+        rooms.SelectedIndex = 0;
+        var ready = window.FindForTest<TextButton>("LobbyReady")!;
+        var status = window.FindForTest<TextBlock>("LobbyEvent")!;
+        var download = window.FindForTest<TextButton>("LobbyDownload")!;
+        Click(window,"JoinLobby");
+        Pump(()=>ready.IsEnabled && status.Text.Contains("KODI_60"),4000);
+        check(ready.IsEnabled && !Ui.IsShown(download),"Installed event enables Ready without a lobby download");
+        Click(window,"LobbyReady");
+        Pump(()=>board.Ready==1,4000);
+        check(board.Ready==1,"Host receives readiness for the current event");
+        var zip = Path.Combine(shots,"fixture-event.zip");
+        File.WriteAllText(zip,"fixture");
+        service.Attach(zip,"");
+        board.SetEvent(initial with { Track="NEW_LAYOUT",Offer=service.Offer });
+        Pump(()=>Ui.IsShown(download),4000);
+        check(status.Text.Contains("NEW_LAYOUT") && !ready.IsEnabled && ready.Text=="Ready" && Ui.IsShown(download) &&
+            window.FindForTest<TextButton>("JoinLobby")!.Text=="Leave lobby",
+            "Missing content appears as an opt-in download in the connected lobby");
+        Render(window,Path.Combine(shots,"LobbyDownload.png"));
+        board.SetEvent(initial);
+        Pump(()=>ready.IsEnabled && !Ui.IsShown(download),4000);
+        check(ready.IsEnabled && !Ui.IsShown(download) && board.Ready==0,"Returning to installed content drops the old offer and requires fresh readiness");
+        Click(window,"JoinLobby");
+        rooms.SelectedIndex = -1;
+    }
+
+    private static void ChangeWaitingEvent(ModernWindow window, string shots, LanRoom server, Action<bool,string> check)
+    {
+        var quickSeries = window.FindForTest<ComboBox>("Mod")!;
+        var quickCar = window.FindForTest<ComboBox>("Car")!;
+        var quickTrack = window.FindForTest<ComboBox>("Track")!;
+        var before = (Ui.Selected(quickSeries),Ui.Selected(quickCar),Ui.Selected(quickTrack));
+        window.FindForTest<RadioButton>("HostMode")!.IsChecked = true;
+        var series = window.FindForTest<ComboBox>("LobbySeries")!;
+        var car = window.FindForTest<ComboBox>("LobbyCar")!;
+        var track = window.FindForTest<ComboBox>("LobbyTrack")!;
+        Click(window,"LobbyDrive");
+        Ui.SelectValue(series,server.Series+".rfm");
+        car.SelectedItem = car.Items.OfType<OpenItem>().First(i=>LanRoom.ContentId(i.Id)=="KODI_60");
+        Click(window,"LobbyApply");
+        check(window.CurrentPage=="Multiplayer" && Ui.Selected(quickCar)!.EndsWith("KODI_60.VEH"),"Picker applies directly to Quick drive");
+        var socket = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
+        socket.Start();
+        int port = ((System.Net.IPEndPoint)socket.LocalEndpoint).Port;
+        socket.Stop();
+        window.FindForTest<NumberBox>("GamePort")!.Value = port-1;
+        Click(window,"OpenLobby");
+        var ad = window.WaitingForTest!;
+        check(ad?.LobbyCertificate != null,"Host opens a loopback waiting lobby");
+        var poll = new LobbyPoll(Guid.NewGuid(),"Friend",true,"Hello",Guid.NewGuid());
+        LobbyView Read() => EventTransfer.Chat(ad!.LobbyCertificate!,System.Net.IPAddress.Loopback,port,"",poll,CancellationToken.None).GetAwaiter().GetResult();
+        check(Read().Setup is { Car:"KODI_60",Revision:0 },"Host advertises the confirmed car over TLS");
+        Click(window,"LobbyEdit");
+        car.SelectedIndex=0;
+        Click(window,"LobbyCancel");
+        check(Read().Setup?.Revision==0 && Ui.Selected(quickCar)!.EndsWith("KODI_60.VEH"),"Cancel keeps the current lobby and offline selection");
+        Click(window,"LobbyEdit");
+        car.SelectedItem = car.Items.OfType<OpenItem>().First(c=>Multiplayer.PrimaryClass(c.Classes) is { } primary && primary!="RC2");
+        track.SelectedIndex = track.Items.Count-1;
+        var nextCar = (OpenItem)car.SelectedItem;
+        var nextTrack = (OpenItem)track.SelectedItem;
+        Pump(()=>false,200);
+        Render(window,Path.Combine(shots,"LobbyPicker.png"));
+        Click(window,"LobbyApply");
+        var update = Read();
+        check(window.CurrentPage=="Multiplayer" && window.WaitingForTest?.Id==ad!.Id && update.Setup?.Revision==1 &&
+            update.Setup.Track==LanRoom.ContentId(nextTrack.Id) && update.Setup.Car==LanRoom.ContentId(nextCar.Id) &&
+            Ui.Selected(quickCar)==nextCar.Id && Ui.Selected(quickTrack)==nextTrack.Id &&
+            update.Messages[0].Contains("Hello") && update.Players.Length==2 && !update.Players[1].Contains("Ready"),
+            "Changing an open event preserves the connection, lobby ID and chat while resetting readiness");
+        Click(window,"OpenLobby");
+        window.FindForTest<RadioButton>("JoinMode")!.IsChecked=true;
+        Ui.SelectValue(quickSeries,before.Item1!);
+        Ui.SelectValue(quickCar,before.Item2!);
+        Ui.SelectValue(quickTrack,before.Item3!);
+    }
+
     private static void WithInstall(string shots, string game, Action<bool, string> check)
     {
         var content = DriveContent.Load(game);
@@ -395,6 +496,8 @@ internal static class ModernTests
                     plan.Selection["Game Description"]==eventSeries.FileName && plan.CareerVehicle==plan.Selection["Vehicle File"],
                     "32-bit guest stages the server series and assigned car even without a Quick drive selection");
                 rooms.SelectedIndex = -1;
+                ReceiveWaitingEvent(window,shots,server,check);
+                ChangeWaitingEvent(window,shots,server,check);
                 window.ShowPage("Drive");
             }
             check(window.FindForTest<ListView>("ModList")?.Items.Count == content.ModRows.Count(), "the Mods page lists the install's mods");

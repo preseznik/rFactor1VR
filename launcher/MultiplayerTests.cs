@@ -209,9 +209,41 @@ internal static class MultiplayerTests
         var view = await Send(poll);
         check(view.Messages.Length==2 && view.Messages.Last().Contains("Hello") && service.Offer!=null,
             "Lobby stays active on the same socket while the event pack is prepared");
+        var old = service.Offer!;
+        board.SetEvent(new(0,"SERIES","KODI_60","TOBAN","|RC2",old));
+        var second = Path.Combine(data,"chat-second.zip");
+        File.WriteAllText(second,"new event content");
+        var next = service.Prepare(second);
+        check(service.Offer==old && (await Send(poll)).Setup?.Offer==old && board.Ready==1,
+            "Preparing a replacement leaves the current download and confirmations intact");
+        service.Replace(next,"Pass");
+        board.SetEvent(new(0,"SERIES","CAR2","LAYOUT2","|RC3",next.Offer));
+        var update = await Send(poll);
+        check(update is { Setup: { Revision:1,Car:"CAR2",Track:"LAYOUT2" }, Players.Length:2 } &&
+            board.Ready==0 && update.Messages.Contains(view.Messages[0]) && update.Setup.Offer==next.Offer &&
+            !File.Exists(zip),"Event change keeps chat, ignores stale readiness and retires the old ZIP");
+        var received = Path.Combine(data,"received-event.zip");
+        try { await EventTransfer.Receive(old,IPAddress.Loopback,service.Port,"Pass",received+".old",CancellationToken.None); check(false,"Stale event ZIP rejected"); }
+        catch (IOException) { check(true,"A stale event request cannot download the new package"); }
+        try
+        {
+            update.Setup!.Apply(new LanRoom(Guid.NewGuid(),"D3D9/1.255","Host",34397,"S","T","Weekend",2,false,false,
+                LobbyCertificate:new string('A',64)));
+            check(false,"Refuse offers with unrelated pins");
+        }
+        catch (IOException) { check(true,"A lobby update cannot redirect downloads to another TLS certificate"); }
+        await EventTransfer.Receive(next.Offer,IPAddress.Loopback,service.Port,"Pass",received,CancellationToken.None);
+        check(File.ReadAllText(received)=="new event content","Lobby offers the new ZIP over its original TLS connection");
+        await Send(poll with {Revision=1});
+        check(board.Ready==1 && !new LobbySetup(2,"../files","CAR","TRACK","|RC2",null).Valid,
+            "Ready requires the current event revision and the event cannot supply paths");
+        service.Replace(null,"Pass");
+        board.SetEvent(new(0,"SERIES","CAR2","LAYOUT2","|RC3",null));
+        check((await Send(poll)).Setup is {Revision:2,Offer:null} && !File.Exists(second) && board.Ready==0,
+            "Sharing can be withdrawn without closing the waiting lobby");
         board.HostView(true);
         var green = await Send(poll with {Text="too late",Message=Guid.NewGuid(),QueryReply=true});
-        check(green.Started && green.Messages.Length==2 && board.Remote==null,"Green light closes chat and loopback cannot confirm Internet access");
+        check(green.Started && green.Messages.Length==4 && board.Remote==null,"Green light closes chat and loopback cannot confirm Internet access");
         await Send(poll with {Leave=true});
         check(board.Ready==0,"Leave drops connected player");
         var remote = IPAddress.Parse("192.0.2.1");

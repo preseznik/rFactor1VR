@@ -20,6 +20,11 @@ internal sealed partial class MultiplayerPage
     private CancellationTokenSource? chatting;
     private bool inChat, live;
     private LobbyPoll? outgoing;
+    private LobbySetup? joinedSetup;
+    private IPEndPoint? lobbyPeer;
+    private object? checkedCatalog;
+    private readonly TextBlock eventInfo = Ui.Hint("").Named("LobbyEvent");
+    private readonly TextButton lobbyDownload = Ui.Button("Download event content…","LobbyDownload");
     private static TextBox ChatArea(string name) => new TextBox {
         Height=105, IsReadOnly=true, TextWrapping=TextWrapping.Wrap, VerticalContentAlignment=VerticalAlignment.Top,
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto
@@ -44,7 +49,14 @@ internal sealed partial class MultiplayerPage
         row.Children.Add(enter);
         readyButton.Margin = new Thickness(8,0,0,0);
         row.Children.Add(readyButton);
+        row.Children.Add(editWaiting);
         body.Add(row);
+        body.Add(eventInfo);
+        body.Add(waitingEditor);
+        body.Add(lobbyDownload);
+        Ui.Shown(eventInfo,false);
+        Ui.Shown(lobbyDownload,false);
+        lobbyDownload.Click += async (_,_) => await DownloadEvent(waiting:true);
         var conversation = new PageStack();
         conversation.Add(Ui.TextLabel("Lobby chat"));
         conversation.Add(history);
@@ -82,8 +94,10 @@ internal sealed partial class MultiplayerPage
         lightsText.Text = started ? (hosting ? "Server open" : "Server open · Join to race") :
             hosting && InSession ? "Starting server…" : "Waiting for the host";
         Ui.Shown(enter,!hosting && !started && chosenRoom?.Room.LobbyCertificate != null);
+        Ui.Shown(editWaiting,hosting && !Coop && board != null && !InSession && !started);
         Ui.Shown(readyButton,!hosting && !started && (inChat || chosenRoom is {Internet:false,Room.LobbyCertificate:null}));
         Ui.Shown(chatPanel,!started && (board != null || inChat));
+        if (started) Ui.Shown(lobbyDownload,false);
         enter.Text = chatting == null ? "Join lobby" : "Leave lobby";
         Ui.Shown(networkInfo,hosting && started);
         send.IsEnabled = message.IsEnabled = !started && (board != null || inChat);
@@ -91,10 +105,72 @@ internal sealed partial class MultiplayerPage
 
     private void ShowChat(LobbyView view)
     {
+        if (board != null && view.Setup != null && hostSetup != view.Setup)
+        {
+            hostSetup = view.Setup;
+            DescribeEvent(view.Setup,view.Setup.Offer == null ? "" : "Downloads enabled");
+        }
         var lines = string.Join(Environment.NewLine,view.Messages);
         if (history.Text != lines) { history.Text = lines; history.ScrollToEnd(); }
         var names = string.Join(Environment.NewLine,view.Players);
         if (roster.Text != names) roster.Text = names;
+    }
+
+    private LobbySetup? hostSetup;
+    private void DescribeEvent(LobbySetup setup, string status = "")
+    {
+        Ui.Shown(eventInfo,true);
+        eventInfo.Text = $"{setup.Series}   ·   {setup.CarLabel ?? setup.Car}   ·   {setup.TrackLabel ?? setup.Track}   ·   {setup.Classes[1..].Replace("|",", ")}" +
+            (status.Length == 0 ? "" : "\n" + status);
+    }
+
+    private void ReceiveEvent(LobbySetup setup, IPEndPoint peer)
+    {
+        if (chosenRoom is not { } entry || entry.Room.Started) return;
+        // A successful installation replaces the catalog. Recheck then, without
+        // walking the whole collection for every chat poll on large installs.
+        object? current = openPages is { } open ? open.LobbySeries(setup.Series+".rfm") : catalog();
+        if (setup == joinedSetup && ReferenceEquals(current,checkedCatalog)) return;
+        if (setup != joinedSetup)
+        {
+            var updated = setup.Apply(entry.Room);
+            if (joinedSetup != null && setup.Revision <= joinedSetup.Revision)
+                throw new IOException("Stale lobby event.");
+            downloading?.Cancel();
+            readyForRoom = false;
+            readyButton.Text = "Ready";
+            joinedSetup = setup;
+            lobbyPeer = peer;
+            chosenRoom = entry with { Room=updated };
+            RefreshRows();
+            Trace($"Lobby event revision {setup.Revision} · classes={setup.Classes} · download={setup.Offer != null}");
+            ShowRoom(chosenRoom);
+        }
+        checkedCatalog = current;
+        OfferCars(chosenRoom);
+        bool missing;
+        try { CheckRoom(chosenRoom); missing = false; }
+        catch (IOException) { missing = true; }
+        var needCar = !missing && !joinCar.Items.OfType<OpenItem>().Any(c => LanRoom.ContentId(c.Id)==setup.Car);
+        var offer = setup.Offer;
+        var show = (missing || needCar) && offer != null && EventRoot != null;
+        Ui.Shown(lobbyDownload,show);
+        if (show) lobbyDownload.Text = $"Download event content ({offer!.Bytes/1048576d:0.0} MB)…";
+        readyButton.IsEnabled = !missing;
+        var status = missing ? "Missing event content." : needCar ? "Host car missing. Another eligible car is available." : "Event content installed.";
+        if (missing && !show) status += offer == null ? " The host is not sharing this event." : " Choose a game installation first.";
+        DescribeEvent(setup,status);
+    }
+
+    private void ClearJoinedEvent()
+    {
+        if (joinedSetup != null && !live) downloading?.Cancel();
+        joinedSetup = null;
+        checkedCatalog = null;
+        hostSetup = null;
+        lobbyPeer = null;
+        Ui.Shown(eventInfo,false);
+        Ui.Shown(lobbyDownload,false);
     }
 
     private void SendChat()
@@ -109,6 +185,7 @@ internal sealed partial class MultiplayerPage
 
     private void LeaveChat()
     {
+        ClearJoinedEvent();
         chatting?.Cancel();
         chatting = null;
         inChat = readyForRoom = false;
@@ -165,7 +242,7 @@ internal sealed partial class MultiplayerPage
             outgoing = poll;
             while (!token.IsCancellationRequested)
             {
-                poll = outgoing! with {Ready=readyForRoom};
+                poll = outgoing! with {Ready=readyForRoom,Revision=joinedSetup?.Revision ?? 0};
                 var view = await EventTransfer.Chat(room.LobbyCertificate!,address!,port+1,password,poll,token);
                 token.ThrowIfCancellationRequested();
                 if (view.Error != null) { chatInfo.Text = view.Error; break; }
@@ -173,6 +250,7 @@ internal sealed partial class MultiplayerPage
                 joined = inChat = true;
                 if (outgoing?.Message == poll.Message) outgoing = poll with {Text="",Message=Guid.Empty};
                 ShowChat(view);
+                if (view.Setup != null) ReceiveEvent(view.Setup,new IPEndPoint(address!,port+1));
                 if (view.Started || chosenRoom?.Room.Started == true)
                 {
                     Signal(true);
@@ -189,9 +267,10 @@ internal sealed partial class MultiplayerPage
                     }
                     break;
                 }
-                readyButton.IsEnabled = true;
+                if (view.Setup == null) readyButton.IsEnabled = true;
                 Signal(false);
-                chatInfo.Text = readyForRoom ? "Ready. Waiting for the host." : "Connected. Choose Ready when you have the event content.";
+                chatInfo.Text = readyForRoom ? "Ready. Waiting for the host." :
+                    readyButton.IsEnabled ? "Connected. Choose Ready when you have the event content." : "Waiting for event content.";
                 if (poll.Text != "") await Task.Delay(1050,token);
                 for (int i=0; i<20 && outgoing?.Text=="" && poll.Ready==readyForRoom; i++) await Task.Delay(100,token);
             }
@@ -209,6 +288,7 @@ internal sealed partial class MultiplayerPage
         {
             if (chatting == request)
             {
+                ClearJoinedEvent();
                 chatting = null;
                 inChat = readyForRoom = false;
                 outgoing = null;

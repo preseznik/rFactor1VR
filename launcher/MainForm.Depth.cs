@@ -8,6 +8,12 @@ internal sealed partial class MainForm
         private readonly CheckBox materials = Check("EnhancedMaterials", "Enhanced materials · Experimental");
         private readonly CheckBox hdr = Check("SceneHdr", "Scene-linear HDR · Experimental");
         private readonly ComboBox weather = Combo("VisualWeather");
+        private readonly CheckBox presetTime = Check("PresetTime", "Use preset time for this track");
+        private readonly ValueSlider cloudCoverage = new("CloudCoverage", "Coverage", 0, 200, suffix: "%");
+        private readonly ValueSlider cloudDensity = new("CloudDensity", "Density", 0, 200, suffix: "%");
+        private readonly ValueSlider cloudAltitude = new("CloudAltitude", "Altitude", 50, 200, suffix: "%");
+        private readonly ValueSlider cloudWind = new("CloudWind", "Wind speed", 0, 200, suffix: "%");
+        private readonly ComboBox cloudQuality = Combo("CloudQuality");
         private readonly CheckBox layered = Check("LayeredSky", "Layered sky");
         private readonly ValueSlider cloudShadows = new("CloudShadows", "Cloud shadows", 0, 100, suffix: "%");
         private readonly ValueSlider skyReflections = new("SkyReflections", "Live sky reflections", 0, 100, suffix: "%");
@@ -46,7 +52,8 @@ internal sealed partial class MainForm
             sunlight.Value,hdr.Checked,weather.SelectedIndex,scattering.Value,softness.Value,bloom.Value,
             layered.Checked,cloudShadows.Value,skyReflections.Value,grain.Value,metallic.Value,
             sceneReflections.Value,wetRoad.Value,headlights.Value,nightLighting.Value,followLights.Checked,emissive.Value,
-            followTime.Checked ? -1 : visualTime.Value);
+            presetTime.Checked ? DepthSettings.PresetTime : followTime.Checked ? -1 : visualTime.Value,
+            cloudCoverage.Value, cloudDensity.Value, cloudAltitude.Value, cloudWind.Value, cloudQuality.SelectedIndex);
 
         internal DepthEditor(bool vr, DepthSettings? settings)
         {
@@ -77,14 +84,22 @@ internal sealed partial class MainForm
 
             weather.Items.AddRange(DepthSettings.WeatherNames);
             Field(page,"Sky and weather",weather);
-            page.Controls.Add(followTime);
+            page.Controls.Add(Row(followTime,presetTime));
+            presetTime.CheckedChanged += (_, _) => { if (presetTime.Checked) followTime.Checked = false; };
+            followTime.CheckedChanged += (_, _) => { if (followTime.Checked) presetTime.Checked = false; };
             Field(page,"Visual time of day",visualTime);
-            visualTime.ValueChanged += (_, _) => followTime.Checked = false;
-            page.Controls.Add(Hint("Choose a sky and drag to set a fixed time. Race timing, headlight rules and grip stay unchanged."));
+            visualTime.ValueChanged += (_, _) => presetTime.Checked = followTime.Checked = false;
+            page.Controls.Add(Hint("Drag to set the visual time with any sky, including Original. Race timing, headlight rules and grip stay unchanged."));
             Field(page,"Atmospheric scattering",scattering);
             page.Controls.Add(layered);
             Field(page,"Cloud shadows",cloudShadows);
-            page.Controls.Add(Hint("Layered sky adds high clouds and lights the lower cloud edges. Choose Broken cloud or Changing to see shadows move across the track. Grip stays unchanged."));
+            cloudQuality.Items.AddRange(["Low", "Balanced", "High"]);
+            Field(page,"Cloud quality",cloudQuality);
+            Field(page,"Coverage",cloudCoverage);
+            Field(page,"Density",cloudDensity);
+            Field(page,"Altitude",cloudAltitude);
+            Field(page,"Wind speed",cloudWind);
+            page.Controls.Add(Hint("100% uses the preset value. Layered sky adds middle and high clouds. Sky changes leave race time and grip unchanged."));
             page.Controls.Add(materials);
             page.Controls.Add(Hint("Adjusts supported roads, paint and lighting before filters. Turn this off to use soft diffuse lighting."));
             Field(page,"Asphalt detail",asphalt);
@@ -133,7 +148,13 @@ internal sealed partial class MainForm
             materials.CheckedChanged += (_, _) => EnableFields();
             hdr.CheckedChanged += (_, _) => EnableFields();
             shadows.CheckedChanged += (_, _) => EnableFields();
-            weather.SelectedIndexChanged += (_, _) => EnableFields();
+            weather.SelectedIndexChanged += (_, _) =>
+            {
+                if (presetTime.Checked) followTime.Checked = true;
+                presetTime.Checked = DepthSettings.TimedSky(weather.SelectedIndex);
+                if (weather.SelectedIndex is 2 or >= 5) layered.Checked = true;
+                EnableFields();
+            };
             occlusion.CheckedChanged += (_, _) => EnableFields();
             haze.CheckedChanged += (_, _) => EnableFields();
             reset.Click += (_, _) => Fill(new());
@@ -154,7 +175,6 @@ internal sealed partial class MainForm
             headlights.Value = settings.Headlights;
             followLights.Checked = settings.FollowHeadlights;
             nightLighting.Value = settings.NightLighting;
-            layered.Checked = settings.LayeredSky;
             cloudShadows.Value = settings.CloudShadows;
             skyReflections.Value = settings.SkyReflections;
             sunlight.Value = settings.Sunlight;
@@ -163,7 +183,14 @@ internal sealed partial class MainForm
             emissive.Value = settings.Emissive;
             weather.SelectedIndex = settings.Weather;
             visualTime.Value = settings.VisualTime < 0 ? 720 : settings.VisualTime;
-            followTime.Checked = settings.VisualTime < 0;
+            followTime.Checked = settings.VisualTime == -1;
+            presetTime.Checked = settings.VisualTime == DepthSettings.PresetTime;
+            layered.Checked = settings.LayeredSky;
+            cloudCoverage.Value = settings.CloudCoverage;
+            cloudDensity.Value = settings.CloudDensity;
+            cloudAltitude.Value = settings.CloudAltitude;
+            cloudWind.Value = settings.CloudWind;
+            cloudQuality.SelectedIndex = settings.CloudQuality;
             scattering.Value = settings.Scattering;
             softness.Value = settings.ShadowSoftness;
             shadows.Checked = settings.DetailedShadows;
@@ -187,8 +214,10 @@ internal sealed partial class MainForm
         private void EnableFields()
         {
             lighting.Enabled = !materials.Checked;
-            followTime.Enabled = visualTime.Enabled = scattering.Enabled = layered.Enabled = weather.SelectedIndex > 0;
-            cloudShadows.Enabled = weather.SelectedIndex > 1;
+            scattering.Enabled = layered.Enabled = weather.SelectedIndex > 0;
+            presetTime.Visible = DepthSettings.TimedSky(weather.SelectedIndex);
+            cloudQuality.Enabled = cloudCoverage.Enabled = cloudDensity.Enabled = cloudAltitude.Enabled =
+                cloudWind.Enabled = cloudShadows.Enabled = weather.SelectedIndex > 1;
             skyReflections.Enabled = materials.Checked && weather.SelectedIndex > 0;
             sceneReflections.Enabled = wetRoad.Enabled = grain.Enabled = metallic.Enabled = materials.Checked;
             softness.Enabled = shadows.Checked;

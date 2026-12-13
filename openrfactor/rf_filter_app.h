@@ -12,7 +12,7 @@ static int rf_slot = -1, rf_count, rf_edge, rf_live_keys, rf_bar, rf_checked, rf
 static int rf_tuning, rf_group, rf_page;
 static float rf_x, rf_y, rf_sun, rf_bias;
 static int rf_floating, rf_window_drag;
-static uint64_t rf_pointer_until, rf_bar_until;
+static uint64_t rf_pointer_until;
 static const char *rf_feedback = "";
 static float rf_meter_bars[32], rf_meter_ev, rf_meter_weight;
 static int rf_meter_ready;
@@ -333,7 +333,7 @@ static int rf_drag_window(float x,float y,int click,int held) {
     RfAppWindow *box=&rf_windows[rf_panel];
     float height=rf_rows()*30+16;
     if (click && x>=0 && x<360 && y>=0 && y<height) {
-        if (y<30 && x<76) { rf_leave_panel(0); rf_bar=1; rf_bar_until=thread_now_us()+2600000; return 1; }
+        if (y<30 && x<76) { rf_leave_panel(0); rf_bar=1; return 1; }
         if (y<30 && x>=320) { rf_leave_panel(0); return 1; }
         if (y<30 || (x>=332 && y>=height-16)) {
             rf_window_drag=y<30 ? 1 : 2;
@@ -381,8 +381,9 @@ void rf_filter_input(int *escape) {
     if (!m.present || !m.inside || (!plat_focus() && !pc_setting_int("RF1VRHidden",0)) || w<1 || h<1) {
         rf_pointer_until=0;
         rf_window_drag=0;
-        if (rf_panel!=RF_SEAT || !plat_focus()) rf_leave_panel(0);
-        rf_previous=0; return;
+        rf_drag_time=0;
+        if (!plat_focus() && rf_capture>=0) { rf_capture=-1; rf_key_status="Cancelled"; }
+        rf_previous=m.buttons; return;
     }
     float mx=m.x*960.f/w, my=m.y*544.f/h;
     /* The desktop cursor isn't in the headset. Show motion before the bar opens. */
@@ -395,20 +396,17 @@ void rf_filter_input(int *escape) {
     if (*escape && rf_capture>=0) { rf_capture=-1; rf_key_status="Cancelled"; rf_escape_held=1; *escape=0; return; }
     rf_capture_tick();
     if (*escape && (rf_panel || rf_bar || rf_escape_held)) { rf_escape_held=1; rf_leave_panel(0); *escape=0; return; }
-    if (m.buttons & PLAT_MOUSE_RIGHT) { if (!rf_floating) rf_leave_panel(0); return; }
+    if (m.buttons & PLAT_MOUSE_RIGHT) return;
     float ox,oy,scale=rf_origin(&ox,&oy);
     int edge=rf_edge==1 ? rf_y<12 : rf_edge==2 ? rf_y>532 : rf_edge==3 ? rf_x<12 : rf_x>948;
     float x=(rf_x-ox)/scale,y=(rf_y-oy)/scale;
     if (rf_panel && rf_floating && rf_drag_window(x,y,click,m.buttons & PLAT_MOUSE_LEFT)) return;
     if (rf_panel==RF_WEATHER && rf_weather_slider(x,y,click,m.buttons & PLAT_MOUSE_LEFT,m.wheel)) return;
-    /* Allow the pointer to cross the gap from any part of the edge to the bar. */
-    if (edge) rf_bar=1;
+    /* A close button can overlap the hot edge. Require leaving it to reopen. */
+    static int at_edge;
+    if (edge && !at_edge) rf_bar=1;
+    at_edge=edge;
     int tab = rf_bar ? rf_hit_tab() : -1;
-    if (rf_bar && !rf_panel) {
-        uint64_t now=thread_now_us();
-        if (edge || tab>=0) rf_bar_until=now+2600000;
-        else if (click || now>=rf_bar_until) rf_bar=0;
-    }
     if (click && tab>=0) {
         int panel=rf_tabs[tab].panel;
         if (panel && panel==rf_panel) return;
@@ -419,6 +417,7 @@ void rf_filter_input(int *escape) {
         rf_feedback="";
         if(rf_panel==RF_SEAT) { rf_seat_hud=0; memcpy(rf_before_pos,rf_pos,sizeof(rf_pos)); rf_before_car=rf_save_car; }
         if(rf_panel==RF_FILTERS) { rf_tuning=0; rf_page=rf_slot>0 ? rf_slot/RF_PAGE_SIZE : 0; }
+        if(rf_panel==RF_WEATHER) rf_cloud_page=0;
         if(rf_panel==RF_CONTROLS) rf_list_keys();
         if(rf_stats){char msg[64];snprintf(msg,sizeof(msg),"Drive apps: opened %d",rf_panel);log_line(msg);}
         return;
@@ -431,7 +430,7 @@ void rf_filter_input(int *escape) {
     if (m.wheel && x>=0 && x<360 && y>=30 && y<rf_rows()*30 && rf_capture<0) {
         int row=(int)y/30;
         if (rf_panel==RF_FILTERS) rf_filter_click(row,x,m.wheel);
-        else if (rf_panel==RF_WEATHER && (row==6 || row==7)) rf_weather_click(row,m.wheel>0?359:0);
+        else if (rf_panel==RF_WEATHER && (rf_cloud_page ? row>=2 && row<=6 : row==6 || row==7)) rf_weather_click(row,m.wheel>0?359:0);
         else if (rf_panel==RF_CONTROLS) rf_drive_click(8,m.wheel>0?0:359);
         else if ((rf_panel==RF_SEAT && row<=7) ||
                  (rf_panel==RF_MATERIALS && row>=2 && row<=8 && (rf_mat_page!=2 || (row>=4 && row<=7))))
@@ -439,7 +438,8 @@ void rf_filter_input(int *escape) {
         return;
     }
     if (!click) return;
-    if (x<0 || x>=360 || y<0 || y>=rf_rows()*30 || (y<28 && x>310)) { rf_leave_panel(0); return; }
+    if (x<0 || x>=360 || y<0 || y>=rf_rows()*30) return;
+    if (y<28 && x>310) { rf_leave_panel(0); return; }
     int row=(int)y/30;
     if(rf_panel==RF_WEATHER){rf_weather_click(row,x);return;}
     if(rf_panel!=RF_FILTERS){rf_drive_click(row,x);return;}
@@ -564,15 +564,26 @@ void rf_filter_draw(void) {
             float bar=21*rf_meter_bars[i];
             if(bar>=1) glview_rect((x+190+5*i)*sx,(y+326-bar)*sy,4*sx,bar*sy,RGBA8(238,162,94,255));
         }
+    } else if (rf_panel==RF_WEATHER && rf_cloud_page) {
+        char line[64];
+        LABEL(9,1,"< Weather");
+        for (int j=0;j<4;j++) {
+            snprintf(line,sizeof(line),"%s  %d%%",rf_cloud_labels[j],*rf_cloud_values[j]);
+            LABEL(9,j+2,"-"); LABEL(42,j+2,line); LABEL(330,j+2,"+");
+        }
+        snprintf(line,sizeof(line),"Quality  %s",rf_cloud_quality[rf_weather.clouds.quality]);
+        LABEL(9,6,"<"); LABEL(42,6,line); LABEL(330,6,">");
+        LABEL(9,7,"Reset cloud controls");
+        LABEL(9,9,"100% uses the preset value");
     } else if (rf_panel==RF_WEATHER) {
         char line[80];
-        int race=rf_race_minutes(), now=rf_weather.minutes<0 ? race : rf_weather.minutes;
+        int race=rf_race_minutes(), now=rf_display_minutes();
         LABEL(9,1,"<"); LABEL(42,1,rf_sky_names[rf_weather.mode]); LABEL(330,1,">");
         if (rf_time_available()) {
             snprintf(line,sizeof(line),"Sky %02d:%02d Race %02d:%02d",now/60,now%60,race/60,race%60);
             glview_rect((x+203)*sx,(y+62)*sy,155*sx,26*sy,RGBA8(51,53,58,255));
             LABEL(9,2,line); LABEL(209,2,"Follow race time");
-            if (rf_weather.minutes<0) glview_rect((x+203)*sx,(y+87)*sy,155*sx,2*sy,RGBA8(247,121,45,255));
+            if (rf_weather.minutes==-1) glview_rect((x+203)*sx,(y+87)*sy,155*sx,2*sy,RGBA8(247,121,45,255));
             if (rf_floating) {
                 rf_label(x+12,y+92,sx,sy,18,RGBA8(245,245,245,255),"-");
                 rf_label(x+337,y+92,sx,sy,18,RGBA8(245,245,245,255),"+");
@@ -593,13 +604,14 @@ void rf_filter_draw(void) {
         } else { LABEL(9,2,"Track has no solar coordinates"); }
         if (rf_weather.mode) {
             LABEL(9,5,rf_weather.layered ? "Layered sky on" : "Layered sky off");
+            if (rf_weather.mode>1) LABEL(195,5,"Clouds >");
             snprintf(line,sizeof(line),"Scattering  %d%%",rf_weather.scattering);
             LABEL(9,6,"-"); LABEL(42,6,line); LABEL(330,6,"+");
             if (rf_weather.mode>1) {
                 snprintf(line,sizeof(line),"Cloud shadows  %d%%",rf_weather.shadows);
                 LABEL(9,7,"-"); LABEL(42,7,line); LABEL(330,7,"+");
             }
-        } else { LABEL(9,5,"Choose a time or sky to edit weather"); }
+        } else { LABEL(9,5,"Original keeps the race weather"); }
         LABEL(9,8,rf_weather.dry ? "Rain off  (grip unchanged)" : "Rain from session  (grip unchanged)");
         LABEL(9,9,"Restore launch weather and time");
     } else if(rf_panel){

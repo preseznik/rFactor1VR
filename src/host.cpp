@@ -33,7 +33,8 @@ bool EnvFloats(const wchar_t* name, float* out, int count) {
     wchar_t text[96]{};
     const DWORD n = GetEnvironmentVariableW(name, text, 96);
     if(!n || n >= 96) return false;
-    float values[4]{};
+    float values[5]{};
+    if(count > 5) return false;
     wchar_t* cursor = text;
     for(int i = 0; i < count; ++i) {
         wchar_t* end{};
@@ -126,10 +127,19 @@ Config LoadConfig() {
         return n <= 100 ? n * .01f : 0.f;
     };
     const auto weatherMode = EnvNumber(L"RF1VR_WEATHER",0);
-    if(c.on12 && weatherMode && weatherMode <= 4) {
-        c.weather = weatherMode;
+    if(c.on12) {
         const unsigned minutes = EnvNumber(L"RF1VR_VISUAL_TIME",1440);
         if(minutes < 1440) c.visualTime = int(minutes);
+    }
+    if(c.on12 && weatherMode && weatherMode < RF_SKY_COUNT) {
+        c.weather = weatherMode;
+        if(weatherMode >= RF_SKY_GOLDEN && EnvFlag(L"RF1VR_PRESET_TIME")) c.visualTime = RF_SKY_AUTO;
+        float v[5]{};
+        if(EnvFloats(L"RF1VR_CLOUDS",v,5)) {
+            auto percentValue = [](float x) { return int(std::clamp(x,0.f,200.f)); };
+            c.clouds = {percentValue(v[0]),percentValue(v[1]),std::max(50,percentValue(v[2])),
+                        percentValue(v[3]),int(std::clamp(v[4],0.f,2.f))};
+        }
         c.scattering = percent(L"RF1VR_SCATTERING");
         c.layeredSky = EnvFlag(L"RF1VR_LAYERED_SKY");
         if(weatherMode != 1) c.cloudShadows = percent(L"RF1VR_CLOUD_SHADOWS");

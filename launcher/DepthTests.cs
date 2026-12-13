@@ -158,17 +158,30 @@ internal static class DepthTests
             == (sky with { Weather = 0, Scattering = 0, HdrBloom = 0, ShadowSoftness = 100 }),
             "Unknown weather is off, strengths are bounded and inactive sliders stay dormant");
         var timed = skyVideo with { DesktopDepth = sky with { VisualTime = 0 }, VrDepth = vr with { Weather = 2, VisualTime = 1439 } };
+        var sunset = new DepthSettings(Weather: 9, VisualTime: -2, LayeredSky: true, CloudQuality: 2,
+            CloudCoverage: 128, CloudAltitude: 85, CloudWind: 0, CloudDensity: 72);
+        env.Clear();
+        DepthSettings.Apply(new(VrDepth: sunset), true, env);
+        check(env["RF1VR_CLOUDS"] == "128,72,85,0,2" && env["RF1VR_WEATHER"] == "9" &&
+            env["RF1VR_PRESET_TIME"] == "1" && !env.ContainsKey("RF1VR_VISUAL_TIME"),
+            "VR sends independent cloud controls and leaves sunset calculation to the track");
+        check((sunset with {Weather=2,CloudDensity=500,CloudAltitude=0,CloudQuality=-4}).Normalized() is
+            {VisualTime:-1,CloudDensity:200,CloudAltitude:50,CloudQuality:0}, "Cloud ranges and preset time validation");
         env.Clear();
         DepthSettings.Apply(timed,false,env);
         check(env["RF1VR_VISUAL_TIME"] == "0", "Midnight is a valid visual time");
         env.Clear();
         DepthSettings.Apply(timed,true,env);
         check(env["RF1VR_VISUAL_TIME"] == "1439", "VR has a separate visual time");
-        foreach (var inactive in new[] { sky, sky with { VisualTime = 1440 }, sky with { Weather = 0, VisualTime = 60 } })
+        env.Clear();
+        DepthSettings.Apply(new(DesktopDepth: new(VisualTime: 60)),false,env);
+        check(env["RF1VR_VISUAL_TIME"] == "60" && env["RF1VR_D3D9ON12"] == "1" && !env.ContainsKey("RF1VR_WEATHER"),
+            "A fixed visual time can use the original sky without a weather override");
+        foreach (var inactive in new[] { sky, sky with { VisualTime = 1440 }, new DepthSettings() })
         {
             env.Clear();
             DepthSettings.Apply(new(DesktopDepth: inactive),false,env);
-            check(!env.ContainsKey("RF1VR_VISUAL_TIME"), "Original, automatic and invalid times follow the race");
+            check(!env.ContainsKey("RF1VR_VISUAL_TIME"), "Automatic and invalid times follow the race");
         }
         TestGraphicsProfiles(timed,output,check);
         using var desktopEditor = new MainForm.DepthEditor(false, sky)
@@ -205,7 +218,7 @@ internal static class DepthTests
         check(Desktop<ValueSlider>("WetRoad").Enabled && Desktop<ValueSlider>("SceneReflections").Enabled,
             "Scene reflections and wet roads work with the original sky");
         Desktop<CheckBox>("DetailedShadows").Checked = false;
-        check(!time.Enabled && !follow.Enabled && !Desktop<ValueSlider>("Scattering").Enabled && !Desktop<ValueSlider>("ShadowSoftness").Enabled &&
+        check(time.Enabled && follow.Enabled && !Desktop<ValueSlider>("Scattering").Enabled && !Desktop<ValueSlider>("ShadowSoftness").Enabled &&
             !Desktop<CheckBox>("LayeredSky").Enabled && !Desktop<ValueSlider>("SkyReflections").Enabled &&
             Desktop<ValueSlider>("RoadGrain").Enabled && Desktop<ValueSlider>("MetallicPaint").Enabled,
             "Weather and shadow controls follow their parent settings");
@@ -244,6 +257,10 @@ internal static class DepthTests
         editor.DrawToBitmap(bitmap, new Rectangle(Point.Empty, editor.Size));
         bitmap.Save(Path.Combine(output, "depth.png"), System.Drawing.Imaging.ImageFormat.Png);
         Find<CheckBox>("DepthHaze").Checked = false;
+        Find<ComboBox>("VisualWeather").SelectedIndex = 9;
+        check(editor.Settings is { Weather:9, VisualTime:-2, LayeredSky:true }, "Sunset uses the descending sun by default");
+        Find<ValueSlider>("VisualTime").Value = 805;
+        check(editor.Settings.VisualTime == 805, "Manual visual time overrides the preset");
         Find<CheckBox>("EnhancedMaterials").Checked = true;
         Find<ComboBox>("VisualWeather").SelectedIndex = 3;
         Find<CheckBox>("LayeredSky").Checked = true;

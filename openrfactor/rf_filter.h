@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
+#include "rf_clouds.h"
 /* Same numeric order as FilterLook.RendererValues. */
 enum RfField {
     RF_Brightness, RF_Contrast, RF_Saturation, RF_Gamma, RF_Temperature, RF_Red, RF_Green,
@@ -39,8 +40,10 @@ extern int rf_neural_state, rf_neural_ms10;
 extern unsigned rf_neural_fresh, rf_neural_reused, rf_neural_skipped;
 typedef struct RfWeather {
     int mode, minutes, layered, scattering, shadows, dry;
+    RfCloudControls clouds;
 } RfWeather;
 extern RfWeather rf_weather;
+int rf_visual_minutes(void);
 typedef struct RfDepthProfile { int density, start, half_distance, colour, ao_range, ao_steps; } RfDepthProfile;
 extern RfDepthProfile rf_depth_profile;
 float rf_visual_clouds(float original);

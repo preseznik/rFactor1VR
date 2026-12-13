@@ -62,6 +62,11 @@ internal sealed class LanLobby : IDisposable
     internal LanRoom? Host { get; set; }
     internal int Ready => Math.Min((Host?.Seats ?? 1) - 1, ready.Count + (Board?.Ready ?? 0));
     internal LobbyBoard? Board { get; set; }
+    internal void UpdateEvent(LanRoom next)
+    {
+        Host = next;
+        ready.Clear();
+    }
     internal static bool MatchesHost(LanEntry item, LanRoom listing, InternetRooms.Target target) =>
         !item.Internet && !item.Native && item.Room.Started == listing.Started && item.Room.Id == target.LanId &&
         item.Room.LobbyCertificate == listing.LobbyCertificate &&

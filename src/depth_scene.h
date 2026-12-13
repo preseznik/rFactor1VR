@@ -53,9 +53,12 @@ struct DepthScene {
             const float dn = zn - nearZ, df = zf - farZ;
             // The ordinary decal pass shifts the near plane by 0.4 mm. The
             // additional night pass uses 0.8 mm with the same 1 cm far bias.
+            // Round that bias at the track's far distance before comparing.
+            // On Targa Florio (10,000,000 m) it disappears entirely in a float.
+            const float expectedFar = farZ + std::copysign(.01f,dn);
             const bool bias = (std::abs(std::abs(dn) - .0004f) < 1e-6f ||
                                std::abs(std::abs(dn) - .0008f) < 1e-6f) &&
-                              std::abs(df - std::copysign(.01f,dn)) < .001f;
+                              std::abs(zf - expectedFar) < .001f;
             if(view != camera || m[0] != matrix[0] || m[5] != matrix[5] || m[8] != matrix[8] || m[9] != matrix[9] ||
                (!bias && (dn != 0 || df != 0 || m[10] != matrix[10] || m[14] != matrix[14]))) {
                 invalid = true;

@@ -38,16 +38,35 @@ internal sealed class EventTransfer : IDisposable
     private static byte[] ChatProof(string pin, string password) =>
         SHA256.HashData(Encoding.UTF8.GetBytes($"rf1vr-chat/1\n{pin}\n{password}"));
 
-    internal void Attach(string zip, string password)
+    internal sealed record Prepared(string Path, EventOffer Offer);
+    internal Prepared Prepare(string zip)
     {
         var offer = new EventOffer(new FileInfo(zip).Length,SafeFiles.Sha256(zip),Pin);
         if (!offer.Valid) throw new IOException("Event ZIP exceeds the sharing limit.");
+        return new(zip,offer);
+    }
+
+    internal void Attach(string zip, string password) => Replace(Prepare(zip),password);
+
+    // Hash the new ZIP off the UI thread, then swap only after the host confirms
+    // and the selection is committed. Downloads already open keep their file handle.
+    internal void Replace(Prepared? next, string password)
+    {
+        Pack? old;
         lock (stop)
         {
             stop.Token.ThrowIfCancellationRequested();
-            if (pack != null) throw new IOException("An event is already shared.");
-            pack = new(zip,offer,Proof(offer,password));
+            old = pack;
+            pack = next == null ? null : new(next.Path,next.Offer,Proof(next.Offer,password));
         }
+        Retire(old);
+    }
+
+    private static void Retire(Pack? old)
+    {
+        if (old == null) return;
+        CryptographicOperations.ZeroMemory(old.Proof);
+        try { File.Delete(old.Path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     internal EventTransfer(string? zip, int port, string password, bool internet, IPAddress? bind = null, LobbyBoard? lobby = null)
@@ -102,11 +121,17 @@ internal sealed class EventTransfer : IDisposable
                         await LobbyBoard.Write(tls,view,timeout.Token).ConfigureAwait(false);
                         continue;
                     }
-                    if (pack is not { } current || !CryptographicOperations.FixedTimeEquals(current.Proof,supplied) || !downloads.Wait(0)) continue;
+                    if (!downloads.Wait(0)) continue;
                     try
                     {
+                        FileStream file;
+                        lock (stop)
+                        {
+                            if (pack is not { } current || !CryptographicOperations.FixedTimeEquals(current.Proof,supplied)) continue;
+                            file = File.Open(current.Path,FileMode.Open,FileAccess.Read,FileShare.Read | FileShare.Delete);
+                        }
+                        using var input = file;
                         timeout.CancelAfter(TimeSpan.FromMinutes(20));
-                        using var input = File.OpenRead(current.Path);
                         await input.CopyToAsync(tls,timeout.Token).ConfigureAwait(false);
                     }
                     finally { downloads.Release(); }
@@ -119,11 +144,7 @@ internal sealed class EventTransfer : IDisposable
         {
             certificate.Dispose();
             if (lobbyProof != null) CryptographicOperations.ZeroMemory(lobbyProof);
-            if (pack is { } current)
-            {
-                CryptographicOperations.ZeroMemory(current.Proof);
-                try { File.Delete(current.Path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            }
+            Retire(pack);
         }
     }
 

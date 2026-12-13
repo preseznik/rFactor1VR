@@ -93,6 +93,7 @@ remembers your engine choice. Open-rFactor has separate profiles, replays, setup
      With the default keys, Tab opens the panel, H switches between seat and HUD, Enter saves and Esc cancels.
    - **Graphics** adjusts road and paint shading, reflections and lighting during the drive. **Restore launch settings** returns to the selected graphics profile. In Open-rFactor, **Wet road** on **Auto** follows the visible weather. A percentage keeps the pavement looking wet even under a clear sky.
    - **Weather** changes the sky while you drive. Drag the 24-hour slider, click **Dawn**, **Noon**, **Dusk** or **Night**, or choose **Follow race time**. In Open-rFactor, selecting a new sky hides session rain. Click **Rain** to show it again or choose **Original** to follow the session. Changing the time alone leaves rain as it was. The session clock and tyre grip stay under the game's control.
+     With dynamic sky enabled, Open-rFactor automatically supplies a sky dome for custom tracks that lack a usable one. This works on desktop and in VR and leaves the track files untouched.
    - **Controls** shows the profile's uniquely bound keyboard actions. Click an action, press a free key, then drive with it immediately. Escape cancels capture. Reset one binding or all bindings. These edits last for the session.
 6. On **Video** choose desktop mirrors. On **VR** choose per-eye resolution, mirrors and the driving HUD.
    **VR runtime** offers the system default, VDXR and SteamVR. Connect your headset before **Launch VR**.
@@ -182,8 +183,8 @@ a window and reports the fallback.
 In **Settings → Apps** (Classic has an **Apps** tab), turn on **Show in-game apps
 while driving**. Pick Top, Bottom, Left or Right. The default is Top. Start a drive
 and pause the pointer at that edge of the focused game window. Click an app in the
-bar. In VR, use the mouse in the game window. Press **Esc**, click **×** or click
-outside to close. The game continues to run while you adjust settings.
+bar. In VR, use the mouse in the game window. The bar and apps stay open when
+you move or click elsewhere. Click **×** or press **Esc** to close them.
 
 **Use high-resolution, movable app windows** is on by default for both engines.
 Drag the title bar to move a window or the lower-right grip to resize it. Each app
@@ -203,8 +204,8 @@ bar. Turn this option off to keep the original fixed layout.
 - **Seat & HUD** moves the camera and instruments in centimetres. On desktop,
   increasing HUD distance or reducing width makes the HUD smaller. Use the wheel
   over a value or click **−** and **+**. **Reset** returns to launch values.
-  **Save** updates the same car or mod presets used in VR. **Cancel**, switching
-  apps or leaving the cockpit discards edits since opening this app.
+  **Save** updates the same car or mod presets used in VR. **Cancel**, closing
+  the app or switching apps discards unsaved edits.
 - **Graphics** controls material shading, wet roads, reflections and lighting.
   For **DLSS 5**, first configure and enable live rendering in Video for a desktop
   drive. You can then bypass it or adjust strength, local tone, detail and blend.
@@ -212,7 +213,9 @@ bar. Turn this option off to keep the original fixed layout.
 - **Weather** changes the visual sky and time for this drive. Use the arrows to
   cycle skies. Drag the time slider from 00:00 to 23:59, use **−** or **+** for
   one-minute adjustments, or scroll over it for five-minute steps. **Dawn**,
-  **Noon**, **Dusk** and **Night** are shortcuts. Setting a time on Original enables Clear.
+  **Noon**, **Dusk** and **Night** are shortcuts. **Original** keeps the game's
+  weather when you adjust the time. In Direct3D 9 the original sky texture is
+  relit, so a sun painted into it stays in place.
   **Follow race time** keeps the chosen weather and follows the game clock again.
   **Restore launch weather and time** also resets sky layers, scattering and cloud
   shadows. Race timing, grip, native shadows and headlight rules stay unchanged.
@@ -344,20 +347,30 @@ In **Video**, open **Desktop effects…** or **VR effects…**, then **Apply** a
 All effects start off. Each game folder remembers separate desktop and VR choices.
 
 - **Sky and weather** adds a moving sky driven by the track clock and sun direction.
-  Pick **Clear**, **Broken cloud**, **Overcast** or **Changing**. Changing cycles through
-  lighter and heavier cloud cover every ten minutes of simulated time. **Atmospheric
+  Try **Fair weather**, **High cirrus**, **Broken clouds** or **Approaching storm**.
+  **Golden hour**, **Sunset through broken clouds**, **Blue hour** and **Moonlit night**
+  also set the visual time. The first three find the evening light for the track,
+  and Moonlit night starts at midnight. Select **Use preset time for this track**
+  to return to that lighting after moving the slider. **Clear**, **Overcast** and
+  **Changing** are still available. Changing cycles through lighter and heavier
+  cloud cover every ten minutes of simulated time. **Atmospheric
   scattering** controls the glow near the sun and how quickly distant scenery fades.
   Start at 55%. Select **Original** to leave the track's sky alone. These visual
   settings use D3D9On12 and leave race weather and grip unchanged. Enable enhanced
   materials as well to see sunlight on supported surfaces change with the clouds.
-- **Visual time of day** follows the race by default. With a custom sky you can
-  drag the slider to set the visual sun and automatic filter lighting to a fixed time.
+- **Visual time of day** follows the race by default. Drag the slider to set
+  lighting to a fixed time with any sky. Custom skies also move the visual sun.
   Check **Follow race time** to return to the game's clock.
   The race clock and moving clouds continue normally. The game still draws its
   own shadows and lights according to race time, so they can differ from the sky.
-- **Layered sky** adds streaks of high cloud above a lower deck with sunlit edges.
+- **Layered sky** adds a middle deck and high cirrus above the low clouds. The three
+  layers drift at different speeds. Open **Weather → Clouds** while driving to adjust
+  coverage, density, altitude and wind speed. 100% uses the preset value. Set wind
+  to zero to stop drift. **Cloud quality** defaults to **Balanced**. Try **Low** if
+  VR frame times increase or **High** for finer detail. Save your preferred values
+  separately for desktop and VR in the launcher. In-game edits last for that drive.
   **Cloud shadows** projects the moving lower deck onto the track and cars. Try
-  **Broken cloud** with 65% shadows. Shadows fade out near the cockpit and stop
+  **Broken clouds** with 65% shadows. Shadows fade out near the cockpit and stop
   below the horizon. Clear skies keep your shadow setting for the next cloudy drive.
 - **Enhanced materials** changes how supported surfaces respond to light before the
   selected filter runs. Try the default 65% settings with **Original** first. Adjust
@@ -497,6 +510,10 @@ same player name for every round of a co-op championship.
    The lobby shows connected players and the last 24 messages. Click **Ready** once
    you have the content. The ready count includes the host. Selecting a listing alone
    does not send your name or enter chat.
+   While waiting, the host can use **Choose car and track…** on Multiplayer to change
+   the series, car or layout. **Update lobby and Quick drive** confirms the change
+   for both pages. **Cancel** leaves both alone. The lobby stays open, chat continues
+   and drivers mark themselves ready again for the new event. Co-op follows its calendar.
 4. The host clicks **Host** or **Host in VR**. Once the server opens,
    the lights turn green. Check **Your car**, then click **Join** or **Join in VR**.
    On original rFactor, guests can join even while the host is still choosing a car.
@@ -525,14 +542,20 @@ the 64-bit team picker when joining a listed event. Stock 0.8.1 clients can stil
 join by IP with the right content. Their native picker may show other classes.
 Choosing one of those cars causes the host to refuse entry.
 
-**Share this event’s cars and track** starts off. Enable it before opening the lobby.
-On Host, the launcher asks before building a temporary ZIP for the selected series,
-layout and eligible cars. Share only files you have permission to redistribute.
+**Share this event’s cars and track** starts off.
+On Host, enable sharing before opening a lobby or hosting directly. You can also
+enable **Offer the updated event for download** when changing a waiting event.
+The launcher asks before building a temporary ZIP for the selected series, layout
+and eligible cars. The current event stays available while a replacement is prepared.
+Share only files you have permission to redistribute.
 The host must keep the launcher running. Downloads use TCP one above the game
 port (34398 by default). Lobby chat uses the same port. Password-protected
 events require the same password for downloads.
 
-Select a running server and click **Download event content** to request its ZIP directly.
+Connected drivers receive event changes directly from the host over the encrypted
+lobby connection. If content is missing and the host offers it, click **Download
+event content** in the lobby. Both launchers need this feature for pre-race downloads.
+You can also select a running server and request its ZIP directly.
 Only accept content from a host you trust. Review the files before confirming installation.
 The launcher checks the ZIP and refuses conflicting loose files. Original rFactor
 gets an uninstall receipt in Mods. Open-rFactor gets a separate ZIP in the selected
@@ -834,7 +857,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.25` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.26` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

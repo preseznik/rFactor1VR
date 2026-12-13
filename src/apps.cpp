@@ -18,8 +18,8 @@ unsigned page{}, graphics{}, compare{}, capturing{};
 std::atomic<bool> visible{}, over{}, escape{}, pressed{}, dismiss{}, cancelCapture{};
 std::atomic<int> scroll{};
 std::atomic<LPARAM> click{-1}, releasePoint{-1};
-ULONGLONG entered{}, lastOver{};
-bool draggingTime{}, armed = true, editing{}, nightLook{}, showMeter{true};
+ULONGLONG entered{};
+bool cloudPage{}, draggingTime{}, armed = true, editing{}, nightLook{}, showMeter{true};
 unsigned section{};
 constexpr unsigned rows = 7;
 // Each app remembers its own size and position for the drive. Store the position
@@ -37,6 +37,7 @@ void Select(Tab next, bool save = false) {
     editing = false;
     drag = Drag::None;
     draggingTime = false;
+    cloudPage = false;
     tab = next;
     visible = tab != Closed;
     page = tab == Filters ? filters::Selected()/rows : 0;
@@ -245,6 +246,7 @@ struct Ui {
 
     static void CopyWeather(Config& to, const Config& from) {
         to.weather = from.weather;
+        to.clouds = from.clouds;
         to.visualTime = from.visualTime;
         to.layeredSky = from.layeredSky;
         to.scattering = from.scattering;
@@ -283,31 +285,52 @@ struct Ui {
 
     void WeatherPage() {
         auto& c = Effects();
-        const wchar_t* modes[] = {L"Original",L"Clear",L"Broken cloud",L"Overcast",L"Changing"};
+        static const wchar_t* modes[RF_SKY_COUNT] = {L"Original", L"Clear", L"Broken clouds", L"Overcast", L"Changing", L"Fair weather", L"High cirrus", L"Approaching storm", L"Golden hour", L"Sunset through broken clouds", L"Blue hour", L"Moonlit night"};
+        if(cloudPage) {
+            if(Button(16,body,426,L"< Weather")) cloudPage = false;
+            auto slider = [&](int row, const wchar_t* name, int& v, int lo = 0) {
+                v = std::clamp(v+10*Step(body+row*40,name,v,L"%"),lo,200);
+            };
+            slider(1,L"Coverage",c.clouds.coverage);
+            slider(2,L"Density",c.clouds.density);
+            slider(3,L"Altitude",c.clouds.altitude,50);
+            slider(4,L"Wind speed",c.clouds.wind);
+            const wchar_t* quality[] = {L"Low",L"Balanced",L"High"};
+            Label(body+200,L"Cloud quality",false,178);
+            if(Button(199,body+200,243,quality[c.clouds.quality])) c.clouds.quality = (c.clouds.quality+1)%3;
+            Label(body+245,L"100% uses the preset value.",true);
+            if(Button(16,body+323,426,L"Reset cloud controls")) c.clouds = {100,100,100,100,1};
+            return;
+        }
         const bool back = Button(16,body,48,L"\u2039");
         if(back || Button(70,body,318,modes[c.weather],c.weather != 0) || Button(394,body,48,L"\u203a")) {
-            c.weather = (c.weather + (back ? 4 : 1)) % 5;
-            if(!c.weather) c.visualTime = -1;
+            c.weather = (c.weather + (back ? RF_SKY_COUNT-1 : 1)) % RF_SKY_COUNT;
+            if(c.weather >= RF_SKY_GOLDEN) c.visualTime = RF_SKY_AUTO;
+            else if(c.visualTime == RF_SKY_AUTO) c.visualTime = -1;
+            if(c.weather == 2 || c.weather >= 5) c.layeredSky = true;
         }
         const int race = filters::TrackMinutes();
         if(race >= 0) {
-            if(Button(264,body+40,178,L"Follow race time",c.visualTime < 0)) c.visualTime = -1;
+            if(Button(264,body+40,178,L"Follow race time",c.visualTime == -1)) c.visualTime = -1;
+            if(c.weather >= RF_SKY_GOLDEN && clicked && card.mouseX-offset < 260 &&
+               card.mouseY >= body+40 && card.mouseY < body+75) c.visualTime = RF_SKY_AUTO;
+            const int current = c.visualTime == RF_SKY_AUTO ? filters::SkyMinutes() : c.visualTime < 0 ? race : c.visualTime;
             auto setTime = [&](int minutes) {
-                if(!c.weather) c.weather = 1;
                 c.visualTime = (minutes+1440)%1440;
             };
             const wchar_t* presets[] = {L"Dawn",L"Noon",L"Dusk",L"Night"};
             for(int i=0;i<4;++i)
                 if(Button(16+i*108,body+160,102,presets[i])) setTime((i+1)*360);
-            const int minutes = TimeSlider(body+80,c.visualTime < 0 ? race : c.visualTime);
+            const int minutes = TimeSlider(body+80,current);
             if(minutes >= 0) setTime(minutes);
-            const int time = c.visualTime < 0 ? race : c.visualTime;
+            const int time = c.visualTime >= 0 ? c.visualTime : current;
             wchar_t title[64]{};
             swprintf_s(title,L"Sky %02d:%02d    Race %02d:%02d",time/60,time%60,race/60,race%60);
             Label(body+40,title,false,246);
         } else Label(body+40,L"Track time unavailable for this session.",true);
         if(c.weather) {
-            if(Button(16,body+200,426,c.layeredSky ? L"Layered sky on" : L"Layered sky off",c.layeredSky))
+            if(c.weather > 1 && Button(249,body+200,193,L"Clouds >")) cloudPage = true;
+            if(Button(16,body+200,c.weather > 1 ? 227 : 426,c.layeredSky ? L"Layered sky on" : L"Layered sky off",c.layeredSky))
                 c.layeredSky = !c.layeredSky;
             auto strength = [&](int y, const wchar_t* name, float& value) {
                 const int percent = int(std::lround(value*100));
@@ -315,7 +338,7 @@ struct Ui {
             };
             strength(body+240,L"Scattering",c.scattering);
             if(c.weather > 1) strength(body+280,L"Cloud shadows",c.cloudShadows);
-        } else Label(body+200,L"Choose a time to enable a clear sky.",true);
+        } else Label(body+200,L"Original keeps the track's own sky.",true);
         if(Button(16,body+323,426,L"Restore launch weather and time")) CopyWeather(c,GetConfig());
     }
 
@@ -389,7 +412,6 @@ void Frame(POINT point, RECT client, const D3DSURFACE_DESC& d) {
         if(now-entered < 160) return;
         Select(Menu);
         armed = false;
-        lastOver = now;
     }
     const LPARAM mouse = click.exchange(-1);
     if(mouse != -1) point = {GET_X_LPARAM(mouse),GET_Y_LPARAM(mouse)};
@@ -415,13 +437,11 @@ void Frame(POINT point, RECT client, const D3DSURFACE_DESC& d) {
     }
     const bool inside = PtInRect(&destination,pixel);
     over = inside || drag != Drag::None;
-    if(inside || hot) lastOver = now;
-    if((!inside && mouse != -1) || (tab == Menu && now-lastOver > 2600)) { Select(Closed); return; }
     const bool bottom = edge == 2;
     // The game's mouse can be hidden in the cockpit. Keep a position marker on
     // the nearest border until the pointer reaches the controls, including in VR.
     Ui ui{{width,h,std::clamp(MulDiv(pixel.x-x,width,w),0,width-5),std::clamp(MulDiv(pixel.y-y,h,height),0,h-5),{}},
-          floating ? 54 : bottom || side ? 10 : Bar+4,inside && drag == Drag::None ? (wheel>0)-(wheel<0) : 0,mouse != -1};
+          floating ? 54 : bottom || side ? 10 : Bar+4,inside && drag == Drag::None ? (wheel>0)-(wheel<0) : 0,inside && mouse != -1};
     const auto current = tab;
     const struct { Tab target; const wchar_t* label; int size; } buttons[] = {
         {Filters,L"Filters",92},{Seat,L"Seat & HUD",116},{Graphics,L"Graphics",99},
@@ -430,7 +450,7 @@ void Frame(POINT point, RECT client, const D3DSURFACE_DESC& d) {
     int left = edge == 4 ? width-Side+8 : 8;
     int top = side ? (h-235)/2 : bottom ? h-Bar+13 : 13;
     if(floating) {
-        if(ui.Button(14,10,86,L"\u2039  Apps")) { Select(Menu); lastOver=now; return; }
+        if(ui.Button(14,10,86,L"\u2039  Apps")) { Select(Menu); return; }
         if(ui.Button(404,10,42,L"\u00d7")) { Select(Closed); return; }
         ui.card.items.push_back({112,8,280,38,buttons[tab-Filters].label,Style::Title});
         ui.card.items.push_back({Width-26,Height-22,22,18,{},Style::Grip});
@@ -467,7 +487,7 @@ bool BlocksEscape() noexcept { return visible || escape; }
 bool PointerOver() noexcept { return over || pressed; }
 
 bool Message(UINT message, WPARAM key, LPARAM point) noexcept {
-    if(message == WM_KILLFOCUS) { dismiss = true; pressed = false; escape = false; }
+    if(message == WM_KILLFOCUS) { cancelCapture = true; pressed = false; escape = false; }
     if(message == WM_LBUTTONUP && pressed.exchange(false)) { releasePoint = point; return true; }
     if(message == WM_CANCELMODE || message == WM_CAPTURECHANGED ||
        (message == WM_MOUSEMOVE && !(key & MK_LBUTTON))) pressed = false;
@@ -481,7 +501,7 @@ bool Message(UINT message, WPARAM key, LPARAM point) noexcept {
         escape = true;
         return true;
     }
-    if(message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) {
+    if(over && (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK)) {
         releasePoint = -1;
         pressed = true;
         click = point;
@@ -497,15 +517,27 @@ void BeforePresent(IDirect3DDevice9* device) noexcept {
     POINT point{};
     panel::View legacy{};
     if(cancelCapture.exchange(false)) bindings::Cancel();
-    if(dismiss.exchange(false) || !stereo::Cockpit() || !window || GetForegroundWindow() != window ||
+    if(dismiss.exchange(false)) Select(Closed);
+    if(!stereo::Cockpit() || !window || GetForegroundWindow() != window ||
        panel::Shown(legacy) || !GetClientRect(window,&client) || !client.right || !client.bottom ||
        !GetCursorPos(&point) || !ScreenToClient(window,&point)) {
-        if(tab != Closed) Select(Closed);
+        // Suspend input while the game is in a menu or another window has
+        // focus. Resume the same app, including unsaved edits, on return.
+        if(visible.exchange(false)) {
+            bindings::Cancel();
+            Hide();
+        }
+        drag = Drag::None;
+        draggingTime = false;
+        over = false;
+        pressed = false;
+        releasePoint = -1;
         entered = 0;
         click = -1;
         scroll = 0;
         return;
     }
+    visible = tab != Closed;
     if(tab == Closed && point.x >= 8 && point.y >= 8 && point.x < client.right-8 && point.y < client.bottom-8) {
         entered = 0;
         armed = true;

@@ -22,6 +22,7 @@ cbuffer Params : register(b0) {
     float4 driver;    // xyz base camera, w scene-linear FP16 target
     float4 forward;  // xyz car heading, w change in daylight from visual time
     float4 rearX, rearY, rearZ; // world direction to mirror clip space, rearZ.w is capture validity
+    float4 deckShape, cloudDetail;
 };
 #if MSAA
 Texture2DMS<float> depth : register(t0);
@@ -162,7 +163,7 @@ float4 Weather(float3 ray, bool sky, float distance, float4 layer) {
         if(camera.w > 0 && distance > 4 && shaft.w > 0 && weather.z > 0) {
             float3 position = camera.xyz + worldRay*distance;
             float mass = CloudMass(CloudUV(position,sunWorld.xyz,weather.xy),weather.z);
-            float cover = smoothstep(.24,.70,mass)*smoothstep(0,.24,weather.z);
+            float cover = CloudCover(mass,weather.z);
             float shadow = camera.w*cover*smoothstep(4,15,distance)*smoothstep(0,.16,shaft.w);
             layer.a += (1-layer.a)*shadow*(.36-.23*worldX.w);
         }
@@ -187,7 +188,7 @@ float4 MeterGrid(float4 pos : SV_Position) : SV_Target {
     float shade = 0;
     if (worldZ.w && shaft.w > 0 && weather.z > 0) {
         float2 uv = CloudUV(camera.xyz,sunWorld.xyz,weather.xy);
-        shade = smoothstep(.32,.63,CloudMass(uv,weather.z));
+        shade = CloudCover(CloudMass(uv,weather.z),weather.z)*smoothstep(0,.10,shaft.w);
     }
     return float4(dot(MeterColour(SceneRGB(p)),float3(.2126,.7152,.0722)),
                   z >= 1 ? 1 : distance < 2.4 ? .5 : 0, shade, light);
@@ -197,7 +198,7 @@ float4 Composite(float4 pos : SV_Position) : SV_Target {
     int2 p = int2(pos.xy);
     float raw = Raw(p);
     bool sky = raw >= 1;
-    if (sky && !directionToSun.w && !worldZ.w) return 0;
+    if (sky && !directionToSun.w && !worldZ.w && !forward.w) return 0;
     float3 pointInView = View(p,raw);
     float ao = 0;
     if (strength > 0 && pointInView.z < distanceLimit)
@@ -213,7 +214,9 @@ float4 Composite(float4 pos : SV_Position) : SV_Target {
     }
     // Compensate for the game's baked-in daylight without changing the race
     // clock. Leave highlights and the separate headlight layer intact.
-    if(!sky && forward.w != 0) {
+    // Original retains the track's own sky textures. Relight them along with
+    // the world when the visual clock moves away from race time.
+    if((!sky || !worldZ.w) && forward.w != 0) {
         float3 rgb = SceneRGB(p);
         float peak = max(rgb.r,max(rgb.g,rgb.b));
         // A saturated paint channel is common in daylight. Only protect peaks

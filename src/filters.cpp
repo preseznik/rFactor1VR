@@ -213,7 +213,7 @@ struct Lighting {
     float time{};
 };
 Lighting sky;
-int trackMinutes = -1;
+int trackMinutes = -1, skyMinutes = -1;
 float dayShift{};
 Atmospherics weatherSky;
 float directLight[3]{1,1,1};
@@ -237,6 +237,16 @@ Lighting Daylight(bool report, int visualTime = -1) {
         auto read = [](int offset) { return *reinterpret_cast<const float*>(w->base + offset); };
         float time = read(0x64), lower = read(0x3a0), upper = read(0x3ac);
         if(time >= 0 && time < 86400 && lower >= -1 && upper <= 1 && lower < upper) {
+            if(visualTime == RF_SKY_AUTO) {
+                // rFactor stores positions on its sun orbit. Normalise by the
+                // orbit radius before comparing height with sin(elevation).
+                auto noon = [&](int n) { return read(0x1dc+12+n)-read(0x1dc+36+n); };
+                const float radius = std::hypot(noon(0),noon(4),noon(8));
+                if(!std::isfinite(radius) || radius < .0001f) return {};
+                visualTime = rf_cloud_time(Effects().weather,read(0x1dc+16)/radius,
+                                          read(0x1dc+28)/radius,read(0x1dc+40)/radius);
+            }
+            skyMinutes = visualTime >= 0 ? visualTime : int(time/60);
             const float seconds = visualTime >= 0 ? visualTime*60.f : time;
             const float angle = seconds * (6.283185307f / 86400.f);
             const float sine = std::sin(angle), cosine = std::cos(angle);
@@ -267,15 +277,27 @@ void WeatherLighting(bool report) {
     if(!mode || !(sky.x || sky.y || sky.z)) return;
     auto& a = weatherSky;
     a.x = sky.x; a.y = sky.y; a.z = sky.z;
-    const float phase = sky.time * (6.283185307f/1800.f);
+    const auto& controls = Effects().clouds;
+    const auto& preset = rf_cloud_presets[mode];
+    static float previous, windSeconds;
+    float dt = sky.time - previous;
+    if(dt < -43200.f) dt += 86400.f;
+    if(dt < 0 || dt > 60) windSeconds = sky.time;
+    else windSeconds += dt * controls.wind * .01f;
+    previous = sky.time;
+    const float phase = windSeconds * (6.283185307f/1800.f);
     a.windX = 2.7f*std::sin(phase);
     a.windZ = 2.7f*std::cos(phase);
-    a.clouds = mode == 1 ? 0.f : mode == 2 ? .49f : mode == 3 ? 1.f : .5f+.43f*std::sin(phase*3);
-    const float scale = 1.f/std::max(.16f,sky.y+.12f);
+    const float cover = preset.low + (mode == 4 ? .43f*std::sin(sky.time*(6.283185307f/600.f)) : 0.f);
+    a.clouds = controls.density ? std::min(1.f,cover*controls.coverage*.01f) : 0.f;
+    // Match the dome intersection and horizon fade in sky.hlsli.
+    const float y = std::max(0.f,sky.y);
+    const float scale = preset.height*controls.altitude*.01f*41.f/(std::sqrt(400*y*y+41)+20*y);
     const float x = sky.x*scale+a.windX, z = sky.z*scale+a.windZ;
     const float field = .18f*std::sin(2.7f*x+1.6f*z)+.13f*std::cos(4.1f*z-1.2f*x);
     const float t = std::clamp((a.clouds+field-.22f)/.56f,0.f,1.f);
-    a.obscured = t*t*(3-2*t);
+    const float h = std::min(1.f,y*10);
+    a.obscured = std::min(1.f,t*t*(3-2*t)*h*h*(3-2*h)*preset.thickness*controls.density*.01f);
     const float day = std::clamp((sky.y+.09f)*7.f,0.f,1.f);
     const float warm = day*(1-std::clamp(sky.y*2.f,0.f,1.f))*(1-a.obscured);
     const float dim = day*a.obscured;
@@ -291,11 +313,11 @@ void WeatherLighting(bool report) {
 void Evaluate(bool report) {
     const auto& cfg = Configured();
     const auto& effects = Effects();
-    const int minutes = effects.weather ? effects.visualTime : -1;
+    const int minutes = effects.visualTime;
     // Keep cloud motion tied to the race clock, even with a fixed visual sun.
-    const auto track = Daylight(report && minutes < 0);
+    const auto track = Daylight(report && minutes == -1);
     trackMinutes = (track.x || track.y || track.z) ? int(track.time/60) : -1;
-    sky = minutes < 0 ? track : Daylight(report,minutes);
+    sky = minutes == -1 ? track : Daylight(report,minutes);
     dayShift = sky.day - track.day;
     WeatherLighting(report);
     if(cfg.lighting) sky.day = cfg.lighting == 1 ? 1.f : 0.f;
@@ -760,7 +782,7 @@ bool MayDesaturate() noexcept {
 }
 bool UsesDepth() noexcept {
     const auto& effects = Effects();
-    if(effects.weather || (effects.materials && (effects.sceneReflections || effects.wetRoad)) ||
+    if(effects.weather || effects.visualTime >= 0 || (effects.materials && (effects.sceneReflections || effects.wetRoad)) ||
        effects.headlights || effects.nightLighting) return true;
     const auto& cfg = Configured();
     if(!Enabled()) return false;
@@ -769,6 +791,7 @@ bool UsesDepth() noexcept {
     return false;
 }
 const float* Sunlight() noexcept { return directLight; }
+int SkyMinutes() noexcept { return skyMinutes; }
 int TrackMinutes() noexcept { return trackMinutes; }
 float DayShift() noexcept { return dayShift; }
 Atmospherics Sky() noexcept {

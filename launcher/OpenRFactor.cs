@@ -685,7 +685,12 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         if (weatherApp)
         {
             Set("RF1VRSkyMode", effects.Weather);
-            Set("RF1VRSkyMinutes", effects.Weather == 0 ? -1 : effects.VisualTime);
+            Set("RF1VRSkyMinutes", effects.VisualTime);
+            Set("RF1VRSkyCoverage", effects.CloudCoverage);
+            Set("RF1VRSkyDensity", effects.CloudDensity);
+            Set("RF1VRSkyAltitude", effects.CloudAltitude);
+            Set("RF1VRSkyWind", effects.CloudWind);
+            Set("RF1VRSkyQuality", effects.CloudQuality);
             Set("RF1VRSkyLayered", effects.LayeredSky ? 1 : 0);
             Set("RF1VRSkyScattering", effects.Scattering);
             Set("RF1VRSkyShadows", effects.CloudShadows);

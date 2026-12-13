@@ -35,6 +35,19 @@ internal static class OpenRFactorTests
             VrMaterials = new(Weather: 3, VisualTime: 1090) };
         var deskSky = game.Plan(skies, true, driveApps: true, weatherApp: true).ArgumentList;
         var vrSky = game.Plan(skies, true, vr: true, driveApps: true, weatherApp: true).ArgumentList;
+        var sunset = game.Plan(skies with { VrMaterials = new(Weather:9, VisualTime:-2, CloudQuality:2,
+            CloudCoverage:88, CloudDensity:75, CloudWind:0, CloudAltitude:120) },
+            true, vr:true, driveApps:true, weatherApp:true).ArgumentList;
+        check(Value("RF1VRSkyMode",sunset)=="9" && Value("RF1VRSkyMinutes",sunset)=="-2" &&
+              Value("RF1VRSkyQuality",sunset)=="2" && Value("RF1VRSkyWind",sunset)=="0" &&
+              Value("RF1VRSkyCoverage",sunset)=="88" && Value("RF1VRSkyDensity",sunset)=="75" &&
+              Value("RF1VRSkyAltitude",sunset)=="120" && Value("RF1VRTime",sunset)=="1070",
+              "Vulkan VR receives sunset controls without changing the race");
+        var originalSky = game.Plan(appDrive with { DesktopMaterials = new(VisualTime: 141) },
+            true, driveApps: true, weatherApp: true).ArgumentList;
+        check(Value("RF1VRSkyMode", originalSky) == "0" && Value("RF1VRSkyMinutes", originalSky) == "141" &&
+              Value("RF1VRTime", originalSky) == "1070" && Value("RF1VRWeather", originalSky) == "2",
+            "Original keeps the race weather when overriding only the visual clock");
         check(Value("RF1VRSkyMode", deskSky) == "2" && Value("RF1VRSkyMinutes", deskSky) == "359" &&
               Value("RF1VRSkyLayered", deskSky) == "1" && Value("RF1VRSkyScattering", deskSky) == "42" &&
               Value("RF1VRSkyShadows", deskSky) == "35" && Value("RF1VRTime", deskSky) == "1070" &&
@@ -444,8 +457,9 @@ internal static class OpenRFactorTests
         var original = form.Tabs.TabCount;
         engine.SelectedIndex = 1;
         Application.DoEvents();
-        check(form.Controls.Find("Notice", true).Single().Text.Contains("Read content to retry"),
-            "An interrupted profile copy offers a retry instead of suggesting a new profile");
+        var retryNotice = form.Controls.Find("Notice", true).Single().Text;
+        check(retryNotice.Contains("Read content to retry"),
+            $"An interrupted profile copy offers a retry instead of suggesting a new profile (saw '{retryNotice}')");
         check(form.Tabs.TabPages.Cast<TabPage>().Select(t => t.Text).SequenceEqual(["Drive","Times","Setups","Replays","Championships","Multiplayer","Mods","Video","VR","Controls","Apps","Advanced","Logs","Statistics","Screenshots","Cars","Tracks"]) &&
               !form.Controls.Find("LaunchVR", true).Single().Enabled, "Classic switches to Open-rFactor inside its own tabs");
         var host = (System.Windows.Forms.Integration.ElementHost)form.Tabs.TabPages[0].Controls[0];

@@ -95,18 +95,18 @@ internal sealed partial class MultiplayerPage
         return GridCars(series).Where(c => filter.Matches(RfFilter.Words(c.Classes)));
     }
 
-    private void UpdateCars()
+    private void UpdateCars(bool keepExtras = false)
     {
         Ui.Shown(carPanel,!Coop);
         if (Coop) return;
         var drive = Selection;
         var key = $"{OpenSelected}|{EventRoot}|{drive.Series}|{drive.Car}";
-        if (gridKey != key)
+        if (gridKey != key && !keepExtras)
         {
-            gridKey = key;
             extras.Clear();
             mixed.Checked = false;
         }
+        gridKey = key;
         var primary = SelectedClass(drive.Series,drive.Car);
         var groups = GridCars(drive.Series ?? "").GroupBy(c => Multiplayer.PrimaryClass(c.Classes),StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Key != null && !string.Equals(g.Key,primary,StringComparison.OrdinalIgnoreCase))

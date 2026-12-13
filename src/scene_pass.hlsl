@@ -2,6 +2,7 @@ sampler2D source : register(s0);
 sampler2D visible : register(s1);
 float4 stepSize : register(c0);
 
+#define SKY_REFLECTION 1
 #include "sky.hlsli"
 float4 sunWorld : register(c1);
 float4 climate : register(c2);

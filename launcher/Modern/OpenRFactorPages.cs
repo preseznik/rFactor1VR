@@ -693,6 +693,13 @@ internal sealed partial class OpenRFactorPages
     internal string? LobbyTrack => ContentItem(track)?.ToString();
     internal OpenItem? LobbyVehicle => ContentItem(car);
     internal OpenItem? LobbyLayout => ContentItem(track);
+    internal IEnumerable<OpenSeries> LobbySeriesList => library?.Series ?? [];
+    internal void SetLobbyDrive(string file, OpenItem vehicle, OpenItem layout)
+    {
+        series.SelectedItem = LobbySeries(file);
+        Ui.SelectValue(car, OpenRFactor.ContentKey(root.Text, vehicle.Id, false, vehicle.Mount));
+        Ui.SelectValue(track, OpenRFactor.ContentKey(root.Text, layout.Id, true, layout.Mount));
+    }
     internal OpenSeries? LobbySeries(string file) =>
         library?.Series.FirstOrDefault(s => s.Item.Id.Equals(file,StringComparison.OrdinalIgnoreCase));
     internal IEnumerable<(string Series, string Track)> OnlineLayouts() =>
@@ -734,7 +741,7 @@ internal sealed partial class OpenRFactorPages
         }
     }
 
-    private void ShowCatalog(OpenCatalog result)
+    internal void ShowCatalog(OpenCatalog result)
     {
         if (string.Equals(selectedGame, root.Text, StringComparison.OrdinalIgnoreCase) && originalContent?.Invoke() is { } source)
             result.UseNames(root.Text, source);

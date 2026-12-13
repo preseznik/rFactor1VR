@@ -3,6 +3,7 @@
 #include <d3d9.h>
 #include <cstdint>
 #include "game_build.h"
+#include "../openrfactor/rf_clouds.h"
 
 // Shared declarations for the rFactor1VR d3d9.dll proxy.
 //
@@ -42,7 +43,8 @@ struct Config {
     bool softLighting{}, detailedShadows{}; // opt-in opaque diffuse lighting and 2x dynamic shadow masks
     bool materials{}, sceneHdr{};
     float materialStrength[4]{}; // road detail, clear coat, environment reflections, sunlight
-    unsigned weather{}; // 0 stock, 1 clear, 2 broken cloud, 3 overcast, 4 changing (visual only)
+    unsigned weather{}; // Shared visual presets in rf_clouds.h
+    RfCloudControls clouds{100,100,100,100,1};
     int visualTime{-1}; // Minutes after midnight, -1 follows the race clock.
     float scattering{}, shadowSoftness{}, hdrBloom{}, emissive{};
     bool layeredSky{};

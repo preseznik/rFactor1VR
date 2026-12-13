@@ -9,6 +9,7 @@ struct Atmospherics {
 };
 // Directional RGB multiplier, shared by the two eyes even with the Original filter.
 const float* Sunlight() noexcept;
+int SkyMinutes() noexcept;
 int TrackMinutes() noexcept; // -1 if the track clock is unavailable.
 float DayShift() noexcept;
 Atmospherics Sky() noexcept;

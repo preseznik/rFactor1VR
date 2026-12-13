@@ -124,6 +124,8 @@ internal sealed partial class ModernWindow : Window
     internal string CurrentPage => currentPage;
     internal IReadOnlyList<SectionHeading> SectionHeadings => sectionHeadings;
     internal Choices CurrentChoicesForTest() => CurrentChoices();
+    internal LanRoom? WaitingForTest => multiplayer.WaitingForTest;
+    internal void OpenCatalogForTest(OpenCatalog catalog) => openPages!.ShowCatalog(catalog);
     internal LauncherWindow WindowPreferences => windowPrefs;
     internal IEnumerable<string> PageKeys => pages.Select(p => p.Key);
 
@@ -186,7 +188,11 @@ internal sealed partial class ModernWindow : Window
         BuildChampionshipsPage();
         multiplayer = new(() => OpenSelected ? openPages : null,
             () => new(Ui.Selected(profile), Ui.Selected(mod), Ui.Selected(track), car.Text, track.Text, CurrentRace(), Ui.Selected(car)),
-            () => content, StartMultiplayer, () => ShowPage("Drive"),
+            () => content, StartMultiplayer, (series,vehicle,layout) => {
+                Ui.SelectValue(mod,series);
+                Ui.SelectValue(car,vehicle);
+                Ui.SelectValue(track,layout);
+            },
             useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall, () => RescanContent(asked:true));
         multiplayer.ActionChanged += text => { launchDesktop.Text = text; launchVr.Text = text + " in VR"; };
         Page("Multiplayer", "Drive", "Multiplayer", 1300).Add(multiplayer.Content);
@@ -556,7 +562,7 @@ internal sealed partial class ModernWindow : Window
     internal static void AddAppDescriptions(PageStack page)
     {
         page.Add(Ui.Hint("Drag the title bar to move an app or its lower-right corner to resize it. Each app remembers its layout for this drive. Turn off movable windows for the original layout."));
-        page.Add(Ui.Hint("Pause the pointer at the selected edge. The app bar runs vertically on the sides and horizontally at the top or bottom. Click an app to open it. Press Esc or click outside to close. In VR, use the mouse in the game window."));
+        page.Add(Ui.Hint("Pause the pointer at the selected edge. The app bar runs vertically on the sides and horizontally at the top or bottom. Click an app to open it. The bar and apps stay open until you click × or press Esc. In VR, use the mouse in the game window."));
         page.Add(new SectionHeading("Available apps"));
         page.Add(Ui.Hint("Filters    Browse your library and compare a look with Original."));
         page.Add(Ui.Hint("Seat & HUD    Adjust your view and instruments. Save to the active car or mod preset, or cancel to undo."));

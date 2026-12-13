@@ -1,4 +1,5 @@
 #include "depth_effects.h"
+#include "cloud_atlas.h"
 #include "scene_hdr.h"
 #include "depth_scene.h"
 #include "filters.h"
@@ -122,6 +123,7 @@ struct Pipeline {
     unsigned meterEyes[Slots]{}, generation[Slots]{};
     ComPtr<ID3D12DescriptorHeap> views, targets;
     ComPtr<ID3D12Resource> depthCopy, ambient, shafts, sceneCopy, maskCopy, lamps, constants;
+    ComPtr<ID3D12Resource> atlas, atlasUpload;
     D3D12_CPU_DESCRIPTOR_HANDLE halfRT{}, sceneRT{}, shaftRT{}, lampRT{};
     static constexpr UINT ConstantStride = 512;
     BYTE* mapped{};
@@ -154,11 +156,12 @@ struct Pipeline {
         Check(dev->CreateCommandList(0,desc.Type,allocators[0].Get(),nullptr,IID_PPV_ARGS(&cmd)),"command list");
         Check(cmd->Close(),"initial close");
 
-        D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,0,0,0};
+        D3D12_DESCRIPTOR_RANGE range[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,0,0,0},
+                                          {D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,7,0,6}};
         D3D12_DESCRIPTOR_RANGE mirror{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,6,0,0};
         D3D12_ROOT_PARAMETER args[3]{};
         args[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-        args[0].DescriptorTable = {1,&range};
+        args[0].DescriptorTable = {2,range};
         args[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         args[1].Descriptor = {0,0};
         args[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -169,12 +172,18 @@ struct Pipeline {
         sampler.MaxAnisotropy = 1;
         sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
         sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-        D3D12_ROOT_SIGNATURE_DESC layout{3,args,1,&sampler};
+        D3D12_STATIC_SAMPLER_DESC samplers[] = {sampler,sampler};
+        auto& clouds = samplers[1];
+        clouds.ShaderRegister = 1;
+        clouds.AddressU = clouds.AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        clouds.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        clouds.MaxLOD = cloud::Levels-1;
+        D3D12_ROOT_SIGNATURE_DESC layout{3,args,2,samplers};
         ComPtr<ID3DBlob> blob;
         Check(D3D12SerializeRootSignature(&layout,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr),"signature");
         Check(dev->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)),"root");
-        // The six shared views are immutable. t6 changes per eye in the allocator's fence-protected slot.
-        D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,6+2*Slots,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
+        // The seven shared views are immutable. t6 changes per eye in the allocator's fence-protected slot.
+        D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,7+2*Slots,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
         Check(dev->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&views)),"shader views");
         heap = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV,5};
         Check(dev->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&targets)),"render targets");
@@ -204,6 +213,43 @@ struct Pipeline {
            SUCCEEDED(dev->CreateQueryHeap(&q,IID_PPV_ARGS(&timer))))
             dev->CreateCommittedResource(&readback,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_COPY_DEST,
                                          nullptr,IID_PPV_ARGS(&timestamps));
+    }
+
+    // A single immutable atlas for both eyes. Record its upload on the first
+    // command list and free staging only when that submission has retired.
+    bool UploadClouds() {
+        const BYTE* src = cloud::Pixels();
+        if(!src) return false;
+        D3D12_RESOURCE_DESC tex{D3D12_RESOURCE_DIMENSION_TEXTURE2D,0,cloud::Size,cloud::Size,1,cloud::Levels,
+            DXGI_FORMAT_B8G8R8A8_UNORM,{1,0}};
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT levels[cloud::Levels];
+        UINT64 bytes{};
+        dev->GetCopyableFootprints(&tex,0,cloud::Levels,0,levels,nullptr,nullptr,&bytes);
+        D3D12_RESOURCE_DESC buffer{D3D12_RESOURCE_DIMENSION_BUFFER,0,bytes,1,1,1,DXGI_FORMAT_UNKNOWN,
+                                   {1,0},D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+        D3D12_HEAP_PROPERTIES upload{D3D12_HEAP_TYPE_UPLOAD}, gpu{D3D12_HEAP_TYPE_DEFAULT};
+        BYTE* dst{};
+        D3D12_RANGE none{};
+        if(FAILED(dev->CreateCommittedResource(&gpu,D3D12_HEAP_FLAG_NONE,&tex,D3D12_RESOURCE_STATE_COPY_DEST,
+                                              nullptr,IID_PPV_ARGS(&atlas))) ||
+           FAILED(dev->CreateCommittedResource(&upload,D3D12_HEAP_FLAG_NONE,&buffer,D3D12_RESOURCE_STATE_GENERIC_READ,
+                                              nullptr,IID_PPV_ARGS(&atlasUpload))) ||
+           FAILED(atlasUpload->Map(0,&none,reinterpret_cast<void**>(&dst)))) return false;
+        for(auto& level : levels) {
+            const auto& d = level.Footprint;
+            for(unsigned y=0;y<d.Height;++y,src+=d.Width*4)
+                memcpy(dst+level.Offset+y*d.RowPitch,src,d.Width*4);
+        }
+        atlasUpload->Unmap(0,nullptr);
+        for(unsigned i=0;i<cloud::Levels;++i) {
+            D3D12_TEXTURE_COPY_LOCATION to{atlas.Get(),D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+            D3D12_TEXTURE_COPY_LOCATION from{atlasUpload.Get(),D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+            to.SubresourceIndex = i;
+            from.PlacedFootprint = levels[i];
+            cmd->CopyTextureRegion(&to,0,0,0,&from,nullptr);
+        }
+        Barrier(atlas.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        return true;
     }
 
     void Timings(unsigned slot) {
@@ -413,7 +459,7 @@ struct Pipeline {
         const float night = dark*dark*(3-2*dark);
         const float beams = camera.valid ? cfg.headlights * (headlightState < 0 ? night : float(headlightState)) : 0;
         const bool sample = meterPass && filters::Metering();
-        const float shift = cfg.weather && camera.valid && sceneCopy ? filters::DayShift() : 0.f;
+        const float shift = camera.valid && sceneCopy ? filters::DayShift() : 0.f;
         const bool copyScene = shift || sample || grey || mask || beams || (night && cfg.nightLighting);
         if((cfg.wetRoad || cfg.sceneReflections || cfg.nightLighting || cfg.headlights) &&
            (!submitted || submitted % 600 == 0 || FrameTracing()))
@@ -446,7 +492,9 @@ struct Pipeline {
         const auto slice = submitted % Slots * 2 + index;
         const auto offset = slice * ConstantStride;
         const auto& image = rear[rear[index].shared ? 0 : index];
-        static_assert(std::size(values) == 72 && sizeof values + sizeof image.axes <= ConstantStride);
+        const auto clouds = cloud::Settings(atlas != nullptr);
+        static_assert(std::size(values) == 72 && sizeof values + sizeof image.axes + sizeof clouds <= ConstantStride);
+        memcpy(mapped+offset+sizeof values+sizeof image.axes,&clouds,sizeof clouds);
         std::memcpy(mapped+offset,values,sizeof values);
         if(mirror) std::memcpy(mapped+offset+sizeof values,image.axes,sizeof image.axes);
         else std::memset(mapped+offset+sizeof values,0,sizeof image.axes);
@@ -459,8 +507,8 @@ struct Pipeline {
         srv.Texture2D.MipLevels = 1;
         auto cpu = views->GetCPUDescriptorHandleForHeapStart();
         auto gpu = views->GetGPUDescriptorHandleForHeapStart();
-        cpu.ptr += SIZE_T(6+slice)*step;
-        gpu.ptr += (6+slice)*step;
+        cpu.ptr += SIZE_T(7+slice)*step;
+        gpu.ptr += (7+slice)*step;
         dev->CreateShaderResourceView(mirror,&srv,cpu);
         cmd->SetGraphicsRootDescriptorTable(2,gpu);
         Barrier(depth,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -596,6 +644,20 @@ struct Pipeline {
             }
             Check(allocators[slot]->Reset(),"allocator reset");
             Check(cmd->Reset(allocators[slot].Get(),nullptr),"command reset");
+            if(!submitted) {
+                if(Effects().weather || Effects().appsEdge) {
+                    if(!UploadClouds()) { atlas.Reset(); atlasUpload.Reset(); }
+                    Log("clouds: %s",atlas ? "1024 RGBA atlas, 11 levels" : "procedural fallback");
+                }
+                auto handle = views->GetCPUDescriptorHandleForHeapStart();
+                handle.ptr += 6*dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+                view.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                view.Texture2D.MipLevels = cloud::Levels;
+                dev->CreateShaderResourceView(atlas.Get(),&view,handle);
+            } else if(atlasUpload && fence->GetCompletedValue() >= 1) atlasUpload.Reset();
             const bool timeFrame = timestamps && submitted < TimingFrames;
             if(timeFrame) cmd->EndQuery(timer.Get(),D3D12_QUERY_TYPE_TIMESTAMP,slot*2);
             ID3D12DescriptorHeap* heaps[] = {views.Get()};

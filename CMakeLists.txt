@@ -32,6 +32,11 @@ target_include_directories(d3d9 PRIVATE src "${CMAKE_BINARY_DIR}")
 # Compile once with the Windows SDK. Desktop sessions need no runtime shader compiler.
 find_program(RF1VR_FXC fxc REQUIRED)
 target_sources(d3d9 PRIVATE src/scene_lighting.cpp src/scene_hdr.cpp)
+add_executable(cloud_bake src/cloud_bake.cpp)
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/clouds.rc" "${CMAKE_BINARY_DIR}/clouds.bin"
+  COMMAND cloud_bake "${CMAKE_BINARY_DIR}/clouds.bin" "${CMAKE_BINARY_DIR}/clouds.rc"
+  DEPENDS cloud_bake VERBATIM)
+target_sources(d3d9 PRIVATE "${CMAKE_BINARY_DIR}/clouds.rc")
 target_sources(d3d9 PRIVATE src/apps.cpp src/apps_draw.cpp src/live_bindings.cpp src/player_lights.cpp)
 set(lighting_shaders SoftLight FixedCoat UnlitGlow DiffuseGlow Enhanced Linear ReflectSky LinearSky Masked MaskedLinear MaskedSky MaskedLinearSky)
 option(RF1VR_LIGHTING_TESTS "Include diagnostic diffuse shaders in a local test build" OFF)

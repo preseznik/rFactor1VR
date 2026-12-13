@@ -56,7 +56,7 @@ def package(stage, source_zip):
                     install(cached, f"rfpc/themes/{theme}/fonts/{font}")
                     archive.write(cached, "Open-rFactor/" + cached.relative_to(ENGINE).as_posix())
 
-        for name in ("rf1vr.h", "rf_scene.c", "rf_view.c", "rf_view.h", "rf_filter.h", "rf_filter_app.h", "rf_drive_apps.h", "rf_weather_app.h", "rf_filter_shader.h", "rf_air_shader.h", "rf_neural_gpu.h", "rf_xr.c", "rf_xr.h", "integration.patch", "README.md"):
+        for name in ("rf1vr.h", "rf_scene.c", "rf_view.c", "rf_view.h", "rf_clouds.h", "rf_filter.h", "rf_filter_app.h", "rf_drive_apps.h", "rf_weather_app.h", "rf_filter_shader.h", "rf_air_shader.h", "rf_neural_gpu.h", "rf_xr.c", "rf_xr.h", "integration.patch", "README.md"):
             archive.write(ROOT / "openrfactor" / name, "openrfactor/" + name)
         for notice in ("GPL-3.0.txt", "Open-rFactor-0.8.0-NOTICE.txt"):
             archive.write(ROOT / "openrfactor" / notice, "openrfactor/" + notice)

@@ -1,4 +1,5 @@
 #include "scene_lighting.h"
+#include "cloud_atlas.h"
 #include "emissive.h"
 #include "filters.h"
 #include "scene_pass.h"
@@ -125,7 +126,8 @@ struct Hemisphere {
     ComPtr<IDirect3DPixelShader9> shader;
     ComPtr<IDirect3DBaseTexture9> previous;
     DWORD sampler[4]{};
-    float params[12]{};
+    ComPtr<IDirect3DTexture9> atlas;
+    float params[20]{};
     unsigned frame{}, updates{};
     bool bound{}, failed{}, valid{};
 };
@@ -171,6 +173,22 @@ void Disable(const char* why) {
 
 // Generate on the first eligible draw, when the actual camera is available.
 // Both eyes use the same map. Skip sub-texel changes when parked or paused.
+bool UploadClouds(IDirect3DDevice9* d, Hemisphere& sky) {
+    const BYTE* p = cloud::Pixels();
+    ComPtr<IDirect3DTexture9> staging;
+    auto create = [&](D3DPOOL pool, IDirect3DTexture9** out) {
+        return SUCCEEDED(d->CreateTexture(cloud::Size,cloud::Size,cloud::Levels,0,D3DFMT_A8R8G8B8,pool,out,nullptr));
+    };
+    if(!p || !create(D3DPOOL_SYSTEMMEM,&staging)) return false;
+    for(unsigned i=0,n=cloud::Size;i<cloud::Levels;++i,n/=2) {
+        D3DLOCKED_RECT r{};
+        if(FAILED(staging->LockRect(i,&r,nullptr,0))) return false;
+        for(unsigned y=0;y<n;++y,p+=4*n) memcpy(static_cast<BYTE*>(r.pBits)+r.Pitch*y,p,n*4);
+        if(FAILED(staging->UnlockRect(i))) return false;
+    }
+    return create(D3DPOOL_DEFAULT,&sky.atlas) && SUCCEEDED(d->UpdateTexture(staging.Get(),sky.atlas.Get()));
+}
+
 bool UpdateHemisphere(IDirect3DDevice9* d) {
     auto& h = s.sky;
     if(h.failed) return false;
@@ -180,8 +198,14 @@ bool UpdateHemisphere(IDirect3DDevice9* d) {
     const auto a = filters::Sky();
     const auto& cfg = Effects();
     if(!(a.x || a.y || a.z)) return false;
-    float params[] = {a.x,a.y,a.z,cfg.layeredSky ? 1.f : 0.f,
+    if(!h.updates) {
+        if(!UploadClouds(d,h)) h.atlas.Reset();
+        Log("cloud reflections: %s",h.atlas ? "1024 RGBA atlas" : "procedural fallback");
+    }
+    const auto clouds = cloud::Settings(h.atlas != nullptr);
+    float params[20] = {a.x,a.y,a.z,cfg.layeredSky ? 1.f : 0.f,
         a.windX,a.windZ,a.clouds,cfg.scattering,0.f,0.f,0.f,a.obscured};
+    memcpy(params+12,&clouds,sizeof clouds);
     if((cfg.layeredSky || cfg.cloudShadows) && !stereo::WorldOrigin(params+8)) return false;
     bool update = !h.updates;
     for(unsigned i=0; i<std::size(params); ++i)
@@ -191,7 +215,15 @@ bool UpdateHemisphere(IDirect3DDevice9* d) {
         bool ok = (h.shader || SUCCEEDED(d->CreatePixelShader(reinterpret_cast<const DWORD*>(sceneHemisphere),&h.shader))) &&
             (h.map.surface || h.map.Create(d,256,256,D3DFMT_A8R8G8B8)) && saved.Capture(d,s.shadowState);
         if(ok) {
-            ok = scene_pass::Setup(d) && SUCCEEDED(d->SetPixelShaderConstantF(1,params,3)) &&
+            ok = scene_pass::Setup(d) && SUCCEEDED(d->SetPixelShaderConstantF(1,params,5)) &&
+                SUCCEEDED(d->SetTexture(2,h.atlas.Get())) &&
+                SUCCEEDED(d->SetSamplerState(2,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP)) &&
+                SUCCEEDED(d->SetSamplerState(2,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP)) &&
+                SUCCEEDED(d->SetSamplerState(2,D3DSAMP_MAXMIPLEVEL,0)) &&
+                SUCCEEDED(d->SetSamplerState(2,D3DSAMP_SRGBTEXTURE,FALSE)) &&
+                SUCCEEDED(d->SetSamplerState(2,D3DSAMP_MINFILTER,D3DTEXF_LINEAR)) &&
+                SUCCEEDED(d->SetSamplerState(2,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR)) &&
+                SUCCEEDED(d->SetSamplerState(2,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR)) &&
                 scene_pass::Draw(d,h.map.surface.Get(),h.shader.Get(),nullptr,nullptr,0,0);
             if(!saved.Restore(d,s.shadowState.Get())) {
                 Disable("restore reflection pass");

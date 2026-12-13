@@ -322,10 +322,18 @@ index fcc6565..dd94489 100644
      }
  }
 diff --git a/game/gfx.h b/game/gfx.h
-index eec1f75..dc2074a 100644
+index eec1f75..e4b9004 100644
 --- a/game/gfx.h
 +++ b/game/gfx.h
-@@ -627,6 +627,7 @@ typedef struct GfxLayout {
+@@ -539,6 +539,7 @@ typedef struct GfxMatParams {
+     /* 1: a road of the track (a material the TDF's paved blocks name: Sound=dry, wet or rumble, track.c g_mat_road):
+        the wet look takes it as asphalt or concrete whatever its colour (~Wet Track Look); 0 any other surface */
+     float road;
++    float cable_width;
+     /* The scene's ambient's part of amb (the material's ambient x the scene's x its intensity, held to amb), its rest
+        being the material's own glow (emissive, a backlit instrument's least): the part ~Directional Light turns by the
+        surface's direction (GfxSceneLight) and ~Ambient Occlusion darkens; a = 1. 0 for an unlit material. */
+@@ -627,6 +628,7 @@ typedef struct GfxLayout {
      size_t off[GFX_LAYOUT_ARRAYS];
  } GfxLayout;
  void gfx_prog_arrays(GfxProg *p, const GfxLayout *l);
@@ -333,7 +341,7 @@ index eec1f75..dc2074a 100644
  /* A program's pipelines prepared at a load (a material read, an effect made: PORTING_PC "Every pipeline prepared at the
     load"): its draws with the layout l (from byte 0) and that blending (gfx_blend, gfx_blend_func's factors; 0 0 0
     none), into every picture the world is drawn into, made by the backend's threads while the load goes on;
-@@ -870,6 +871,9 @@ typedef struct GfxSunShadow {
+@@ -870,6 +872,9 @@ typedef struct GfxSunShadow {
         place of wet[0]; dry: x 1 when read, y the wetness off the map (the game's w_off). */
      float dry[4];
      unsigned dry_tex;
@@ -343,7 +351,7 @@ index eec1f75..dc2074a 100644
  } GfxSunShadow;
  void gfx_sun_shadow_set(const GfxSunShadow *s);
  /* ~Directional Light (game/sky.h sky_dir_light): the light every view's lit programs take from it (the port's families,
-@@ -1079,6 +1083,7 @@ enum {
+@@ -1079,6 +1084,7 @@ enum {
      GFX_ZONE_AIR,
      GFX_ZONE_EXPOSURE,
      GFX_ZONE_BLOOM,
@@ -352,18 +360,27 @@ index eec1f75..dc2074a 100644
      GFX_ZONE_V_CARS,
      GFX_ZONE_V_BLENDED,
 diff --git a/game/glview.c b/game/glview.c
-index 68e07a6..260c30e 100644
+index 68e07a6..07d22f4 100644
 --- a/game/glview.c
 +++ b/game/glview.c
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,8 @@
   * (gfx_vitagl.c on the Vita) has them.
   */
  #include "glview.h"
++#include "rf_view.h"
 +#include "rf_xr.h"
  #include "d3dxdxt.h"
  #include "image.h"
  #include "jobs.h"
-@@ -1200,6 +1201,11 @@ static const uint8_t *glyph_rows(char ch) {
+@@ -696,6 +698,7 @@ void glview_budget_models(int opp_models_left) {
+ }
+ 
+ void glview_budget_done(int cat) {
++    if (cat == GLM_TRACK_GEO) rf_finish_track_sky();
+     if (cat >= 0 && cat < GLM_COUNT) g_res_left[cat] = 0;
+ }
+ 
+@@ -1200,6 +1203,11 @@ static const uint8_t *glyph_rows(char ch) {
      case '9': { static const uint8_t r[] = {14, 17, 17, 15, 1, 2, 12}; return r; }
      case ':': { static const uint8_t r[] = {0, 4, 4, 0, 4, 4, 0}; return r; }
      case '.': { static const uint8_t r[] = {0, 0, 0, 0, 0, 12, 12}; return r; }
@@ -375,7 +392,7 @@ index 68e07a6..260c30e 100644
      case '-': { static const uint8_t r[] = {0, 0, 0, 31, 0, 0, 0}; return r; }
      case '/': { static const uint8_t r[] = {1, 2, 4, 4, 4, 8, 16}; return r; }
      case ',': { static const uint8_t r[] = {0, 0, 0, 0, 4, 4, 8}; return r; }
-@@ -1332,7 +1338,48 @@ int glview_init(void) {
+@@ -1332,7 +1340,48 @@ int glview_init(void) {
      return 1;
  }
  
@@ -424,7 +441,7 @@ index 68e07a6..260c30e 100644
      gfx_shutdown();
  }
  
-@@ -1426,6 +1473,7 @@ static void shot_write(void) {
+@@ -1426,6 +1475,7 @@ static void shot_write(void) {
  }
  
  void glview_swap(void) {
@@ -432,7 +449,7 @@ index 68e07a6..260c30e 100644
      quad_flush();
      shot_write();
      shot_take();
-@@ -1589,6 +1637,9 @@ void glview_rect(float x, float y, float w, float h, unsigned color) {
+@@ -1589,6 +1639,9 @@ void glview_rect(float x, float y, float w, float h, unsigned color) {
  }
  
  void glview_text(float x, float y, unsigned color, const char *text) {
@@ -442,7 +459,7 @@ index 68e07a6..260c30e 100644
      unsigned c = color;
      float cx = x;
      const char *p;
-@@ -1600,14 +1651,14 @@ void glview_text(float x, float y, unsigned color, const char *text) {
+@@ -1600,14 +1653,14 @@ void glview_text(float x, float y, unsigned color, const char *text) {
          int glyph;
          float u0, v0;
          if (ch < 32 || ch > 126) {
@@ -460,7 +477,7 @@ index 68e07a6..260c30e 100644
      }
  }
  /* Planes of the open scene's frustum (left, right, bottom, top, near, far). */
-@@ -1672,6 +1723,8 @@ void glview_begin_scene(float x, float y, float w, float h, const GlviewScene *s
+@@ -1672,6 +1725,8 @@ void glview_begin_scene(float x, float y, float w, float h, const GlviewScene *s
                                          : half_h * (float)vw / (float)vh;
          float sx = g_target_mirror ? -1.0f : 1.0f, sy = g_target_tex ? -1.0f : 1.0f;
          float l = -half_w * sx, r = half_w * sx, b = -half_h * sy, t = half_h * sy, n = scene->near_plane, f = scene->far_plane;
@@ -491,6 +508,18 @@ index 501345a..36685f5 100644
  void glview_text(float x, float y, unsigned color, const char *text);
  typedef struct GlviewScene {
      float fov_x;       /* degrees; 0 follows the viewport aspect */
+diff --git a/game/gmt.h b/game/gmt.h
+index c33f7bd..b4d6479 100644
+--- a/game/gmt.h
++++ b/game/gmt.h
+@@ -89,6 +89,7 @@ typedef struct GmtMaterial {
+     int stage_count;
+     int base;       /* index of the base stage (the drawn level's first) in stages[], -1 without one */
+     int level;      /* shader level drawn, 0..2 */
++    float cable_width; /* visual cross-section in metres, per mesh, outside the shared definition */
+ } GmtMaterial;
+ 
+ typedef struct GmtMesh {
 diff --git a/game/hud.c b/game/hud.c
 index 9023653..a9c20d7 100644
 --- a/game/hud.c
@@ -1075,6 +1104,54 @@ index 3a90425..ebd57d0 100644
      prof_take(us, n);
      perf_span_take(place, &g);
      g_perf_last = place;
+diff --git a/game/matreg.c b/game/matreg.c
+index 53072d9..2ef91ad 100644
+--- a/game/matreg.c
++++ b/game/matreg.c
+@@ -5,6 +5,7 @@
+ #include "matreg.h"
+ #include "port.h"
+ 
++#include <math.h>
+ #include <stddef.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -104,6 +105,27 @@ static int add(const GmtMaterial *m) {
+     return i;
+ }
+ 
++/* EuroRing shares METALBASE with solid buildings and poles. Only the standalone
++   wire meshes start with a small equilateral end cap. Measure its side rather
++   than applying a fixed distance cut to every use of that material. */
++static float cable_width(const GmtMesh *mesh) {
++    if (mesh->prim_count != 1 || mesh->material_count != 1 ||
++        strncmp(mesh->name, "POWERLINES_", 11) || strcmp(mesh->materials[0].name, "METALBASE")) return 0;
++    const GmtPrim *p = mesh->prims;
++    if (!p->verts || !p->indices || p->icount < 3) return 0;
++    float side = 0;
++    for (int i = 0; i < 3; ++i) {
++        int a = p->indices[i], b = p->indices[(i + 1) % 3];
++        if (a >= p->vcount || b >= p->vcount) return 0;
++        const float *u = p->verts + 8*a, *v = p->verts + 8*b;
++        float x = u[0]-v[0], y = u[1]-v[1], z = u[2]-v[2];
++        float d = sqrtf(x*x + y*y + z*z);
++        if (!(d > .005f && d < .2f) || (i && fabsf(d-side) > .05f*side)) return 0;
++        if (!i) side = d;
++    }
++    return side;
++}
++
+ int matreg_mesh(GmtMesh *mesh, MatRegHold *hold) {
+     int k, taken = 0;
+     if (!mesh) return 0;
+@@ -137,6 +159,7 @@ int matreg_mesh(GmtMesh *mesh, MatRegHold *hold) {
+             hold_add(hold, i);
+         }
+     }
++    if (mesh->material_count) mesh->materials[0].cable_width = cable_width(mesh);
+     return taken;
+ }
+ 
 diff --git a/game/net.c b/game/net.c
 index a666c12..520b708 100644
 --- a/game/net.c
@@ -1396,7 +1473,7 @@ index 84128ef..1317897 100644
      settings_save();
  }
 diff --git a/game/shaders.c b/game/shaders.c
-index 1694bd9..cd9b100 100644
+index 1694bd9..4bd7857 100644
 --- a/game/shaders.c
 +++ b/game/shaders.c
 @@ -3,6 +3,7 @@
@@ -1416,7 +1493,21 @@ index 1694bd9..cd9b100 100644
  /* A material's states from its flags, blending and colours (spec_shaders 6); the scene's lights (spec_eclairage 6, 7):
     the flags that take the light's intensity, a name that has NIGHT_ anywhere (without case); no program with omni
     lights yet. */
-@@ -1706,6 +1709,11 @@ void shader_resolve(const GmtMaterial *m, RMat *r) {
+@@ -1490,6 +1493,13 @@ static void resolve_states(const GmtMaterial *m, RMat *r) {
+     r->blend = (m->flags & (0x20u | 0x40000u)) != 0;
+     r->src = r->blend ? m->src_blend : 2;
+     r->dst = r->blend ? m->dst_blend : 1;
++    if (m->cable_width > 0 && !r->blend) {
++        r->cable_width = m->cable_width;
++        r->bucket = (uint8_t)bucket_of(m->flags | 0x20u);
++        r->blend = 1;
++        r->src = GFX_SRC_ALPHA;
++        r->dst = GFX_INV_SRC_ALPHA;
++    }
+     memcpy(r->amb, m->ambient, sizeof(r->amb));
+     memcpy(r->dif, m->diffuse, sizeof(r->dif));
+     memcpy(r->spc, m->specular, sizeof(r->spc));
+@@ -1706,6 +1716,11 @@ void shader_resolve(const GmtMaterial *m, RMat *r) {
      /* Every material may receive a headlight's projection (spec_phares 6.4): its layout's program is made now. */
      shader_proj_ready(r);
      material_prepare(r);
@@ -1428,7 +1519,7 @@ index 1694bd9..cd9b100 100644
  }
  
  /* Port tool (test word "matsurvey"): why a level's shader is passed over, with its SV_* bit. */
-@@ -1978,6 +1986,7 @@ static float backlight_of(const RFrame *f) {
+@@ -1978,6 +1993,7 @@ static float backlight_of(const RFrame *f) {
  }
  
  void shader_frame(const RFrame *f) {
@@ -1436,7 +1527,7 @@ index 1694bd9..cd9b100 100644
      const float *v = f->view;
      float len;
      int j;
-@@ -2020,6 +2029,7 @@ void shader_projection(const float proj[16]) {
+@@ -2020,6 +2036,7 @@ void shader_projection(const float proj[16]) {
     Instruments) keeps the scene's light with the backlight as its least: its ambient term is never under the backlight
     (the material's emissive hue, else k_lit_colour), so that it shows in the dark and adds next to nothing where the
     scene already lights it. */
@@ -1444,7 +1535,7 @@ index 1694bd9..cd9b100 100644
  void shader_light_block(const RMat *r, const RFrame *f, int bright, float amb[4], float dif[4], float spc[4]) {
      float I = omni_sun_intensity();
      float ka = (r->mflags & 0x200000u) ? I : 1.0f, ke = (r->mflags & 0x40000000u) ? I : 1.0f;
-@@ -2031,11 +2041,14 @@ void shader_light_block(const RMat *r, const RFrame *f, int bright, float amb[4]
+@@ -2031,11 +2048,14 @@ void shader_light_block(const RMat *r, const RFrame *f, int bright, float amb[4]
          for (j = 0; j < 3; j++) e = r->emi[j] * ke > e ? r->emi[j] * ke : e;
          for (j = 0; j < 3; j++) lit[j] = s * (e > 0.02f ? r->emi[j] * ke / e : k_lit_colour[j]);
      }
@@ -1461,7 +1552,15 @@ index 1694bd9..cd9b100 100644
          spc[j] = unlit ? 0.0f : f->sun_color[j] * (r->spc[j] * ks) * I;
      }
      amb[3] = r->amb[3];
-@@ -2434,6 +2447,11 @@ int shader_effect_ready(void) {
+@@ -2232,6 +2252,7 @@ int shader_bind_lit(const RMat *r, const unsigned tex[RS_COUNT], const float tin
+         for (j = 0; j < 4; j++) m.tint[j] = tint ? tint[j] : 1.0f;
+         if (lit) omni_params(list, &m);
+         m.car = g_car_draw && !g_bind_skin ? 1.0f : 0.0f;
++        m.cable_width = r->cable_width;
+         m.road = g_road_draw && !g_bind_skin ? 1.0f : 0.0f;
+         gfx_prog_material(p->gp, &m);
+     }
+@@ -2434,6 +2455,11 @@ int shader_effect_ready(void) {
          m->src = 5;
          m->dst = 6;
          m->blend = 1;
@@ -1473,7 +1572,7 @@ index 1694bd9..cd9b100 100644
          m->kz = 1.0f;
          for (i = 0; i < RS_COUNT; i++) m->stage[i] = -1;
          m->stage[RS_T0] = 0;
-@@ -2555,7 +2573,15 @@ size_t shader_proj_light_text(char *out, size_t cap) {
+@@ -2555,7 +2581,15 @@ size_t shader_proj_light_text(char *out, size_t cap) {
  }
  
  void shader_proj_ready(const RMat *r) {
@@ -1490,8 +1589,20 @@ index 1694bd9..cd9b100 100644
  }
  
  void shader_proj_frame(const float proj[16]) {
+diff --git a/game/shaders.h b/game/shaders.h
+index a0dd72e..52d70fa 100644
+--- a/game/shaders.h
++++ b/game/shaders.h
+@@ -53,6 +53,7 @@ typedef struct RMat {
+        spec 7), its name has NIGHT_ (emissive white at night, spec 6), the program with omni lights (-1 none: made while
+        a scene with omni lights loads, shaders_omni) and whether it replaces the program whenever the scene has a light
+        on (the DX7 / DX8 second pass, spec 4.4) or only for an object with lights (DX9). */
++    float cable_width;
+     uint32_t mflags;
+     uint8_t night;
+     uint8_t omni_always;
 diff --git a/game/sky.c b/game/sky.c
-index 469c395..ff4bad6 100644
+index 469c395..a98fd0d 100644
 --- a/game/sky.c
 +++ b/game/sky.c
 @@ -5,6 +5,7 @@
@@ -1502,19 +1613,23 @@ index 469c395..ff4bad6 100644
  #include "sky.h"
  
  #include "glview.h"
-@@ -115,7 +116,10 @@ void sky_light_parts(float amb_back[3], float *sun_seen, float *area_sun, float
+@@ -115,7 +116,14 @@ void sky_light_parts(float amb_back[3], float *sun_seen, float *area_sun, float
  /* ---- per session, per frame ---- */
  
  void sky_set_sun(const SkySun *s) {
 -    if (s) g_sky.sun = *s;
 +    if (s) {
 +        g_sky.sun = *s;
++        /* The app can change the sun after sky_tick cached the cloud light and
++           exposure. Keep those in sync before sky_scene_light and both eyes. */
++        if (rf_weather.minutes != -1 && g_sky_frame.set &&
++            memcmp(g_sky_frame.sun, s->sun, sizeof(g_sky_frame.sun))) frame_consts();
 +        rf_filter_sun(s->sun[1], s->ok, s->day_s < 43200.f);
 +    }
  }
  
  /* The sky's sequence from the session's weather seed (never the simulation's): the same seed, the same sky. */
-@@ -554,7 +558,28 @@ static float clouds_vz(void) {
+@@ -554,7 +562,25 @@ static float clouds_vz(void) {
  #define DECK_H 750.0
  #define Z0_GROUND 0.1
  
@@ -1529,13 +1644,10 @@ index 469c395..ff4bad6 100644
 +}
 +
 +float rf_visual_clouds(float original) {
-+    switch (rf_weather.mode) {
-+    case 1: return 0.f;
-+    case 2: return .52f;
-+    case 3: return .79f;
-+    case 4: return .48f + .32f * (float)sin(weather_time() * (6.283185307179586 / 480.0));
-+    default: return original;
-+    }
++    if (!rf_weather.mode) return original;
++    float cover = rf_cloud_presets[rf_weather.mode].low;
++    if (rf_weather.mode == 4) cover += .43f * sinf((float)weather_time() * (6.2831853f / 600.f));
++    return rf_weather.clouds.density ? clamp01(cover * rf_weather.clouds.coverage * .01f) : 0.f;
 +}
 +
  void sky_tick(float dt, double session_t) {
@@ -1543,7 +1655,7 @@ index 469c395..ff4bad6 100644
      /* The sky thickens and darkens before the rain comes: the conditions of the next ten minutes of weather time (the
         Variable weather's steps) when they are worse. */
      float c = fmaxf(weather_cond_now(), weather_cond_ahead(600.0f) - 0.03f), cov, kind, dark, k, sc = weather_scale();
-@@ -565,6 +590,7 @@ void sky_tick(float dt, double session_t) {
+@@ -565,6 +591,7 @@ void sky_tick(float dt, double session_t) {
      g_sky.clock += dt;
      g_sky.session_t = session_t;
      memset(&r, 0, sizeof(r));
@@ -1551,13 +1663,29 @@ index 469c395..ff4bad6 100644
      if (g_sky.variety) {
          /* The regime of the conditions, its coverage drifting slowly over the session (less toward a full cover). */
          regime_at(c, &r);
-@@ -581,9 +607,16 @@ void sky_tick(float dt, double session_t) {
+@@ -581,9 +608,32 @@ void sky_tick(float dt, double session_t) {
          clouds_of(c, &cov, &kind, &dark);
          session_sky((float)weather_time(), &cov, &kind);
      }
 +    if (rf_weather.mode) {
-+        if (rf_weather.mode == 1) cov = 0.f;
-+        if (!rf_weather.layered) r.mid_cov = r.hi_cov = 0.f;
++        const RfCloudPreset *p = &rf_cloud_presets[rf_weather.mode];
++        const RfCloudControls *v = &rf_weather.clouds;
++        float layers = rf_weather.layered && v->density ? v->coverage * .01f : 0.f;
++        cov = c;
++        kind = p->kind;
++        dark = clamp01((p->thickness * v->density * .01f - .65f) * .75f);
++        r.mid_cov = clamp01(p->middle * layers);
++        r.hi_cov = clamp01(p->high * layers);
++        r.mid_op = clamp01(.0075f * v->density);
++        r.hi_op = clamp01(.0065f * v->density);
++        r.hi_streak = .93f;
++        r.mid_h = 4300.f * v->altitude * .01f;
++        r.hi_h = 9600.f * v->altitude * .01f;
++        r.thick = 1700.f * p->thickness;
++        r.anvil = rf_weather.mode == 7 ? .85f : 0.f;
++        g_sky.steps = v->quality == 0 ? 24 : v->quality == 1 ? 48 : 80;
++    } else if (last_mode > 0) {
++        g_sky.steps = (int)clampf(port_value(PORT_SKY_CLOUD_STEPS),8,256);
 +    }
      if (g_sky.test_cov >= 0) cov = g_sky.test_cov;
      if (g_sky.test_kind >= 0) kind = g_sky.test_kind;
@@ -1568,7 +1696,7 @@ index 469c395..ff4bad6 100644
      if (!g_sky.smooth_set) {
          g_sky.cov = cov;
          g_sky.kind = kind;
-@@ -606,7 +639,7 @@ void sky_tick(float dt, double session_t) {
+@@ -606,7 +656,7 @@ void sky_tick(float dt, double session_t) {
          g_sky.cur.kind = g_sky.kind;
          g_sky.cur.dark = g_sky.dark;
      }
@@ -1577,6 +1705,19 @@ index 469c395..ff4bad6 100644
      /* The coverage's thresholds follow the kind of cloud and the anvil (their profile changes the columns' values),
         continuously. */
      thr_update();
+@@ -636,6 +686,12 @@ void sky_tick(float dt, double session_t) {
+     }
+     {
+         double wt = weather_time(), pw = log(PANNUS_H / Z0_GROUND) / log(DECK_H / Z0_GROUND);
++        /* Integrate changes to wind speed without teleporting the clouds. */
++        static double previous, offset;
++        if (!rf_weather.mode || wt < previous || wt - previous > 60.) offset = 0.;
++        else offset += (wt - previous) * (rf_weather.clouds.wind * .01 - 1.);
++        previous = wt;
++        wt += offset;
+         g_sky.off[0] = g_sky.off0[0] + (double)g_sky.wind[0] * wt;
+         g_sky.off[1] = g_sky.off0[1] + (double)g_sky.wind[1] * wt;
+         g_sky.off[2] = g_sky.off0[2] + (double)g_sky.vz * wt;
 diff --git a/game/sky_atmosphere.c b/game/sky_atmosphere.c
 index 3689e64..952ab90 100644
 --- a/game/sky_atmosphere.c
@@ -1597,6 +1738,32 @@ index 3689e64..952ab90 100644
      g_sky.haze_row = out->v[18][1];
      layer_rows(out);
      map_row(out);
+diff --git a/game/sky_clouds.c b/game/sky_clouds.c
+index b8f5136..0f5556f 100644
+--- a/game/sky_clouds.c
++++ b/game/sky_clouds.c
+@@ -12,6 +12,7 @@
+ #include "prof.h"
+ #include "scalar.h"
+ #include "sky_internal.h"
++#include "rf_filter.h"
+ 
+ #include <math.h>
+ #include <stdint.h>
+@@ -337,6 +338,13 @@ static void cloud_shape_base(CloudShape *c) {
+    now: more clouds, each as tall and narrower, a cumulus about as wide as it is tall). */
+ void cloud_shape(CloudShape *c) {
+     cloud_shape_base(c);
++    if (rf_weather.mode) {
++        const RfCloudPreset *p = &rf_cloud_presets[rf_weather.mode];
++        float thickness = c->top - c->base;
++        c->base = 1250.f * p->height * rf_weather.clouds.altitude * .01f;
++        c->top = c->base + thickness;
++        c->sigma *= p->thickness * rf_weather.clouds.density * .01f;
++    }
+     if (g_map_on > 0) c->s_base *= MAP_SCALE;
+ }
+ 
 diff --git a/game/sky_post.c b/game/sky_post.c
 index 2725190..e4043a6 100644
 --- a/game/sky_post.c
@@ -2659,7 +2826,7 @@ index 7502d51..c9e753e 100644
 +    return done;
 +}
 diff --git a/platforms/pc/src/vulkan/vk_frame_draw.c b/platforms/pc/src/vulkan/vk_frame_draw.c
-index a4e804d..9e8a56f 100644
+index a4e804d..a95ce39 100644
 --- a/platforms/pc/src/vulkan/vk_frame_draw.c
 +++ b/platforms/pc/src/vulkan/vk_frame_draw.c
 @@ -418,12 +418,29 @@ void vkg_prog_frame(GfxProg *p, const GfxFrameParams *f) {
@@ -2685,7 +2852,7 @@ index a4e804d..9e8a56f 100644
 +    app[4] = road ? .01f * rf_mat[RM_ASPHALT] : 0.f;
 +    app[5] = paint ? .01f * rf_mat[RM_PAINT] : 0.f;
 +    app[6] = paint ? .01f * rf_mat[RM_METAL] : 0.f;
-+    app[7] = 0.f;
++    app[7] = .5f * vk_state.vp[3] * m->cable_width;
 +    static int soft=-1;
 +    if(soft<0) soft=pc_setting_int("RF1VRSoftDiffuse",0);
 +    if (soft) for (int j=0; j<3; j++) { p->mp[j]+=.12f*p->mp[4+j]; p->mp[4+j]*=.88f; }
@@ -4085,7 +4252,7 @@ index 40f54a5..8d003a8 100644
      g_rover_vs = g_rover_fs = 0;
      g_probe_pipe = 0;
 diff --git a/platforms/pc/src/vulkan/vk_prog_glsl.c b/platforms/pc/src/vulkan/vk_prog_glsl.c
-index ee7e682..df2d509 100644
+index ee7e682..4786405 100644
 --- a/platforms/pc/src/vulkan/vk_prog_glsl.c
 +++ b/platforms/pc/src/vulkan/vk_prog_glsl.c
 @@ -7,6 +7,7 @@
@@ -4215,7 +4382,7 @@ index ee7e682..df2d509 100644
      }
      glsl_put(s, "%s", text);
 -    if (k->f.cube) glsl_put(s, " vec4 E = texc(%du, Rw);\n", unit[RS_CUBE]);
-+    glsl_put(s," vec4 appMat = %s; vec3 finish = %s.xyz;\n", k->f.omni ? "pc.mp.app" : "pc.mp.op[1]",
++    glsl_put(s," vec4 appMat = %s; vec4 finish = %s;\n", k->f.omni ? "pc.mp.app" : "pc.mp.op[1]",
 +        k->f.omni ? "pc.mp.finish" : "pc.mp.op[2]");
 +    if (k->f.cube) glsl_put(s, " vec4 E = texc(%du, Rw); E.rgb *= appMat.x;\n", unit[RS_CUBE]);
      shader_pixel_body(k, 1, text, 16384);
@@ -4247,7 +4414,7 @@ index ee7e682..df2d509 100644
      if (g_hdr_text) {
          /* ~Tone Mapping (docs/PORTING_PC.md "Tone mapping (port choice)"): Direct3D's hold of the result to 0..1 kept for
             the material's own colour (the maps lit by the scene's light, c x D x V, the light itself held by the game's
-@@ -1873,8 +1915,10 @@ void fragment_glsl(const GfxProgDesc *k, GlslText *s) {
+@@ -1873,8 +1915,13 @@ void fragment_glsl(const GfxProgDesc *k, GlslText *s) {
          if (sun) glsl_put(s, " o.rgb = sun_wet(o.rgb, vSh, SUNN, SUNV, pc.mp.kr.w);\n");
          glsl_put(s, " o = clamp(o, 0.0, 1.0);\n");
      }
@@ -4256,7 +4423,10 @@ index ee7e682..df2d509 100644
 +    if (g_hdr_text && vk_scene_linear())
 +        glsl_put(s," o.rgb=sqrt(max(mix(pc.fp.fogc.rgb*pc.fp.fogc.rgb,o.rgb*o.rgb,vN.w),vec3(0)));\n");
 +    else glsl_put(s," o.rgb=mix(pc.fp.fogc.rgb,o.rgb,vN.w);\n");
-+    glsl_put(s," o=o*pc.mp.tint;\n");
++    /* Fade the unresolved part of a cable before a single sample can turn
++       its distant spans into opaque dashes. Each view has its own projection. */
++    glsl_put(s," if(finish.w>0.) o.a *= smoothstep(.40,1.35,finish.w*abs(pc.fp.P[1][1])*gl_FragCoord.w);\n"
++               " o=o*pc.mp.tint;\n");
      if (k->test) glsl_put(s, " if (o.a < pc.mp.kr.y) discard;\n");
      /* (~Tone Mapping: the store dither of the HDR picture, vk_tone.c) */
      if (g_hdr_text) glsl_put(s, " o.rgb = rfv_hdr_dither(o.rgb);\n");

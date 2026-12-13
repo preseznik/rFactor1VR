@@ -150,7 +150,11 @@ internal sealed partial class MainForm : LauncherForm
         BuildChampionshipsPage();
         multiplayer = new(() => OpenSelected ? openPages : null,
             () => new(Selected(profile), Selected(mod), Selected(track), car.Text, track.Text, CurrentRace(), Selected(car)),
-            () => content, StartMultiplayer, () => Tabs.SelectedIndex = 0,
+            () => content, StartMultiplayer, (series,vehicle,layout) => {
+                SelectValue(mod,series);
+                SelectValue(car,vehicle);
+                SelectValue(track,layout);
+            },
             useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall, () => RescanContent(asked:true));
         multiplayer.ActionChanged += text => { launchDesktop.Text = text; launchVr.Text = text + " in VR"; };
         var lobby = new System.Windows.Controls.ScrollViewer {
@@ -271,7 +275,7 @@ internal sealed partial class MainForm : LauncherForm
         for (var i = 0; i < Choices.Edges.Length; i++) appsEdge.Items.Add(new Option(i.ToString(), Choices.Edges[i]));
         Field(page, "Reveal edge", appsEdge);
         page.Controls.Add(Hint("Drag the title bar to move an app or its lower-right corner to resize it. Each app remembers its layout for this drive. Turn off movable windows for the original layout."));
-        page.Controls.Add(Hint("Pause the pointer at the selected edge. The app bar runs vertically on the sides and horizontally at the top or bottom. Click an app to open it. Press Esc or click outside to close. In VR, use the mouse in the game window."));
+        page.Controls.Add(Hint("Pause the pointer at the selected edge. The app bar runs vertically on the sides and horizontally at the top or bottom. Click an app to open it. The bar and apps stay open until you click × or press Esc. In VR, use the mouse in the game window."));
         Section(page, "Available apps");
         page.Controls.Add(Hint("Filters    Browse your library and compare a look with Original."));
         page.Controls.Add(Hint("Seat & HUD    Adjust your view and instruments. Save to the active car or mod preset, or cancel to undo."));
