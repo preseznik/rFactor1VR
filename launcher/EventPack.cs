@@ -13,12 +13,15 @@ internal static partial class EventPack
         ".gdb",".scn",".aiw",".cam",".mas",".gmt",".dds",".tga",".bmp",".jpg",".tdf",".wet",".wav",".hat"
     };
 
-    internal static bool Allowed(string relative, string series)
+    internal static bool Allowed(string relative, string series) => Allowed(relative,series,null);
+
+    private static bool Allowed(string relative, string series, SeriesFolders? folders)
     {
         var path = relative.Replace('/','\\');
         if (ModArchiveInstaller.CheckRelativePath(path,out var problem) != path || problem != null) return false;
         if (path.Equals(@"rFm\" + series + ".rfm",StringComparison.OrdinalIgnoreCase))
             return Path.GetFileName(path).Equals(series + ".rfm",StringComparison.OrdinalIgnoreCase);
+        if (folders?.Allows(path) == true) return true;
         var parts = path.Split('\\');
         if (parts.Length < 4 || !parts[0].Equals("GameData",StringComparison.OrdinalIgnoreCase)) return false;
         string ext = Path.GetExtension(path);
@@ -99,6 +102,7 @@ internal static partial class EventPack
         CancellationToken token = default)
     {
         string series = LanRoom.ContentId(rfm);
+        var folders = SeriesFolders.Read(game,series,mounts);
         string Source(string file) => mounts?.Resolve(file) ?? file;
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -114,12 +118,13 @@ internal static partial class EventPack
             token.ThrowIfCancellationRequested();
             Check(file);
             var relative = Path.GetRelativePath(game,file);
-            if (!Allowed(relative,series) || !File.Exists(Source(file)))
+            if (!Allowed(relative,series,folders) || !File.Exists(Source(file)))
                 throw new IOException($"Unsupported or missing event file: {relative}");
             files.Add(relative);
             if (files.Count > Limits.MaxEntries) throw new IOException("The event has too many files to share.");
         }
         Add(rfm);
+        folders.Collect(game,mounts,Add,token);
         Add(scene);
         Add(gdb);
         TrackFiles(game,scene,gdb,mounts,Add,token);
@@ -201,6 +206,7 @@ internal static partial class EventPack
     internal static void Write(string game, string series, string[] paths, string zip, CancellationToken cancel, EventMounts? mounts = null)
     {
         if (paths.Length is 0 || paths.Length > Limits.MaxEntries) throw new IOException("Invalid event package size.");
+        var folders = SeriesFolders.Read(game,series,mounts);
         using var output = new FileStream(zip,FileMode.CreateNew,FileAccess.Write,FileShare.None);
         using var archive = new ZipArchive(output,ZipArchiveMode.Create);
         long total = 0;
@@ -208,7 +214,7 @@ internal static partial class EventPack
         {
             cancel.ThrowIfCancellationRequested();
             var file = SessionJournal.CheckRelative(game,path);
-            if (!Allowed(path,series) || SafeFiles.CrossesReparsePoint(file,game)) throw new IOException("Unsafe event file.");
+            if (!Allowed(path,series,folders) || SafeFiles.CrossesReparsePoint(file,game)) throw new IOException("Unsafe event file.");
             using var input = File.OpenRead(mounts?.Resolve(file) ?? file);
             total += input.Length;
             if (total > Limits.MaxTotalBytes) throw new IOException("Event sharing is limited to 2 GB uncompressed.");
@@ -243,16 +249,16 @@ internal static partial class EventPack
     {
         if (room.CarFilter == null || room.Offer == null || !room.Offer.Valid || !room.Offer.Sha256.Equals(plan.ArchiveSha256,StringComparison.OrdinalIgnoreCase) ||
             !plan.CanInstall || plan.Ignored.Count != 0 || plan.NestedArchives.Count != 0 ||
-            plan.Files.Any(f => !Allowed(f.TargetPath,room.Series) || !f.TargetPath.Equals(f.StagedPath,StringComparison.OrdinalIgnoreCase) ||
-                Path.GetExtension(f.TargetPath).ToLowerInvariant() is ".gdb" or ".scn" && LanRoom.ContentId(f.TargetPath)!=room.Track) ||
-            !plan.Files.Any(f => f.TargetPath.EndsWith(".rfm",StringComparison.OrdinalIgnoreCase)) ||
-            !plan.Files.Any(f => f.TargetPath.EndsWith(".veh",StringComparison.OrdinalIgnoreCase)) ||
-            !plan.Files.Any(f => f.TargetPath.EndsWith(".gdb",StringComparison.OrdinalIgnoreCase) && LanRoom.ContentId(f.TargetPath)==room.Track) ||
-            !plan.Files.Any(f => f.TargetPath.EndsWith(".scn",StringComparison.OrdinalIgnoreCase) && LanRoom.ContentId(f.TargetPath)==room.Track))
+            !plan.Files.Any(f => f.StagedPath.Equals($@"rFm\{room.Series}.rfm",StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("The event ZIP is invalid or missing the advertised series.");
+        var folders = SeriesFolders.Read(plan.StagingFolder,room.Series,null);
+        if (plan.Files.Any(f => !Allowed(f.TargetPath,room.Series,folders) || !f.TargetPath.Equals(f.StagedPath,StringComparison.OrdinalIgnoreCase)) ||
+            !plan.Files.Any(f => f.TargetPath.EndsWith(".veh",StringComparison.OrdinalIgnoreCase)))
             throw new IOException("The ZIP contains unexpected files or is missing the selected cars or layout.");
         var paths = plan.Files.Select(f => f.TargetPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var layouts = paths.Where(p => p.EndsWith(".gdb",StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (layouts.Length != 1 || paths.Count(p => p.EndsWith(".scn",StringComparison.OrdinalIgnoreCase)) != 1)
+        if (layouts.Length != 1 || LanRoom.ContentId(layouts[0]) != room.Track ||
+            paths.Count(p => p.StartsWith(@"GameData\Locations\",StringComparison.OrdinalIgnoreCase) && p.EndsWith(".scn",StringComparison.OrdinalIgnoreCase)) != 1)
             throw new IOException("The event ZIP must contain exactly one layout.");
         var gdb = Path.Combine(plan.StagingFolder,layouts[0]);
         void Require(string file)
@@ -260,19 +266,23 @@ internal static partial class EventPack
             if (!paths.Contains(Path.GetRelativePath(plan.StagingFolder,file)))
                 throw new IOException($"The host’s ZIP is missing {Path.GetFileName(file)}. Ask the host to rebuild the event with the updated launcher.");
         }
+        folders.Collect(plan.StagingFolder,null,Require,default);
         var scene = Path.ChangeExtension(gdb,".scn");
         Require(scene);
         TrackFiles(plan.StagingFolder,scene,gdb,null,Require,default,game);
         var filter = RfFilter.Compile(room.CarFilter);
         foreach (var car in plan.Files.Where(f => f.TargetPath.EndsWith(".veh",StringComparison.OrdinalIgnoreCase)))
         {
+            if (folders.Vehicles != null && !car.TargetPath.StartsWith(folders.Vehicles+"\\",StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The ZIP contains a car outside the series vehicle folder.");
             var text = RfText.ReadText(Path.Combine(plan.StagingFolder,car.StagedPath),256*1024);
             var classes = RfText.Get(RfText.Parse(text),"Classes");
             if (string.IsNullOrWhiteSpace(classes) || !filter.Matches(RfFilter.Words(classes)))
                 throw new IOException("The ZIP contains a car outside the advertised classes.");
         }
         var preview = ModArchiveInstaller.Preview(plan,game,openData:room.Vulkan);
-        if (preview.ReplacedCount > 0) throw new IOException("Existing files differ. No files installed. Check the mod versions with the host.");
+        if (preview.Files.FirstOrDefault(f=>f.Change==ModFileChange.Replaced) is { } conflict)
+            throw new IOException($"Your copy of {conflict.TargetPath} differs from the host’s. No files installed. Check the mod versions with the host.");
         return preview;
     }
 }

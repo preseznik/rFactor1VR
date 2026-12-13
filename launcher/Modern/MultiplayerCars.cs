@@ -56,9 +56,9 @@ internal sealed partial class MultiplayerPage
         if (!hosting && joinedSetup is { } setup && readyButton.IsEnabled)
             ShowEventContent(setup,null,warning);
         if (string.IsNullOrWhiteSpace(warning)) return;
-        var advice = alternative == null ? "" : hosting
-            ? $"Try the {alternative} series with the full mod installed on both PCs."
-            : $"Ask the host to try the {alternative} series with the full mod installed on both PCs.";
+        var advice = alternative == null
+            ? hosting ? "Check the host’s mod installation before sharing." : "Download the updated event or check the mod version with the host."
+            : hosting ? $"Try hosting with the {alternative} series." : $"Ask the host to try the {alternative} series.";
         carWarning.Text = $"{label} · {warning} {advice}".TrimEnd();
         Ui.Shown(carWarning,true);
     }

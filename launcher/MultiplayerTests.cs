@@ -297,8 +297,11 @@ internal static class MultiplayerTests
         var custom = mod with { Overrides = new Dictionary<string,string> { ["OptionsDir"] = @"UIData\Test Series\" } };
         check(CarDependencies.SeriesWarning(source,custom)?.Contains("Test Series")==true,
             "Missing custom menus can make rFactor revert to the wrong vehicle root");
-        Add(@"UIData\Test Series\menu.mas","menu");
-        check(CarDependencies.SeriesWarning(source,custom)==null,"Installed custom menu folder recognised");
+        const string menu = @"UIData\Test Series\";
+        Add(menu+"menu.mas","menu");
+        check(CarDependencies.SeriesWarning(source,custom)?.Contains("UI.OSC")==true,"An empty menu folder is insufficient");
+        Add(menu+"UI.OSC","Source_MAS=\"menu.mas\"");
+        check(CarDependencies.SeriesWarning(source,custom)==null,"Installed custom menu recognised");
         File.WriteAllBytes(Add(archive,""),ContentCheckTests.Mas("packed.gmt"));
         Add(@"GameData\Locations\Mills\Mills.mas","wrong version");
         Add(texture,"surface");
@@ -360,6 +363,33 @@ internal static class MultiplayerTests
             paths.Contains(prefix+"Kodi_60.dds") && !paths.Contains(prefix+"Other.veh") &&
             !EventPack.Allowed(@"GameData\Vehicles\..\UserData\a.ini","TEST") &&
             !EventPack.Allowed(@"rFm\Other.rfm","TEST"),"Event ZIP includes selected content and shared assets only");
+        // A custom series needs its menu and showroom even when the latter
+        // borrows an archive from a car outside the advertised class.
+        const string showroom = model+"Vview.scn", prop = model+@"Other\Display.mas";
+        Add(showroom,@"SearchPath=GameData\Vehicles\Rayzor\Other"+"\nMASFile=Display.mas\nMeshFile=Video_LCD.gmt CollTarget=True");
+        Add(model+"video_lcd.bik","showroom texture");
+        Add(model+"intro.bik","unrelated");
+        Add(model+"MultiplayerVehicle.scn","MASFile=Multicar.mas");
+        Add(prop,"display"); Add(model+@"Other\Other.veh","Classes=RC1");
+        Add(model+@"Other\Unrelated.mas","unrelated");
+        Add(menu+@"UISounds\click.wav","sound");
+        Add(menu+"private.ini","private"); Add(menu+"plugin.dll","code");
+        Add(@"UIData\UI.OSC","stock"); Add(@"UIData\Unrelated\UI.OSC","unrelated");
+        Add(@"GameData\Talent\Test\driver.rcd","driver");
+        const string config = "Mod Name = Test\nConfigOverrides\n{\nOptionsDir=UIData\\Test Series\\\n" +
+            "VehiclesDir=GameData\\Vehicles\\Rayzor\nDriversDir=GameData\\Talent\\Test\n}";
+        foreach (var invalid in new[]{@"UIData\..\UserData", @"UserData\Player", @"UIData\UISounds"})
+        {
+            File.WriteAllText(mod.Path,config.Replace(@"UIData\Test Series",invalid));
+            try { EventPack.Select(source,mod,track,[car]); check(false,"Invalid menu path refused"); }
+            catch(IOException) { check(true,"A series cannot export unrelated folders"); }
+        }
+        File.WriteAllText(mod.Path,config);
+        var extra = new[]{menu+"UI.OSC",menu+"menu.mas",menu+@"UISounds\click.wav",showroom,prop,
+            model+"MultiplayerVehicle.scn",model+"video_lcd.bik",@"GameData\Talent\Test\driver.rcd"};
+        var expected = paths.Concat(extra).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        paths = EventPack.Select(source,mod,track,[car]);
+        check(expected.SetEquals(paths),"Only selected series assets and the referenced showroom archive are added");
         string zip = Path.Combine(folder,"event.zip");
         EventPack.Write(source,"TEST",paths,zip,default);
         using var service = new EventTransfer(zip,0,"Race123",false,IPAddress.Loopback);
@@ -386,7 +416,13 @@ internal static class MultiplayerTests
             catch(IOException) { check(true,"Modified ZIP rejected before installation"); }
             try { EventPack.Review(plan,client,room with {CarFilter="|RC1"}); check(false,"Other class rejected"); }
             catch(IOException) { check(true,"Reject cars outside the advertised classes"); }
-            foreach (var missing in new[]{terrain,archive,mesh,circuit+".aiw"})
+            foreach (var outside in new[]{@"UIData\UI.OSC",@"UIData\Unrelated\UI.OSC",menu+"plugin.dll",model+"Other.scn",model+"intro.bik",circuit+"2.scn"})
+            {
+                var injected = new ModArchiveFile(outside,outside,1);
+                try { EventPack.Review(plan with {Files=[..plan.Files,injected]},client,room); check(false,"Out-of-scope archive entry refused"); }
+                catch(IOException) { check(true,"Reject unrelated UI, code, vehicle scenes and extra tracks"); }
+            }
+            foreach (var missing in new[]{terrain,archive,mesh,circuit+".aiw",menu+"UI.OSC",menu+"menu.mas",showroom,prop})
             {
                 try { EventPack.Review(plan with {Files=plan.Files.Where(f=>!f.TargetPath.Equals(missing,StringComparison.OrdinalIgnoreCase)).ToArray()},client,room);
                       check(false,"Incomplete event rejected"); }

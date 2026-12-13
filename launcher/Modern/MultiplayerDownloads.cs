@@ -9,7 +9,7 @@ using System.Windows;
 
 internal sealed partial class MultiplayerPage
 {
-    private readonly Tick share = Ui.Check("ShareEvent","Share this event’s cars and track with joining drivers");
+    private readonly Tick share = Ui.Check("ShareEvent","Share this event’s series, cars and track with joining drivers");
     private readonly TextButton download = Ui.Button("Download event content…","DownloadEvent");
     private CancellationTokenSource? packing, downloading;
     private EventTransfer? transfer;
@@ -64,7 +64,9 @@ internal sealed partial class MultiplayerPage
         var bytes = await Task.Run(() => EventPack.Measure(root,paths,mounts,token),token);
         token.ThrowIfCancellationRequested();
         var audience = online ? "Internet and LAN" : "LAN";
+        var menus = paths.Any(p=>p.StartsWith(@"UIData\",StringComparison.OrdinalIgnoreCase));
         if (!Confirm($"Share {paths.Length:N0} files ({bytes/1048576.0:N1} MB uncompressed) for {series}, {ad.Track} and {cars.Length} cars on the {audience}?\n\n" +
+            (menus ? "The ZIP includes this series’ custom menus.\n\n" : "") +
             $"Drivers can download the ZIP on TCP {ad.Port+1} while you host. " +
             (ad.Locked ? "The server password is required." : "Any driver who can see this event can request the ZIP.") +
             "\n\nOnly share content you have permission to redistribute.")) return null;
@@ -217,6 +219,8 @@ internal sealed partial class MultiplayerPage
             var question = room.Vulkan
                 ? $"Install {plan.Files.Count} files as an Open-rFactor mod?\n{EventPack.OpenPackage(root,plan)}\n\n{paths}\n\nYou can disable this ZIP in Mods."
                 : $"Install {preview.NewCount} new files into {root}?\n\n{paths}\n\nExisting files will be left alone. You can uninstall this package from Mods.";
+            if (plan.Files.Any(f=>f.TargetPath.StartsWith(@"UIData\",StringComparison.OrdinalIgnoreCase)))
+                question += "\n\nIncludes custom menus for this series. The base game menus stay unchanged.";
             if (!Confirm(question)) return;
             token.ThrowIfCancellationRequested();
             if (EventRoot != root || room.Vulkan != OpenSelected || InSession || openPages?.Busy == true || Installations.IsRunning(root) || GameSession.Pending(root))

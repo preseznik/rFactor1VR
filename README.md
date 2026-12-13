@@ -521,10 +521,10 @@ same player name for every round of a co-op championship.
    Direct IP and older listings without class details use the native car picker.
 
 Check any car warnings before starting. Some rFactor mods need their own series
-to find textures such as `undershadow.dds`. Install the full mod on both PCs and
-select its series instead of **All Tracks and Vehicles**. Event ZIPs include
-referenced engine and gearbox upgrades but do not install custom menus. The
-launcher cannot detect every version difference or inspect every archive.
+to find textures such as `undershadow.dds`. For the Subaru, the host should
+select **WRC SUBARU 1.2** instead of **All Tracks and Vehicles**. With sharing
+enabled, guests can use **Download event content** to get the series files,
+eligible cars and track together. Both PCs need the updated launcher.
 
 In multiplayer the Weather app shows the server clock and sky without letting
 drivers change them. Launcher listings use the host's event weather. Direct IP
@@ -553,11 +553,16 @@ the 64-bit team picker when joining a listed event. Stock 0.8.1 clients can stil
 join by IP with the right content. Their native picker may show other classes.
 Choosing one of those cars causes the host to refuse entry.
 
-**Share this event’s cars and track** starts off.
+**Share this event’s series, cars and track** starts off.
 On Host, enable sharing before opening a lobby or hosting directly. You can also
 enable **Offer the updated event for download** when changing a waiting event.
 The launcher asks before building a temporary ZIP for the selected series, layout
 and eligible cars. The current event stays available while a replacement is prepared.
+The ZIP can include the series’ custom menus, driver data, showroom, multiplayer
+vehicle scene, their referenced archives and matching showroom video textures.
+It also includes engine and gearbox files referenced by car upgrades.
+Both the host and guest see a notice when the ZIP includes custom menus.
+The stock menus stay untouched.
 Share only files you have permission to redistribute.
 The host must keep the launcher running. Downloads use TCP one above the game
 port (34398 by default). Lobby chat uses the same port. Password-protected
@@ -880,7 +885,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.28` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.29` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

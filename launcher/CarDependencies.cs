@@ -7,15 +7,17 @@ namespace RFactor1VR;
 internal static class CarDependencies
 {
     // rFactor can silently revert to All Tracks and Vehicles when the RFM's
-    // custom menu is absent. Event ZIPs intentionally never install UIData.
+    // custom menu is absent. A partial series can have the folder but no UI.OSC.
     internal static string? SeriesWarning(string game, ModInfo? series)
     {
         if (series == null || !series.Overrides.TryGetValue("OptionsDir",out var options) ||
             ModArchiveInstaller.CheckRelativePath(options.TrimEnd('\\','/'),out _) is not { Length: >0 } folder)
             return null;
-        var path = Path.Combine(game,folder);
-        return Directory.Exists(path) ? null :
-            $"Missing {folder}. Install the full {series.Name} mod on both PCs. The event ZIP does not include series menus.";
+        if (!File.Exists(Path.Combine(game,folder,"UI.OSC"))) return $"Missing {folder}\\UI.OSC.";
+        if (series.Overrides.ContainsKey("VehiclesDir") && SafeFiles.IsInside(series.VehiclesDir,game) &&
+            !File.Exists(Path.Combine(series.VehiclesDir,"Vview.scn")))
+            return $"Missing the {series.Name} showroom (Vview.scn).";
+        return null;
     }
 
     internal static IEnumerable<string> PhysicsFiles(string path, bool upgrades)
