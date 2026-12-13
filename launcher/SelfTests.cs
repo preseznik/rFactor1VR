@@ -48,6 +48,7 @@ internal static class SelfTests
             Application.ThreadException += (_, e) => { ++failures; Console.Error.WriteLine("FAIL (window): " + e.Exception); };
             FilterTests.Run(output, (condition, detail) => Check(condition, detail));
             OpenRFactorTests.Run(output, (condition, detail) => Check(condition, detail));
+            MultiplayerTests.Run(data, (condition, detail) => Check(condition, detail));
             LiveBindingsTests.Run(output, (condition, detail) => Check(condition, detail));
             DepthTests.Run(output, (condition, detail) => Check(condition, detail));
             NeuralTests.Run(output, (condition, detail) => Check(condition, detail));
@@ -383,7 +384,7 @@ internal static class SelfTests
             Check(start.SelectedItem is Option { Value: StartModes.Race }, "the Drive mode buttons update the existing startup choice");
             start.SelectedIndex = 0;
             Check(form.Controls.Find("Start-practice", true).Single() is RadioButton { Checked: true }, "restoring the startup choice selects the corresponding Drive mode button");
-            Check(form.Tabs.TabPages.Cast<TabPage>().Select(p => p.Text).SequenceEqual(["Drive", "Times", "Setups", "Replays", "Championships", "Mods", "Video", "VR", "Controls", "Apps", "Advanced", "Logs"]) &&
+            Check(form.Tabs.TabPages.Cast<TabPage>().Select(p => p.Text).SequenceEqual(["Drive", "Times", "Setups", "Replays", "Championships", "Multiplayer", "Mods", "Video", "VR", "Controls", "Apps", "Advanced", "Logs"]) &&
                   new[] { "Recentre in VR", "In-game seat and HUD panel", "Driving controls", "Steering and force feedback" }.All(t => form.SectionHeaders.Any(h => h.Title == t)),
                 "the Controls tab follows VR, with collapsible Recentre, Driving controls and Steering sections");
             Check(form.Controls.Find("RecenterShortcut", true).FirstOrDefault() is ShortcutBox { Text: "Ctrl+Delete" } && form.Controls.Find("RecenterKey", true).Length == 0,

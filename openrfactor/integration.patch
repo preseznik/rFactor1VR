@@ -35,7 +35,7 @@ index 0e3bd03..8deaf31 100644
  static int sc_setup(void) {
      char path[PATH_CAP];
 diff --git a/game/apps.c b/game/apps.c
-index 319f81e..15f58c4 100644
+index 319f81e..c1b5d16 100644
 --- a/game/apps.c
 +++ b/game/apps.c
 @@ -280,6 +280,17 @@ const char *apps_replay_path(void) {
@@ -56,7 +56,25 @@ index 319f81e..15f58c4 100644
  int apps_replay_pick(int index) {
      replay_files_refresh();
      if (index >= 0 && index < g_rp_count) g_rp_pick = index;
-@@ -8086,6 +8097,23 @@ int apps_test_series(const char *file) {
+@@ -3251,9 +3262,16 @@ int apps_ai_info(int nth, char *name, size_t ncap, char *team, size_t tcap, char
+     return 1;
+ }
+ 
++/* A network display name never becomes the profile used for files or settings. */
++static char rf_driver_name[NET_NAME_MAX + 1];
++void apps_rf_driver_name(const char *name) {
++    str_copy(rf_driver_name, sizeof(rf_driver_name), name);
++}
++
+ void apps_driver(char *name, size_t ncap, char *team, size_t tcap, char *cls, size_t ccap) {
+     const CatalogItem *car = g_cat ? content_selected_vehicle(g_cat) : 0;
+-    if (name && ncap) str_copy(name, ncap, g_player[0] ? g_player : "Player");
++    const char *driver = g_game_mode == GAME_MODE_MULTIPLAYER && rf_driver_name[0] ? rf_driver_name : g_player;
++    if (name && ncap) str_copy(name, ncap, driver[0] ? driver : "Player");
+     if (team && tcap) str_copy(team, tcap, car ? car->team : "");
+     if (cls && ccap) first_class(car ? car->classes : "", cls, ccap);
+ }
+@@ -8086,6 +8104,23 @@ int apps_test_series(const char *file) {
      return 1;
  }
  
@@ -986,7 +1004,7 @@ index 3e9b7dd..a90d2cf 100644
 -#define PROJECT_MODIFIED ""
 +#define PROJECT_MODIFIED "rFactor1VR OpenXR integration 13"
 diff --git a/game/race.c b/game/race.c
-index 62de50d..bd7e86e 100644
+index 62de50d..e291da3 100644
 --- a/game/race.c
 +++ b/game/race.c
 @@ -12,6 +12,8 @@
@@ -1019,7 +1037,31 @@ index 62de50d..bd7e86e 100644
  static int g_free;
  static float g_free_ang[3], g_free_spd[3], g_free_off[3], g_free_zoom = 1.0f, g_cam_move[3];
  static int g_headlights;
-@@ -3173,8 +3180,9 @@ static void attached_view(int cam, float eye[3], float target[3], float up[3]) {
+@@ -993,6 +1000,8 @@ void race_test_session_minutes(float minutes) {
+ /* A multiplayer client's weekend: the server's sessions (race_net_sessions), 0 none. */
+ static int g_ns_n, g_ns_kind[8], g_ns_laps[8];
+ static float g_ns_secs[8];
++static int rf_practice_only;
++void race_rf_track_day(void) { rf_practice_only = 1; }
+ 
+ static void build_sessions(const RaceWeekend *w) {
+     static const char *const gdb_names[6] = {"Practice1", "Practice2", "Practice3", "Practice4", "Qualify", "Warmup"};
+@@ -1009,6 +1018,14 @@ static void build_sessions(const RaceWeekend *w) {
+         }
+         return;
+     }
++    if (rf_practice_only) {
++        rf_practice_only = 0;
++        g_sessions[0].kind = SES_P1;
++        g_sessions[0].seconds = 0;
++        g_sessions[0].laps = 0;
++        g_session_count = 1;
++        return;
++    }
+     if (w->test_day) {
+         g_sessions[g_session_count].kind = SES_TEST;
+         g_sessions[g_session_count].seconds = 0;
+@@ -3173,8 +3190,9 @@ static void attached_view(int cam, float eye[3], float target[3], float up[3]) {
          rotate_by(dr, off0, off);
          add3(g_eyepoint, dp, eye0);
          /* The seat (sub_58E2B0, spec_commandes 8): (0, Up, Aft) in the car's axes. */
@@ -1031,7 +1073,7 @@ index 62de50d..bd7e86e 100644
          add3(eye0, off, local);
      } else if (cam == CAM_TV_COCKPIT) {
          float base[3];
-@@ -3328,6 +3336,19 @@ static void press_swingman(void) {
+@@ -3328,6 +3346,19 @@ static void press_swingman(void) {
      set_vehicle_view(CAM_SWINGMAN);
  }
  
@@ -1051,7 +1093,7 @@ index 62de50d..bd7e86e 100644
  /* Spectator Cameras: the track's TrackingCams with the view held still; the first press picks as the automatic
     choice would, each further press steps to the next TrackingCam in file order. */
  static void press_spectator(void) {
-@@ -4585,6 +4606,7 @@ void race_cinema_prof_line(char *out, size_t cap, int frames) {
+@@ -4585,6 +4616,7 @@ void race_cinema_prof_line(char *out, size_t cap, int frames) {
  }
  
  static int walkthrough(void) {
@@ -1059,7 +1101,7 @@ index 62de50d..bd7e86e 100644
      return race_session_is_race() && settings_value("Grid Walkthrough", 1.0f) != 0;
  }
  
-@@ -5339,8 +5361,12 @@ static void caution_cycle(const AiYellowInfo *yi, int oval) {
+@@ -5339,8 +5371,12 @@ static void caution_cycle(const AiYellowInfo *yi, int oval) {
     them itself; else 15 s of warnings counted over the session (2 s given back at each new warning), then the
     disqualification "Driving In Dark Without Headlights". The warnings need a binding of Headlights (the key's name is in
     the text); the disqualification comes without. The steward's state: g_dark_* (with g_headlights). */
@@ -1073,7 +1115,7 @@ index 62de50d..bd7e86e 100644
  }
  
  static void headlights_command(void) {
-@@ -5388,7 +5414,7 @@ static void dark_tick(float dt, float lat, float road_l, float road_r) {
+@@ -5388,7 +5424,7 @@ static void dark_tick(float dt, float lat, float road_l, float road_r) {
      float r = phys_feeler_reach() + 0.1f, c[3];
      g_auto_lights = 0;
      /* Laterally on the road of its waypoint, the reach of its feelers + 0.1 m included (spec_phares 4 point 4). */
@@ -1082,7 +1124,7 @@ index 62de50d..bd7e86e 100644
          lat < road_r + r && lat > -(road_l + r) && !player_at_place()) {
          /* A car without either headlight instance (HLIGHTDS, HLIGHTPS) shows its headlights by itself, no warning. */
          if (!spin_instance_center("HLIGHTDS", c) && !spin_instance_center("HLIGHTPS", c)) {
-@@ -8339,6 +8365,7 @@ static void water_car_wheels_add(int car, float dt) {
+@@ -8339,6 +8375,7 @@ static void water_car_wheels_add(int car, float dt) {
  /* Once per frame after the session clock: the weather's update (once a second) and the physics' copy, read by the
     player's and the AI cars' steps (spec 6.9). N: the session's vehicles, the player and the AI. Then the weather
     outside the physics (spec_meteo): sounds, storms, AI headlights, the effects around the camera of the last view. */
@@ -1090,7 +1132,7 @@ index 62de50d..bd7e86e 100644
  static void weather_step(float dt) {
      uint64_t t0 = prof_now();
      if (weather_frame(dt, g_clock, 1 + ai_count())) {
-@@ -8349,6 +8376,7 @@ static void weather_step(float dt) {
+@@ -8349,6 +8386,7 @@ static void weather_step(float dt) {
          surface_frame();
      }
      weather_push();
@@ -1098,7 +1140,7 @@ index 62de50d..bd7e86e 100644
      prof_add(PROF_WEATHER, prof_now() - t0);
      wfx_frame(dt, g_clock, ai_count());
  }
-@@ -11295,11 +11323,31 @@ static void looks_of(const RaceInput *in) {
+@@ -11295,11 +11333,31 @@ static void looks_of(const RaceInput *in) {
     cockpit, swingman) with a rear view, Rearview of the player file goes 0 <-> 1 in the cockpit without Virtual Rearview
     In Cockpit, else 0 -> 1 -> 2 -> 3 -> 0; the rear view on or off at once (written by race_commands_frame, its picture
     cleared once when it goes off). */
@@ -1132,7 +1174,7 @@ index 62de50d..bd7e86e 100644
      else v = (v + 1) % 4;
      g_rearview_set = v;
  }
-@@ -11325,7 +11373,8 @@ static void commands_save(void) {
+@@ -11325,7 +11383,8 @@ static void commands_save(void) {
          g_seat_unsaved = 0;
      }
      if (g_rearview_set >= 0) {
@@ -1142,7 +1184,7 @@ index 62de50d..bd7e86e 100644
          if (g_rearview_set == 0) g_mirror_clear = 1;
          g_rearview_set = -1;
      }
-@@ -11510,7 +11559,7 @@ void race_update(const RaceInput *in, float dt) {
+@@ -11510,7 +11569,7 @@ void race_update(const RaceInput *in, float dt) {
      }
      /* The five camera commands (spec_cameras 1); a held rear look blocks Driving Cameras. */
      g_rear_look = in->look_yaw > 3.0f;
@@ -1151,7 +1193,7 @@ index 62de50d..bd7e86e 100644
      if (in->onboard_cameras && !camera_director_armed()) press_onboard();
      if (in->swingman_camera && !camera_director_armed()) press_swingman();
      if (in->spectator_cameras && !camera_director_armed()) press_spectator();
-@@ -11887,7 +11936,7 @@ void race_pause_frame(void) {
+@@ -11887,7 +11946,7 @@ void race_pause_frame(void) {
  void race_paused_input(const RaceInput *in) {
      if (!g_active || !g_driving || g_rp_instant) return;
      g_rear_look = in->look_yaw > 3.0f;
@@ -1160,7 +1202,7 @@ index 62de50d..bd7e86e 100644
      if (in->onboard_cameras && !camera_director_armed()) press_onboard();
      if (in->swingman_camera && !camera_director_armed()) press_swingman();
      if (in->spectator_cameras && !camera_director_armed()) press_spectator();
-@@ -12050,8 +12099,11 @@ static int car_ai_head(int i) {
+@@ -12050,8 +12109,11 @@ static int car_ai_head(int i) {
      ReplayView v;
      AiDash d;
      if (rp_view(i, &v)) return v.headlights;
@@ -1174,7 +1216,7 @@ index 62de50d..bd7e86e 100644
  }
  
  static int car_ai_reverse(int i) {
-@@ -13615,10 +13667,18 @@ static void swing_ori(const LocalCam *c, float *pitch, float *head) {
+@@ -13615,10 +13677,18 @@ static void swing_ori(const LocalCam *c, float *pitch, float *head) {
      *head = g_swing_set ? g_swing_ori[1] : c ? c->ori[1] : 0;
  }
  
@@ -1195,7 +1237,7 @@ index 62de50d..bd7e86e 100644
  }
  
  static void swingman_step(float dt) {
-@@ -13992,8 +14052,9 @@ static int disp_mode_of(int cam) {
+@@ -13992,8 +14062,9 @@ static int disp_mode_of(int cam) {
     with Allow Rearview In Swingman; never an onboard or the track's cameras. */
  static int rear_view_on(int cam) {
      if (g_spectator || g_camera == CAM_TRACKSIDE) return 0;
@@ -1207,7 +1249,7 @@ index 62de50d..bd7e86e 100644
      return 0;
  }
  
-@@ -14028,8 +14089,9 @@ static void mirror_prepare(int cam) {
+@@ -14028,8 +14099,9 @@ static void mirror_prepare(int cam) {
          head_now(cam, dp, dr);
          add3(g_eyepoint, dp, eye);
          eye[0] += g_mir_adj[0];
@@ -1219,7 +1261,7 @@ index 62de50d..bd7e86e 100644
          add3(eye, g_vib_local, eye);
          if (rv_moving(&g_vc->mirror, eye, bits, local, back, up, &v) == 2) vfov = v * 57.2957795f;
      }
-@@ -14058,7 +14120,7 @@ static void mirror_exec(void) {
+@@ -14058,7 +14130,7 @@ static void mirror_exec(void) {
      /* the "perf" lines' zone of the rear view (gfx_gpu_zone; its sky the sky's) */
      int zone = gfx_gpu_zone(GFX_ZONE_MIRROR);
      glview_target_bind(t, 1);
@@ -1228,7 +1270,16 @@ index 62de50d..bd7e86e 100644
      g_x_eye = g_dp.mirror_eye;
      g_x_target = g_dp.mirror_target;
      track_set_camera_up(g_dp.mirror_up);
-@@ -14427,9 +14489,9 @@ void race_draw_prepare(float x, float y, float w, float h, int monitor) {
+@@ -14079,7 +14151,7 @@ static void mirror_exec(void) {
+         mi.hfov = g_dp.mirror_lens[0];
+         mi.vfov = g_dp.mirror_lens[1];
+         mi.flip = 1;
+-        rainfx_mirror_draw(&mi);
++        if (!rf_weather.dry) rainfx_mirror_draw(&mi);
+     }
+     glview_target_bind(0, 0);
+     gfx_gpu_zone(zone);
+@@ -14427,9 +14499,9 @@ void race_draw_prepare(float x, float y, float w, float h, int monitor) {
             keeps the switches of the rear view drawn just before it; the virtual mirrors over the picture: the vehicle's
             cameras, nosecam and TV cockpit, the swingman with Allow Rearview In Swingman, the cockpit with Virtual Rearview
             In Cockpit, Rearview set, not looking back, the rear view there. */
@@ -1240,7 +1291,7 @@ index 62de50d..bd7e86e 100644
          g_dp.disp_mode = disp_mode_of(cam);
          g_dp.watch_ai = g_follow_ai;
          /* The car WORLDREF follows (spec_scene_reflets 5.4), from the display modes' changes. */
-@@ -14438,7 +14500,7 @@ void race_draw_prepare(float x, float y, float w, float h, int monitor) {
+@@ -14438,7 +14510,7 @@ void race_draw_prepare(float x, float y, float w, float h, int monitor) {
             for a car whose front wheels are not drawn there. */
          spin_set_susp_frame(rp_on(), vehicle && cam == CAM_COCKPIT);
          g_dp.look_rear = vehicle && g_rear_look && g_dp.mirror;
@@ -1249,7 +1300,7 @@ index 62de50d..bd7e86e 100644
      }
      g_dp.attached = g_dp.cockpit_view = g_dp.have_up = 0;
      {
-@@ -14616,7 +14678,8 @@ static int main_views(MainView mv[3]) {
+@@ -14616,7 +14688,8 @@ static int main_views(MainView mv[3]) {
  static void view_draw(float x, float y, float w, float h, const float eye[3], const float target[3], const float *up) {
      /* the "perf" lines' zone of the main view (gfx_gpu_zone; its sky the sky's) */
      int zone = gfx_gpu_zone(GFX_ZONE_VIEW);
@@ -1259,7 +1310,16 @@ index 62de50d..bd7e86e 100644
      track_set_view_range(g_dp.range[0], g_dp.range[1]);
      if (g_dp.cockpit_view) spin_set_view(SPIN_VIEW_COCKPIT);
      if (up) track_set_camera_up(up);
-@@ -14807,12 +14870,30 @@ void race_draw_execute(void) {
+@@ -14779,7 +14852,7 @@ static int lens_drops(void) {
+         memcpy(in.car_rot, g_dp.player_rot, sizeof(in.car_rot));
+     }
+     in.have_car = spin_body_car_box(body, in.car_lo, in.car_hi);
+-    return rainfx_lens_draw(&in);
++    return !rf_weather.dry && rainfx_lens_draw(&in);
+ }
+ 
+ void race_draw_execute(void) {
+@@ -14807,12 +14880,30 @@ void race_draw_execute(void) {
      /* The world's part of the frame (~Tone Mapping: its picture of floating point, glview_world): the views, the
         effects over them and their copies; the debug overlay and the HUD are the interface's. */
      glview_world(1, g_dp.x, g_dp.y, g_dp.w, g_dp.h);
@@ -1293,7 +1353,7 @@ index 62de50d..bd7e86e 100644
          /* The beams in the air over it first (~Beam In Air, lights.c), each picture with its own camera: the copies hold
             them. */
          float air_rect[3 * 4];
-@@ -14820,7 +14901,7 @@ void race_draw_execute(void) {
+@@ -14820,7 +14911,7 @@ void race_draw_execute(void) {
          lights_air_draw(views, air_rect);
          track_scene_copy(g_dp.x, g_dp.y, g_dp.w, g_dp.h, 0);
          /* the drops on the lens (~Rain Lens Drops) where they are drawn, else the drops on the screen */
@@ -1302,7 +1362,7 @@ index 62de50d..bd7e86e 100644
      } else {
          /* The monitor's view (a session watched, the replays) is a main view too: its copies for its next frame's
             reflections (until 28 November 2026 it took none, and the wet ground of the monitor mirrored the horizon's
-@@ -14855,6 +14936,15 @@ void race_virtual_mirrors(void) {
+@@ -14855,6 +14946,15 @@ void race_virtual_mirrors(void) {
      RvQuad frame[3], pic[3];
      unsigned tex = cockpit_mirror_tex();
      int n, i;
@@ -1318,7 +1378,7 @@ index 62de50d..bd7e86e 100644
      if (!g_dp.vmirror || !tex) return;
      /* the rear view is the world's (~Tone Mapping: drawn with it, through the same curve) */
      glview_world(1, (float)z->x, (float)z->y, (float)z->w, (float)z->h);
-@@ -14867,6 +14957,7 @@ void race_virtual_mirrors(void) {
+@@ -14867,6 +14967,7 @@ void race_virtual_mirrors(void) {
      glview_flush();
      gfx_blend(1);
      glview_world(0, 0, 0, 0, 0);
@@ -1326,7 +1386,7 @@ index 62de50d..bd7e86e 100644
  }
  
  float race_speed_kph(void) {
-@@ -16957,6 +17048,53 @@ static void camera_change(void) {
+@@ -16957,6 +17058,53 @@ static void camera_change(void) {
     swingman only: Up / Down the pitch offset -0.5 / +0.5 rad/s within PitchLimits ([-b, -a] degrees; [-2.95, -0.01] rad
     without the key), Left / Right the heading +2 / -2 rad/s, Zoom In / Out the radius -6 / +6 m/s within RadiusLimits;
     the smoothed angles move by as much (no lag); Reset: the offset (-0.2, 0), the radius kept. */
@@ -1380,7 +1440,7 @@ index 62de50d..bd7e86e 100644
  static void swingman_adjust(const unsigned char *on, float dt) {
      const LocalCam *c = local_cam("SWINGMAN");
      float lo = -2.95f, hi = -0.01f, dp = 0, dh = 0;
-@@ -16969,6 +17107,12 @@ static void swingman_adjust(const unsigned char *on, float dt) {
+@@ -16969,6 +17117,12 @@ static void swingman_adjust(const unsigned char *on, float dt) {
          hi = sim_fmaxf(-1.5707964f, sim_fminf(1.5707964f, -c->pitch_limits[0] * 3.14159265f / 180.0f));
          lo = sim_fminf(hi, sim_fmaxf(-3.11f, -c->pitch_limits[1] * 3.14159265f / 180.0f));
      }
@@ -1393,7 +1453,7 @@ index 62de50d..bd7e86e 100644
      if (on[CTL_SWINGMAN_UP]) dp -= 0.5f * dt;
      if (on[CTL_SWINGMAN_DOWN]) dp += 0.5f * dt;
      if (on[CTL_SWINGMAN_LEFT]) dh += 2.0f * dt;
-@@ -16984,7 +17128,7 @@ static void swingman_adjust(const unsigned char *on, float dt) {
+@@ -16984,7 +17138,7 @@ static void swingman_adjust(const unsigned char *on, float dt) {
      }
      if (on[CTL_SWINGMAN_ZOOM_IN]) g_swing_r -= 6.0f * dt;
      if (on[CTL_SWINGMAN_ZOOM_OUT]) g_swing_r += 6.0f * dt;
@@ -1441,7 +1501,7 @@ index 6f755d4..c63138a 100644
          load_into(path, 0, 0);
          g_parsing_ctrl = 0;
 diff --git a/game/shaders.c b/game/shaders.c
-index 2325c5c..b89cea8 100644
+index 2325c5c..3f8d222 100644
 --- a/game/shaders.c
 +++ b/game/shaders.c
 @@ -1437,6 +1437,8 @@ static int lower_level(const GmtMaterial *m, int level) {
@@ -1473,21 +1533,24 @@ index 2325c5c..b89cea8 100644
  void shader_light_block(const RMat *r, const RFrame *f, int bright, float amb[4], float dif[4], float spc[4]) {
      float I = omni_sun_intensity();
      float ka = (r->mflags & 0x200000u) ? I : 1.0f, ke = (r->mflags & 0x40000000u) ? I : 1.0f;
-@@ -1954,10 +1962,11 @@ void shader_light_block(const RMat *r, const RFrame *f, int bright, float amb[4]
+@@ -1953,11 +1961,14 @@ void shader_light_block(const RMat *r, const RFrame *f, int bright, float amb[4]
+         for (j = 0; j < 3; j++) e = r->emi[j] * ke > e ? r->emi[j] * ke : e;
          for (j = 0; j < 3; j++) lit[j] = s * (e > 0.02f ? r->emi[j] * ke / e : k_lit_colour[j]);
      }
++    float night = .01f * rf_mat[RM_NIGHT] * rf_darkness();
      for (j = 0; j < 3; j++) {
 -        float a = f->ambient[j] * (r->amb[j] * ka) * I + r->emi[j] * ke;
-+        float a = f->ambient[j] * (r->amb[j] * ka) * I * (1.f+.012f*rf_mat[RM_NIGHT]*rf_darkness())
++        /* Keep a little fill on nights where the track supplies almost no ambient light. */
++        float a = (f->ambient[j] * (1.f + 1.2f * night) + .065f * night) * (r->amb[j] * ka) * I
 +            + r->emi[j] * ke * (1.f+(rf_mat[RM_ON]?.015f*rf_mat[RM_EMISSIVE]:0.f));
          if (a < lit[j]) a = lit[j];
          amb[j] = unlit ? 1.0f : a > 1.0f ? 1.0f : a;
 -        dif[j] = unlit ? 0.0f : f->sun_color[j] * (r->dif[j] * kd) * I * I;
-+        dif[j] = unlit ? 0.0f : f->sun_color[j] * (r->dif[j] * kd) * I * I * (1.f+(rf_mat[RM_ON]?.004f*rf_mat[RM_SUN]:0.f));
++        dif[j] = unlit ? 0.0f : f->sun_color[j] * (r->dif[j] * kd) * I * I * (rf_mat[RM_ON] ? .48f + .008f * rf_mat[RM_SUN] : 1.f);
          spc[j] = unlit ? 0.0f : f->sun_color[j] * (r->spc[j] * ks) * I;
      }
      amb[3] = r->amb[3];
-@@ -2323,6 +2332,11 @@ int shader_effect_ready(void) {
+@@ -2323,6 +2334,11 @@ int shader_effect_ready(void) {
          m->src = 5;
          m->dst = 6;
          m->blend = 1;
@@ -1499,7 +1562,7 @@ index 2325c5c..b89cea8 100644
          m->kz = 1.0f;
          for (i = 0; i < RS_COUNT; i++) m->stage[i] = -1;
          m->stage[RS_T0] = 0;
-@@ -2444,7 +2458,15 @@ size_t shader_proj_light_text(char *out, size_t cap) {
+@@ -2444,7 +2460,15 @@ size_t shader_proj_light_text(char *out, size_t cap) {
  }
  
  void shader_proj_ready(const RMat *r) {
@@ -1517,7 +1580,7 @@ index 2325c5c..b89cea8 100644
  
  void shader_proj_frame(const float proj[16]) {
 diff --git a/game/sky.c b/game/sky.c
-index b36c1fe..3e21e39 100644
+index b36c1fe..caa7a51 100644
 --- a/game/sky.c
 +++ b/game/sky.c
 @@ -1,5 +1,6 @@
@@ -1535,6 +1598,24 @@ index b36c1fe..3e21e39 100644
  #include "settings.h"
  #include "shaders.h"
  #include "lights.h"
+@@ -1522,7 +1524,7 @@ int sky_cloud_shadow(float world_to_map[16], unsigned *tex) {
+ void sky_drops_draw(float x, float y, float w, float h, float speed, int cockpit) {
+     GfxSkyParams sp;
+     int sw, sh;
+-    float rain = weather_rain() * g_s_open, dt = (float)(fx_clock() - g_dr.clock);
++    float rain = rf_visual_rain() * g_s_open, dt = (float)(fx_clock() - g_dr.clock);
+     unsigned copy;
+     uint64_t t0;
+     if (!port_on(PORT_SCREEN_RAINDROPS) || g_dr.ok < 0) return;
+@@ -1532,7 +1534,7 @@ void sky_drops_draw(float x, float y, float w, float h, float speed, int cockpit
+     /* The screen's wetness: toward the rain's share in about 4 s when it rains, drying in about 25 s; none outside the
+        cockpit views (the drops sit on the windscreen or the visor). Under a roof (~Rain Shelter: the eye's open sky,
+        g_s_open) no rain comes: the drops there run off as they dry. */
+-    if (!cockpit) {
++    if (!cockpit || rf_weather.dry) {
+         g_dr.wet = 0;
+         return;
+     }
 @@ -1597,7 +1599,10 @@ void sky_fx_prof_line(char *out, size_t cap) {
  /* ---- per session, per frame ---- */
  
@@ -1547,11 +1628,20 @@ index b36c1fe..3e21e39 100644
  }
  
  /* The sky's sequence from the session's weather seed (never the simulation's): the same seed, the same sky. */
-@@ -2013,7 +2018,19 @@ static float clouds_vz(void) {
+@@ -2013,7 +2018,28 @@ static float clouds_vz(void) {
  #define DECK_H 750.0
  #define Z0_GROUND 0.1
  
-+/* The native sky and the SCN cloud dome share this visual condition. The session weather never reads it. */
++/* Rendering and ambient sound only. The simulation always reads the session weather. */
++float rf_visual_rain(void) {
++    return rf_weather.dry ? 0.f : weather_rain();
++}
++
++float rf_visual_wet(void) {
++    if (rf_mat[RM_ON] && rf_mat[RM_WET]) return .01f * rf_mat[RM_WET];
++    return rf_weather.dry ? 0.f : weather_wet_on();
++}
++
 +float rf_visual_clouds(float original) {
 +    switch (rf_weather.mode) {
 +    case 1: return 0.f;
@@ -1567,7 +1657,7 @@ index b36c1fe..3e21e39 100644
      /* The sky thickens and darkens before the rain comes: the conditions of the next ten minutes of weather time (the
         Variable weather's steps) when they are worse. */
      float c = fmaxf(weather_cond_now(), weather_cond_ahead(600.0f) - 0.03f), cov, kind, dark, k, sc = weather_scale();
-@@ -2024,6 +2041,7 @@ void sky_tick(float dt, double session_t) {
+@@ -2024,6 +2050,7 @@ void sky_tick(float dt, double session_t) {
      g_s.clock += dt;
      g_s.session_t = session_t;
      memset(&r, 0, sizeof(r));
@@ -1575,7 +1665,7 @@ index b36c1fe..3e21e39 100644
      if (g_s.variety) {
          /* The regime of the conditions, its coverage drifting slowly over the session (less toward a full cover). */
          regime_at(c, &r);
-@@ -2039,9 +2057,16 @@ void sky_tick(float dt, double session_t) {
+@@ -2039,9 +2066,16 @@ void sky_tick(float dt, double session_t) {
          clouds_of(c, &cov, &kind, &dark);
          session_sky((float)weather_time(), &cov, &kind);
      }
@@ -1592,7 +1682,16 @@ index b36c1fe..3e21e39 100644
      if (!g_s.smooth_set) {
          g_s.cov = cov;
          g_s.kind = kind;
-@@ -2685,6 +2710,7 @@ void sky_params(const float eye[3], float ground_y, const float fog[4], const fl
+@@ -2064,7 +2098,7 @@ void sky_tick(float dt, double session_t) {
+         g_s.cur.kind = g_s.kind;
+         g_s.cur.dark = g_s.dark;
+     }
+-    g_s.rain = weather_rain();
++    g_s.rain = rf_visual_rain();
+     /* The coverage's thresholds follow the kind of cloud and the anvil (their profile changes the columns' values),
+        continuously. */
+     thr_update();
+@@ -2685,6 +2719,7 @@ void sky_params(const float eye[3], float ground_y, const float fog[4], const fl
      } else {
          out->v[18][2] = out->v[18][3] = 0.0f;
      }
@@ -1600,7 +1699,22 @@ index b36c1fe..3e21e39 100644
      g_s.haze_row = out->v[18][1];
      layer_rows(out);
      map_row(out);
-@@ -4491,8 +4517,10 @@ void sky_post_frame(int views, const float *rect, int inside) {
+@@ -3019,12 +3054,12 @@ static unsigned rain_mesh(void) {
+ void sky_rain_draw(const float eye[3], const float view[16], const float ambient[3], const float sun[3], const float fog[4], const float fog_color[3],
+                    int main_view) {
+     static const float k_r[4] = {2.0f, 4.5f, 10.0f, 22.0f};
+-    float rain = weather_rain(), A[3], e1[3], e2[3], vr[3], fall, speed, len;
++    float rain = rf_visual_rain(), A[3], e1[3], e2[3], vr[3], fall, speed, len;
+     LightsLamp lamps[GFX_LAMPS];
+     GfxLayout l;
+     uint64_t t0;
+     int k, j, nl;
+-    if (!port_on(PORT_RAIN_STREAKS) || g_rn.ok < 0) return;
++    if (rf_weather.dry || !port_on(PORT_RAIN_STREAKS) || g_rn.ok < 0) return;
+     if (main_view) {
+         /* The camera's velocity and turn from its places and axes on the scene's clock (fx_clock: a replay's time),
+            smoothed over 0.047 s (0.3 of the way a frame at 60 frames a second, whatever the rate or the replay's speed);
+@@ -4491,8 +4526,10 @@ void sky_post_frame(int views, const float *rect, int inside) {
      int k, i, j;
      uint64_t now;
      post_ask();
@@ -1613,7 +1727,7 @@ index b36c1fe..3e21e39 100644
      memset(&p, 0, sizeof(p));
      /* the pictures, the centre (the last drawn) first */
      for (k = 0; k < views; k++) {
-@@ -4513,6 +4541,15 @@ void sky_post_frame(int views, const float *rect, int inside) {
+@@ -4513,6 +4550,15 @@ void sky_post_frame(int views, const float *rect, int inside) {
              }
      }
      p.views = views;
@@ -1629,7 +1743,7 @@ index b36c1fe..3e21e39 100644
      p.haze = g_post.haze;
      p.shafts = g_post.shafts;
      p.flare = g_post.flare;
-@@ -4556,7 +4593,7 @@ void sky_post_frame(int views, const float *rect, int inside) {
+@@ -4556,7 +4602,7 @@ void sky_post_frame(int views, const float *rect, int inside) {
      /* the lens: the sun in the centre picture, its light into the lens through the clouds (the camera's march) and the
         hood, the lens's glare about it and its ghosts (lens_ghosts, lens_glare); the sun's place for ~Grade Sun too (the
         share of its disc seen: vk_post.c's measure) and ~Bloom (its disc's light) */
@@ -1638,12 +1752,12 @@ index b36c1fe..3e21e39 100644
          float e[3], el, out = 1.0f, hood;
          if (g_post.flare && !g_post.ghosts) {
              lens_ghosts();
-@@ -4637,6 +4674,10 @@ void sky_post_frame(int views, const float *rect, int inside) {
+@@ -4637,6 +4683,10 @@ void sky_post_frame(int views, const float *rect, int inside) {
          CloudShape cs;
          cloud_shape(&cs);
          grade_inputs(&p.gin, h, lux, cs.cov, g_s.rain, share, inside);
 +        if (rf_active) {
-+            float wet = fmaxf(weather_wet_on(), rf_mat[RM_ON] ? rf_mat[RM_WET]*.01f : 0.f);
++            float wet = rf_visual_wet();
 +            rf_filter_conditions(cs.cov, share, -p.sun_eye[2], wet, race_headlights_shown());
 +        }
      }
@@ -1701,7 +1815,7 @@ index c9729d9..5bab091 100644
      r = steering_rotation();
      return r > 0 ? steering_wheel_rotation() / r : 1.0f;
 diff --git a/game/track.c b/game/track.c
-index 2bbf74c..33ea865 100644
+index 2bbf74c..95a665f 100644
 --- a/game/track.c
 +++ b/game/track.c
 @@ -10,6 +10,8 @@
@@ -1784,6 +1898,15 @@ index 2bbf74c..33ea865 100644
          for (k = 0; k < 3; k++) {
              rf.sun_dir[k] = l > 1e-6f ? -g_scene.light_dir[k] / l : 0.0f;
              rf.ambient[k] = g_scene.ambient[k];
+@@ -13125,7 +13133,7 @@ void track_draw(float x, float y, float w, float h, const float eye[3], const fl
+                     dv.view = g_view_mv;
+                     dv.fog = fog4;
+                     dv.fog_color = g_fog_color;
+-                    rainfx_drips_draw(&dv);
++                    if (!rf_weather.dry) rainfx_drips_draw(&dv);
+                 }
+             }
+             gfx_basic_arrays_on(GFX_ARR_POS | GFX_ARR_NRM | GFX_ARR_UV);
 @@ -13420,6 +13428,7 @@ int track_shadow_maps(float w, float h, const float eye[3], const float target[3
     (gfx_sun_shadow_set). */
  static struct {
@@ -1817,6 +1940,15 @@ index 2bbf74c..33ea865 100644
          }
          g_sun.made = side;
          g_sun.mside = mside;
+@@ -14018,7 +14033,7 @@ int track_car_cover_seen(const float c[3], float radius) {
+ int track_car_cover_on(void) {
+     if (!g_loaded || g_cover.made[0] < 0 || port_value(PORT_RAIN_CAR_SHELTER) <= 0.0f) return 0;
+     if (!port_on(PORT_WET_TRACK_LOOK) && !port_on(PORT_RAIN_STREAKS) && !port_on(PORT_RAIN_SPLASH_VEIL)) return 0;
+-    return weather_wet_on() > 0.01f || weather_rain() > 0.0f;
++    return !rf_weather.dry && (weather_wet_on() > 0.01f || weather_rain() > 0.0f);
+ }
+ 
+ void track_car_cover(const float eye[3], TrackExtra cars, void *ctx) {
 @@ -14148,6 +14163,26 @@ static struct {
      unsigned copies;
  } g_hist;
@@ -1844,7 +1976,14 @@ index 2bbf74c..33ea865 100644
  /* A 4 x 4 matrix inverted (column-major); 0 when it has none. */
  static int mat4_invert(const float m[16], float out[16]) {
      float a[16], d;
-@@ -14206,7 +14241,7 @@ static void sun_view_params(const float view[16]) {
+@@ -14202,11 +14237,13 @@ static void sun_view_params(const float view[16]) {
+     GfxSunShadow s;
+     float inv[16], cloud[16];
+     unsigned cloud_tex = 0;
+-    int k, j, have_cloud = sky_cloud_shadow(cloud, &cloud_tex), wet = port_on(PORT_WET_TRACK_LOOK);
++    int road_wet = rf_mat[RM_ON] ? rf_mat[RM_WET] : 0;
++    int session_wet = !rf_weather.dry && port_on(PORT_WET_TRACK_LOOK);
++    int k, j, have_cloud = sky_cloud_shadow(cloud, &cloud_tex), wet = session_wet || road_wet;
      memcpy(g_hist.view, view, sizeof(g_hist.view));
      glview_projection(g_hist.proj);
      g_hist.have = 1;
@@ -1853,7 +1992,7 @@ index 2bbf74c..33ea865 100644
          gfx_sun_shadow_set(0);
          return;
      }
-@@ -14247,7 +14282,7 @@ static void sun_view_params(const float view[16]) {
+@@ -14247,7 +14284,7 @@ static void sun_view_params(const float view[16]) {
      }
      if (have_cloud) {
          mat4_mul(cloud, inv, s.cloud);
@@ -1862,23 +2001,31 @@ index 2bbf74c..33ea865 100644
          s.cloud_tex = cloud_tex;
          /* ~True Cloud Shadows: the sun's disc on the clouds' map (sky.h sky_cloud_shadow_penumbra) */
          s.cl[3] = sky_cloud_shadow_penumbra();
-@@ -14262,7 +14297,7 @@ static void sun_view_params(const float view[16]) {
+@@ -14262,29 +14299,46 @@ static void sun_view_params(const float view[16]) {
          /* The wet look (~Wet Track Look): the dry line's wetness and the rain; its drops' rings on the scene's time
             (sky.h sky_scene_clock: a replay's own, so that they stand still at its pause as the splashes do; until 27
             November 2026 the frames' time, on which the rings went on in a paused replay). */
 -        s.wet[0] = weather_wet_on();
-+        s.wet[0] = fmaxf(weather_wet_on(), rf_mat[RM_ON] ? rf_mat[RM_WET]*.01f : 0.f);
-         s.wet[1] = weather_rain();
+-        s.wet[1] = weather_rain();
++        s.wet[0] = session_wet ? weather_wet_on() : 0.f;
++        s.wet[1] = session_wet ? rf_visual_rain() : 0.f;
          s.wet[2] = (float)fmod(sky_scene_clock(), 1000.0);
-         s.wet[3] = s.wet[0] > 0.01f || s.wet[1] > 0.0f || (port_on(PORT_PUDDLES) && water_any()) || water_surface_any() ? 1.0f : 0.0f;
-@@ -14272,19 +14307,32 @@ static void sun_view_params(const float view[16]) {
+-        s.wet[3] = s.wet[0] > 0.01f || s.wet[1] > 0.0f || (port_on(PORT_PUDDLES) && water_any()) || water_surface_any() ? 1.0f : 0.0f;
++        /* 0 disables wet shading, 1 follows the simulation, 1..2 overrides paved surfaces only. */
++        if (session_wet && (s.wet[0] > .01f || s.wet[1] > 0.f ||
++            (port_on(PORT_PUDDLES) && water_any()) || water_surface_any())) s.wet[3] = 1.f;
++        if (road_wet) s.wet[3] = 1.f + .01f * road_wet;
+     }
+     for (k = 0; k < 3; k++) {
+         s.cam[k] = inv[12 + k];
          s.sunc[k] = g_scene.light_color[k];
      }
      if (!mat4_invert(g_hist.proj, s.iproj)) memset(s.iproj, 0, sizeof(s.iproj));
 -    if (wet && s.wet[3] > 0.5f) {
 +    if ((wet && s.wet[3] > 0.5f) || material_reflections()) {
          int sw, sh;
-+        s.material_reflections=rf_mat[RM_ON];
++        /* Leave the engine's wet-road reflections intact with both overrides at zero. */
++        s.material_reflections=material_reflections();
 +        s.scene_percent=rf_mat[RM_REFLECT];
 +        s.sky_percent=rf_sky_reflections;
 +        if (rf_mat[RM_ON] && rf_mat[RM_REFLECT]>0 && rear_reflection.tex && rear_reflection.frame==gfx_frame_number()) {
@@ -1911,15 +2058,47 @@ index 2bbf74c..33ea865 100644
              s.hist_color = g_hist.color;
              s.hist_depth = g_hist.depth;
          }
-@@ -14368,6 +14416,7 @@ unsigned track_scene_copy(float x, float y, float w, float h, int want_copy) {
-              (weather_wet_on() > 0.01f || weather_rain() > 0.0f || (port_on(PORT_PUDDLES) && water_any()));
+@@ -14334,10 +14388,11 @@ static void sun_view_params(const float view[16]) {
+         float pd[4];
+         sky_puddle_params(pd);
+         if (pd[0] > 0.0f || (port_on(PORT_RAIN_SHELTER) && water_roofs() > 0) || (wet && water_surface_present())) water_gpu_params(&s);
+-        if (!s.water_tex[0] || !s.water_tex[1]) {
++        if (!session_wet || !s.water_tex[0] || !s.water_tex[1]) {
+             s.puddle[0] = 0.0f;
+             s.dry[0] = 0.0f;
+-        } else {
++        }
++        if (s.water_tex[0] && s.water_tex[1]) {
+             /* the codes' base, and the ponds' levels' unit (~Puddles: the water over a surface no higher than its level) */
+             s.wroof[1] = water_roof_base();
+             s.wroof[3] = WATER_LEVEL_STEP;
+@@ -14363,9 +14418,13 @@ static void sun_view_params(const float view[16]) {
+     gfx_sun_shadow_set(&s);
+ }
+ 
++static int wet_reflections(void) {
++    return port_on(PORT_WET_REFLECTIONS) && port_on(PORT_WET_TRACK_LOOK) &&
++           (rf_visual_wet() > .01f || rf_visual_rain() > 0.f || (!rf_weather.dry && port_on(PORT_PUDDLES) && water_any()));
++}
++
+ unsigned track_scene_copy(float x, float y, float w, float h, int want_copy) {
+-    int on = port_on(PORT_WET_REFLECTIONS) && port_on(PORT_WET_TRACK_LOOK) && g_hist.have &&
+-             (weather_wet_on() > 0.01f || weather_rain() > 0.0f || (port_on(PORT_PUDDLES) && water_any()));
++    int on = g_hist.have && (wet_reflections() || material_reflections());
      unsigned color, depth = 0;
      uint64_t t0;
-+    on |= g_hist.have && material_reflections();
      g_hist.have = 0;
-     if (!on && !want_copy) return 0;
+@@ -14435,8 +14494,7 @@ int track_wet_view(const float eye[3], const float target[3], const float *up, f
+     int tw, th, zone;
+     uint64_t t0;
+     g_wv.on = 0;
+-    if (!g_loaded || !port_on(PORT_WET_MIRROR_VIEW) || !port_on(PORT_WET_REFLECTIONS) || !port_on(PORT_WET_TRACK_LOOK)) return 0;
+-    if (!(weather_wet_on() > 0.01f || weather_rain() > 0.0f || (port_on(PORT_PUDDLES) && water_any()))) return 0;
++    if (!g_loaded || !port_on(PORT_WET_MIRROR_VIEW) || !wet_reflections()) return 0;
+     plane = wet_view_plane(eye, target, fallback);
+     if (eye[1] - plane < 0.05f || w < 32.0f || h < 32.0f) return 0;
      t0 = prof_now();
-@@ -14951,7 +15000,8 @@ static int sky_hidden(const Batch *b) {
+@@ -14951,7 +15009,8 @@ static int sky_hidden(const Batch *b) {
  
  /* At each update of the time of day: J's grey and the smoothed clouds, for the drawing. */
  static void sky_publish(void) {
@@ -1929,7 +2108,7 @@ index 2bbf74c..33ea865 100644
      float h, J;
      if (H < 0) H += 86400.0;
      h = (float)H;
-@@ -14962,7 +15012,7 @@ static void sky_publish(void) {
+@@ -14962,7 +15021,7 @@ static void sky_publish(void) {
      else if (h < 72000.0f) J = (72000.0f - h) * 0.00013888889f;
      else J = 0.0f;
      g_sky_grey_pub = (int)lrintf(J * 255.0f);
@@ -1938,7 +2117,27 @@ index 2bbf74c..33ea865 100644
      g_sky_pub++;
  }
  
-@@ -15850,7 +15900,13 @@ void track_set_time(float hours, int yday) {
+@@ -15619,8 +15678,8 @@ static void tod_load(void) {
+ 
+ /* ---- the weather's fog and cloud layers (spec_meteo 3.2 to 3.4), at every frame of a session ---- */
+ static void fog_weather(void) {
+-    float wbar = 0.5f * (weather_wet_on() + weather_wet_off()), n = weather_clouds_smooth();
+-    float x = 0.45f * wbar + 0.475f * weather_rain() + 0.075f * n, tau;
++    float wbar = rf_weather.dry ? 0.f : 0.5f * (weather_wet_on() + weather_wet_off()), n = rf_visual_clouds(weather_clouds_smooth());
++    float x = 0.45f * wbar + 0.475f * rf_visual_rain() + 0.075f * n, tau;
+     const float *a, *b;
+     int k;
+     x = x < 0 ? 0 : x > 1.0f ? 1.0f : x;
+@@ -15649,7 +15708,7 @@ static void fog_weather(void) {
+                empirical law, read at the contrast of 0.055 an observer loses a dark object at), its extinction
+                -ln 0.055 / V = 0.25 R^0.63 per km. The drawn fog is linear: an object keeps 5.5 % of its contrast at
+                94.5 % of the way to the far plane, so that the plane at V shows what an observer sees in such a rain. */
+-            float r = water_rain_mmh(weather_rain());
++            float r = water_rain_mmh(rf_visual_rain());
+             float v = r > 0.01f ? 11600.0f * powf(r, -0.63f) : 1.0e9f;
+             float far = v > g_fog_out ? v : g_fog_out;
+             if (g_wfog.dry[1] > 0 && far > g_wfog.dry[1]) far = g_wfog.dry[1];
+@@ -15850,7 +15909,13 @@ void track_set_time(float hours, int yday) {
      TodOut o;
      if (!g_loaded) return;
      tod_compute(hours, yday, &o);
@@ -2493,7 +2692,7 @@ index 2c28f2b..6fa1cd6 100644
      uint64_t t0 = SDL_GetTicksNS();
      device_part_drop();
 diff --git a/platforms/pc/src/vulkan/vk_frame.c b/platforms/pc/src/vulkan/vk_frame.c
-index f877d0b..a509652 100644
+index f877d0b..adc5d45 100644
 --- a/platforms/pc/src/vulkan/vk_frame.c
 +++ b/platforms/pc/src/vulkan/vk_frame.c
 @@ -25,6 +25,7 @@
@@ -2787,7 +2986,7 @@ index f877d0b..a509652 100644
      if (done) W.passes++;
      else if (!W.failed++) pc_log("vulkan: the tone curve's pass could not be recorded: the world's picture is not shown (frame %u)", F.frame);
      W.page = 0;
-@@ -3026,12 +3124,28 @@ static void vkg_prog_frame(GfxProg *p, const GfxFrameParams *f) {
+@@ -3026,12 +3124,29 @@ static void vkg_prog_frame(GfxProg *p, const GfxFrameParams *f) {
      p->fp_epoch = 0;
  }
  
@@ -2798,25 +2997,26 @@ index f877d0b..a509652 100644
      memcpy(p->mp + 4, m->dif, 16);
      memcpy(p->mp + 8, m->spc, 16);
      memcpy(p->mp + 12, m->tint, 16);
-+    int extra=p->key.f.omni ? 76 : 24;
-+    int road=m->road>.5f && m->car<=.5f;
-+    int paint=m->car>.5f && p->key.f.cube;
-+    const int on=rf_mat[RM_ON];
-+    p->mp[extra]=on?.01f*rf_mat[RM_ENV]:0.f;
-+    p->mp[extra+1]=on && road?.01f*rf_mat[RM_GRAIN]:0.f;
-+    p->mp[extra+2]=on?.01f*rf_mat[RM_REFLECT]:0.f;
++    /* After the ambient block in both layouts. Shade the final livery and
++       pavement, even on shaders that clamp vertex lighting before texturing. */
++    float *app = p->mp + (p->key.f.omni ? 76 : 24);
++    const int on = rf_mat[RM_ON], road = on && m->road > .5f && m->car <= .5f;
++    const int paint = on && m->car > .5f && (p->key.f.cube || p->key.f.spec || p->key.f.vspec);
++    app[0] = on ? .01f * rf_mat[RM_ENV] : 1.f;
++    app[1] = road ? .01f * rf_mat[RM_GRAIN] : 0.f;
++    app[2] = paint ? .01f * rf_mat[RM_REFLECT] : 0.f;
++    app[3] = paint ? .01f * rf_sky_reflections : 0.f;
++    app[4] = road ? .01f * rf_mat[RM_ASPHALT] : 0.f;
++    app[5] = paint ? .01f * rf_mat[RM_PAINT] : 0.f;
++    app[6] = paint ? .01f * rf_mat[RM_METAL] : 0.f;
++    app[7] = 0.f;
 +    static int soft=-1;
 +    if(soft<0) soft=pc_setting_int("RF1VRSoftDiffuse",0);
-+    p->mp[extra+3]=on && paint?.01f*rf_sky_reflections:0.f;
-+    for(int j=0;j<3;j++){
-+        if(soft){p->mp[j]+=.12f*p->mp[4+j]; p->mp[4+j]*=.88f;}
-+        if(on && road){p->mp[j]*=1.f-.0018f*rf_mat[RM_ASPHALT]; p->mp[4+j]*=1.f+.0015f*rf_mat[RM_ASPHALT];}
-+        if(on && paint){p->mp[4+j]*=1.f+.002f*rf_mat[RM_PAINT];p->mp[8+j]+=m->dif[j]*.005f*rf_mat[RM_METAL];}
-+    }
++    if (soft) for (int j=0; j<3; j++) { p->mp[j]+=.12f*p->mp[4+j]; p->mp[4+j]*=.88f; }
      p->mp[16] = m->kk;
      p->mp[17] = m->ref;
      p->mp[18] = m->kz;
-@@ -3057,7 +3171,7 @@ static void vkg_prog_projector(GfxProg *p, const GfxProjParams *pp) {
+@@ -3057,7 +3172,7 @@ static void vkg_prog_projector(GfxProg *p, const GfxProjParams *pp) {
      if (!p || p->mod) return;
      memcpy(p->mp, pp->tex, 64);
      memcpy(p->mp + 16, pp->dir, 16);
@@ -2825,7 +3025,7 @@ index f877d0b..a509652 100644
      p->mp[21] = pp->ref;
      p->mp[22] = pp->car;
      p->mp[23] = 0.0f;
-@@ -3065,6 +3179,7 @@ static void vkg_prog_projector(GfxProg *p, const GfxProjParams *pp) {
+@@ -3065,6 +3180,7 @@ static void vkg_prog_projector(GfxProg *p, const GfxProjParams *pp) {
      memcpy(p->mp + 28, pp->up, 16);
      memcpy(p->mp + 32, pp->fwd, 16);
      memcpy(p->mp + 36, pp->col, 16);
@@ -2833,7 +3033,7 @@ index f877d0b..a509652 100644
      memcpy(p->mp + 40, pp->dif, 16);
      memcpy(p->mp + 44, pp->lamp2, 16);
      /* the beam as a light's gloss: the receiver's specular colour and power, its specular map's uv pair (k.w) */
-@@ -3625,6 +3740,7 @@ static int bind_pipeline(const VkPipeKey *key, VkPipelineLayout layout) {
+@@ -3625,6 +3741,7 @@ static int bind_pipeline(const VkPipeKey *key, VkPipelineLayout layout) {
  static void key_init(VkPipeKey *k, int prog) {
      memset(k, 0, sizeof(*k));
      k->prog = (uint16_t)prog;
@@ -2841,7 +3041,7 @@ index f877d0b..a509652 100644
      k->blend = S.st.blend;
      k->src = S.st.blend ? S.st.src : 0;
      k->dst = S.st.blend ? S.st.dst : 0;
-@@ -3641,15 +3757,10 @@ static void key_attr(VkPipeKey *k, int loc, int fmt, size_t off) {
+@@ -3641,15 +3758,10 @@ static void key_attr(VkPipeKey *k, int loc, int fmt, size_t off) {
  }
  
  /* The vertex of a game's program from its layout: the attributes its vertex shader reads, from the bound buffer. */
@@ -2859,7 +3059,7 @@ index f877d0b..a509652 100644
      if (p->mod) {
          for (a = 0; a < 9; a++) {
              if (p->vs_loc[a] >= 0) want |= 1u << a;
-@@ -3677,9 +3788,35 @@ static int prog_vertices(GfxProg *p, VkPipeKey *k, VkBuffer *buf, VkDeviceSize *
+@@ -3677,9 +3789,35 @@ static int prog_vertices(GfxProg *p, VkPipeKey *k, VkBuffer *buf, VkDeviceSize *
          if ((l->present & (1u << a)) == 0) fmt = a == 2 || a >= 9 ? VK_FMT_UNORM4 : a == 0 || a == 1 || a >= 7 ? VK_FMT_F3 : VK_FMT_F2;
          key_attr(k, loc, fmt, rel);
      }
@@ -2895,7 +3095,7 @@ index f877d0b..a509652 100644
  /* The basic program's vertex: a pipeline variant and its attributes, from the bound buffer or client memory (count:
     the vertices the draw reaches). */
  static int basic_vertices(VkPipeKey *k, int count, VkBuffer *buf, VkDeviceSize *off, VkDeviceSize *stride) {
-@@ -4096,7 +4233,7 @@ static void vkg_sun_shadow_set(const GfxSunShadow *s) {
+@@ -4096,7 +4234,7 @@ static void vkg_sun_shadow_set(const GfxSunShadow *s) {
      memcpy(f + 116, s->cl, 16);
      w = (uint32_t *)(f + 120);
      if (!SUN.image) f[96] = 0.0f;
@@ -2904,7 +3104,7 @@ index f877d0b..a509652 100644
      else f[116] = 0.0f;
      w[1] = (uint32_t)(SUN.side > 0 ? SUN.side : 1);
      w[2] = (uint32_t)SUN.n;
-@@ -4109,6 +4246,7 @@ static void vkg_sun_shadow_set(const GfxSunShadow *s) {
+@@ -4109,6 +4247,7 @@ static void vkg_sun_shadow_set(const GfxSunShadow *s) {
         lp, lc, ld */
      memcpy(f + 152, s->reproj, 64);
      memcpy(f + 168, s->refl, 16);
@@ -2912,7 +3112,7 @@ index f877d0b..a509652 100644
      memcpy(f + 172, s->rview, 16);
      memcpy(f + 176, s->puddle, 16);
      if (s->refl[0] > 0.5f && s->hist_color && s->hist_depth) {
-@@ -4120,6 +4258,13 @@ static void vkg_sun_shadow_set(const GfxSunShadow *s) {
+@@ -4120,6 +4259,13 @@ static void vkg_sun_shadow_set(const GfxSunShadow *s) {
      /* ~Wet Mirror View (game/gfx.h): mr, mf, mt (its picture's and its depth's words) */
      memcpy(f + 412, s->mirror, 64);
      memcpy(f + 428, s->mref, 16);
@@ -2926,7 +3126,7 @@ index f877d0b..a509652 100644
      if (s->mref[0] > 0.5f && s->mirror_color && s->mirror_depth) {
          w[312] = tex_word(s->mirror_color, 0, 0.0f);
          w[313] = tex_word(s->mirror_depth, 0, 0.0f);
-@@ -4281,7 +4426,7 @@ int vk_sun_rows(float rows[RFV_SUN_ROWS * 4], unsigned *epoch) {
+@@ -4281,7 +4427,7 @@ int vk_sun_rows(float rows[RFV_SUN_ROWS * 4], unsigned *epoch) {
      if (!SUN.image) r[112] = 0.0f;
      memcpy(r + 116, s->cloud, 64);
      memcpy(r + 132, s->cl, 16);
@@ -2935,16 +3135,16 @@ index f877d0b..a509652 100644
          w = tex_word(s->cloud_tex, 0, 0.0f);
          r[136] = (float)(w & 0xFFFFFu);
          r[137] = (float)(w >> 20);
-@@ -4341,7 +4486,7 @@ static int sun_draw_prepare(int vcount) {
+@@ -4341,7 +4487,7 @@ static int sun_draw_prepare(int vcount) {
                  pc.p1 = sp.addr;
              } else {
                  if (p->mp_epoch != vk_arena_epoch) {
 -                    size_t mbytes = p->key.f.omni ? 304 : 96;
-+                    size_t mbytes = p->key.f.omni ? 320 : 112;
++                    size_t mbytes = p->key.f.omni ? 336 : 128;
                      VkSpan sp = vk_arena(mbytes, 16);
                      if (!sp.map) return 0;
                      memcpy(sp.map, p->mp, mbytes);
-@@ -5040,6 +5185,8 @@ static void ao_pass(VkCommandBuffer cb) {
+@@ -5040,6 +5186,8 @@ static void ao_pass(VkCommandBuffer cb) {
          pc.mv[12] = AO.rect[3] * 0.125f;
          pc.mv[13] = (float)t->w;
          pc.mv[14] = (float)t->h;
@@ -2953,16 +3153,16 @@ index f877d0b..a509652 100644
          pc.tex[0] = tex_word(PRE.tex, 0, 0.0f);
          pc.tex[1] = tex_word(AO.tex[0], 0, 0.0f);
          vkCmdPushConstants(cb, vk_prog_layout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
-@@ -5525,7 +5672,7 @@ static int draw_prepare(int vcount) {
+@@ -5525,7 +5673,7 @@ static int draw_prepare(int vcount) {
              if (!prog_frame_block(p, sh)) return 0;
          }
          if (p->mp_epoch != vk_arena_epoch) {
 -            size_t mbytes = p->key.f.sky ? sizeof(((GfxSkyParams *)0)->v) : p->key.f.shadow ? 192 : p->key.f.proj == 2 ? 208 : p->key.f.proj ? 96 : p->key.f.omni ? 304 : 96;
-+            size_t mbytes = p->key.f.sky ? sizeof(((GfxSkyParams *)0)->v) : p->key.f.shadow ? 192 : p->key.f.proj == 2 ? 208 : p->key.f.proj ? 96 : p->key.f.omni ? 320 : 112;
++            size_t mbytes = p->key.f.sky ? sizeof(((GfxSkyParams *)0)->v) : p->key.f.shadow ? 192 : p->key.f.proj == 2 ? 208 : p->key.f.proj ? 96 : p->key.f.omni ? 336 : 128;
              VkSpan sp = vk_arena(mbytes, 16);
              if (!sp.map) return 0;
              memcpy(sp.map, p->mp, mbytes);
-@@ -5633,7 +5780,7 @@ static void vkg_draw_2d(unsigned tex, const Gfx2DVert *v, int count) {
+@@ -5633,7 +5781,7 @@ static void vkg_draw_2d(unsigned tex, const Gfx2DVert *v, int count) {
      VkSpan sp;
      VkPush pc;
      GfxProg *was = S.prog;
@@ -2971,7 +3171,7 @@ index f877d0b..a509652 100644
      /* As OpenGL: the vertex buffer unbound, position, uv and colour arrays from client memory, the map on unit 0 and
         texturing on; the arrays are switched off after. */
      S.vbuf = 0;
-@@ -5709,6 +5856,7 @@ void vk_frame_bind_mod_set(VkDescriptorSet set, const uint32_t *offsets, uint32_
+@@ -5709,6 +5857,7 @@ void vk_frame_bind_mod_set(VkDescriptorSet set, const uint32_t *offsets, uint32_
  static void device_drop(void) {
      int k;
      if (VC.device) vkDeviceWaitIdle(VC.device); /* lost: at once; else (a test) the work in flight ends first */
@@ -3818,7 +4018,7 @@ index e5d4a67..442bdbd 100644
      P.measured = 0;
      P.have = 0;
 diff --git a/platforms/pc/src/vulkan/vk_prog.c b/platforms/pc/src/vulkan/vk_prog.c
-index 6bf6535..bd50221 100644
+index 6bf6535..b108b6a 100644
 --- a/platforms/pc/src/vulkan/vk_prog.c
 +++ b/platforms/pc/src/vulkan/vk_prog.c
 @@ -454,7 +454,7 @@ static const char k_sun_block[] =
@@ -3889,38 +4089,63 @@ index 6bf6535..bd50221 100644
      "   wst_k = 2;\n"
      "   if (k >= 1.0) return sky;\n"
      "  }\n"
-@@ -1087,6 +1098,10 @@ static const char k_sun_funcs[] =
+@@ -1060,6 +1071,7 @@ static const char k_sun_funcs[] =
+     " if (s.ds.x > 0.5) { float sv2 = wt_surf(wp.xz); gw = sv2 >= 0.0 ? min(sv2, 1.0) : s.ds.y; }\n"
+     " float wet = (onCar ? s.wt.x * open : max(gw, wd.y * wd.z) * roof) * face;\n"
+     " float pud = onCar ? 0.0 : wd.x * wd.z * face;\n"
++    " if (road>.5 && s.wt.w>1.) { wet=(s.wt.w-1.)*face*roof; pud=0.; }\n"
+     " float water = max(wet, pud);\n"
+     " if (water <= 0.0) { WST(7u, 0.0, road, c, vec3(0.0), vec3(0.0)); return c; }\n"
+     " vec3 v = normalize(-pe);\n"
+@@ -1087,6 +1099,10 @@ static const char k_sun_funcs[] =
      "  if (wk != 3 && m.a > 0.5) wk = 11;\n"
      "  wst_x |= wmv_why << 4;\n"
      " }\n"
-+    " if (s.mt.w!=0u) { float scene=float(s.mt.w & 255u)*.01; sk*=float((s.mt.w>>8)&255u)*.01;\n"
++    " if (s.mt.w!=0u) { float scene=float(s.mt.w & 255u)*.01; sk=mix(env,sk,float((s.mt.w>>8)&255u)*.01);\n"
 +    "  if (s.mt.z!=0u && h.a<.999) { vec4 rear=rear_sample(pe,r);\n"
 +    "   float a=rear.a*(1.-h.a); h.rgb=mix(h.rgb,rear.rgb,a/max(.0001,h.a+a)); h.a+=a; }\n"
 +    "  h.a*=scene; }\n"
      " env = mix(sk, h.rgb, h.a * (0.55 + 0.45 * gloss));\n"
      " float glint = pow(max(dot(r, pc.fp.sun.xyz), 0.0), mix(600.0, 2500.0, pud)) * mix(8.0, 24.0, pud);\n"
      " float kr = mix(F * (0.35 + 0.45 * grey), 0.2 + 0.8 * F, pud);\n"
-@@ -1556,7 +1571,7 @@ static void prelude(Src *s, int fragment, int basic) {
+@@ -1466,7 +1482,7 @@ static void put_sun_funcs(Src *s) {
+ static int sun_reads(const GfxProgDesc *k) {
+     if (k->f.sky || k->f.proj || k->f.shadow || !k->f.light || k->f.ambonly) return 0;
+     return port_on(PORT_DYNAMIC_SHADOWS) || port_on(PORT_CLOUD_SHADOWS) || port_on(PORT_WET_TRACK_LOOK) || port_on(PORT_DIRECTIONAL_LIGHT) ||
+-           port_on(PORT_AMBIENT_OCCLUSION);
++           port_on(PORT_AMBIENT_OCCLUSION) || pc_setting_int("RF1VRApps", 0) || *pc_setting("RF1VRMaterials", "0") == '1';
+ }
+ 
+ /* ~Directional Light or ~Ambient Occlusion in a lit program of the port's (k_dl_funcs). */
+@@ -1556,7 +1572,7 @@ static void prelude(Src *s, int fragment, int basic) {
          put(s, "layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer FrameP { mat4 P; vec4 fog; vec4 sun; vec4 fogc; "
                 "vec4 w0; vec4 w1; vec4 w2; SunP sh; };\n"
                 "layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer MatP { vec4 amb; vec4 dif; vec4 spc; vec4 tint; "
 -               "vec4 kr; vec4 op[6]; vec4 oc[6]; vec4 on; vec4 la; };\n"
-+               "vec4 kr; vec4 op[6]; vec4 oc[6]; vec4 on; vec4 la; vec4 app; };\n"
++               "vec4 kr; vec4 op[6]; vec4 oc[6]; vec4 on; vec4 la; vec4 app; vec4 finish; };\n"
                 "layout(push_constant) uniform PC { mat4 mv; FrameP fp; MatP mp; uint tex[8]%s; } pc;\n",
              g_prelude_rain ? "; uvec2 rd" : "");
          if (g_prelude_rain) {
-@@ -2249,10 +2264,23 @@ static void fragment_glsl(const GfxProgDesc *k, Src *s) {
+@@ -2249,10 +2265,35 @@ static void fragment_glsl(const GfxProgDesc *k, Src *s) {
          text_swap(text, 16384, " D.rgb = saturate(D.rgb + ", " D.rgb = dl_sat(D.rgb + ");
      }
      put(s, "%s", text);
 -    if (k->f.cube) put(s, " vec4 E = texc(%du, Rw);\n", unit[RS_CUBE]);
-+    put(s," vec4 appMat = %s;\n", k->f.omni ? "pc.mp.app" : "pc.mp.op[1]");
-+    if (k->f.cube) put(s, " vec4 E = texc(%du, Rw); E.rgb *= 1.0 + appMat.x;\n", unit[RS_CUBE]);
++    put(s," vec4 appMat = %s; vec3 finish = %s.xyz;\n", k->f.omni ? "pc.mp.app" : "pc.mp.op[1]",
++        k->f.omni ? "pc.mp.finish" : "pc.mp.op[2]");
++    if (k->f.cube) put(s, " vec4 E = texc(%du, Rw); E.rgb *= appMat.x;\n", unit[RS_CUBE]);
      shader_pixel_body(k, 1, text, 16384);
      put(s, "%s", text);
      free(text);
-+    if (sun && k->f.cube) put(s,
-+        " if(pc.mp.kr.w>.5 && pc.mp.kr.w<1.5 && (appMat.w>0. || appMat.z>0.)) {\n"
++    put(s, " if(finish.x>0.) o.rgb *= 1.+finish.x*(.30*clamp(o.rgb,0.,1.)-.31);\n"
++           " if(finish.y>0.) { float luma=dot(o.rgb,vec3(.299,.587,.114));\n"
++           "  vec3 coat=max(vec3(0.),mix(vec3(luma),o.rgb,1.3));\n"
++           "  o.rgb=mix(o.rgb,coat/(1.+.22*max(coat-.35,vec3(0.))),finish.y); }\n");
++    if (sun) put(s,
++        " if(finish.z>0.) { vec3 v=normalize(-vSh); float nv=clamp(dot(SUNN,v),0.,1.);\n"
++        "  float shine=pow(max(0.,dot(reflect(-v,SUNN),pc.fp.sun.xyz)),32.)*SUNV*clamp(max(pc.mp.dif.r,pc.mp.dif.g),0.,1.);\n"
++        "  o.rgb=mix(o.rgb,o.rgb*.82+(.12*pow(1.-nv,3.)+.45*shine)*(.35+o.rgb),finish.z); }\n"
++        " if(appMat.w>0. || appMat.z>0.) {\n"
 +        "  vec3 n=normalize(SUNN),v=normalize(-vSh),r=reflect(-v,n); SunP s=pc.fp.sh;\n"
 +        "  vec3 sky=pc.fp.fogc.rgb; vec4 hit=vec4(0.);\n"
 +        "  if(s.rf.x>.5){ sky=ssr_sky(r,sky); if(appMat.z>0.) hit=ssr_trace(vSh,r); }\n"
@@ -3928,13 +4153,17 @@ index 6bf6535..bd50221 100644
 +        "   if(a>0.) hit=vec4((hit.rgb*hit.a+m.rgb*m.a*(1.-hit.a))/a,a); }\n"
 +        "  if(s.mt.z!=0u && appMat.z>0. && hit.a<1.) {vec4 m=rear_sample(vSh,r); float a=hit.a+m.a*(1.-hit.a);\n"
 +        "   if(a>0.) hit=vec4((hit.rgb*hit.a+m.rgb*m.a*(1.-hit.a))/a,a); }\n"
-+        "  float f=.04+.96*pow(1.-clamp(dot(n,v),0.,1.),5.);\n"
++        "  float f=.10+.55*pow(1.-clamp(dot(n,v),0.,1.),5.);\n"
 +        "  o.rgb=mix(o.rgb,sky,appMat.w*f); o.rgb=mix(o.rgb,hit.rgb,appMat.z*f*hit.a); }\n");
-+    if(n>0) put(s, " if(appMat.y>0.) { vec2 uv=vA.xy*512.; vec2 fw=fwidth(uv); float grain=fract(sin(dot(floor(uv),vec2(12.9898,78.233)))*43758.5453)-.5; o.rgb*=1.+grain*.25*appMat.y*(1.-smoothstep(.2,1.2,max(fw.x,fw.y))); }\n");
++    if (n>0) put(s,
++        " if(appMat.y>0.) { vec2 uv=vA.xy*64.; vec2 fw=fwidth(uv); float grain=0.;\n"
++        "  for(int i=0;i<2;++i){vec3 h=fract(floor(uv).xyx*.1031); h+=dot(h,h.yzx+33.33);\n"
++        "   grain+=(fract((h.x+h.y)*h.z)-.5)*(1.-smoothstep(.25,1.25,max(fw.x,fw.y))); uv*=3.; fw*=3.;}\n"
++        "  o.rgb*=1.+grain*.35*appMat.y; }\n");
      if (g_hdr_text) {
          /* ~Tone Mapping (docs/PORTING_PC.md "Tone mapping (port choice)"): Direct3D's hold of the result to 0..1 kept for
             the material's own colour (the maps lit by the scene's light, c x D x V, the light itself held by the game's
-@@ -2270,8 +2298,10 @@ static void fragment_glsl(const GfxProgDesc *k, Src *s) {
+@@ -2270,8 +2311,10 @@ static void fragment_glsl(const GfxProgDesc *k, Src *s) {
          if (sun) put(s, " o.rgb = sun_wet(o.rgb, vSh, SUNN, SUNV, pc.mp.kr.w);\n");
          put(s, " o = clamp(o, 0.0, 1.0);\n");
      }
@@ -3947,7 +4176,7 @@ index 6bf6535..bd50221 100644
      if (k->test) put(s, " if (o.a < pc.mp.kr.y) discard;\n");
      /* (~Tone Mapping: the store dither of the HDR picture, vk_tone.c) */
      if (g_hdr_text) put(s, " o.rgb = rfv_hdr_dither(o.rgb);\n");
-@@ -2563,6 +2593,8 @@ static VkShaderModule g_basic_vs[VK_BASIC_VARIANTS], g_basic_fs;
+@@ -2563,6 +2606,8 @@ static VkShaderModule g_basic_vs[VK_BASIC_VARIANTS], g_basic_fs;
  /* the depth programs of the sun's cascades, and their SPIR-V kept */
  static VkShaderModule g_depth_vs[VK_DEPTH_VARIANTS], g_depth_fs;
  /* ~Rain Windscreen's water over the glass (glass_vertex_glsl; vk_glass_prog_ready) */
@@ -3956,7 +4185,7 @@ index 6bf6535..bd50221 100644
  static VkShaderModule g_glass_vs, g_glass_fs;
  /* ~Rain Car Wetness drawn over a draw whose program does not read it (rain_over_vertex_glsl; vk_rain_over_prog_ready) */
  static VkShaderModule g_rover_vs, g_rover_fs;
-@@ -2743,8 +2775,101 @@ static VkBlendFactor blend_factor(int d3d) {
+@@ -2743,8 +2788,101 @@ static VkBlendFactor blend_factor(int d3d) {
  }
  
  /* A pipeline made (any thread: nothing written but the pipeline cache, which Vulkan guards itself); *res the result. */
@@ -4059,7 +4288,7 @@ index 6bf6535..bd50221 100644
      VkPipelineLayout layout = g_layout;
      VkPipelineShaderStageCreateInfo st[2];
      VkVertexInputBindingDescription bind;
-@@ -2852,6 +2977,12 @@ static VkPipeline pipeline_create(const VkPipeKey *k, VkResult *res) {
+@@ -2852,6 +2990,12 @@ static VkPipeline pipeline_create(const VkPipeKey *k, VkResult *res) {
      if (cba.dstColorBlendFactor == VK_BLEND_FACTOR_SRC_ALPHA_SATURATE) cba.dstColorBlendFactor = cba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
      cba.colorBlendOp = cba.alphaBlendOp = VK_BLEND_OP_ADD;
      cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -4072,7 +4301,7 @@ index 6bf6535..bd50221 100644
      memset(&cb, 0, sizeof(cb));
      cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
      cb.attachmentCount = 1;
-@@ -2891,7 +3022,26 @@ static VkPipeline pipeline_create(const VkPipeKey *k, VkResult *res) {
+@@ -2891,7 +3035,26 @@ static VkPipeline pipeline_create(const VkPipeKey *k, VkResult *res) {
      ci.pColorBlendState = &cb;
      ci.pDynamicState = &dy;
      ci.layout = layout;
@@ -4099,7 +4328,7 @@ index 6bf6535..bd50221 100644
      *res = r;
      return r == VK_SUCCESS ? pipe : 0;
  }
-@@ -3167,43 +3317,49 @@ VkPipeline vk_pipeline(const VkPipeKey *k) {
+@@ -3167,43 +3330,49 @@ VkPipeline vk_pipeline(const VkPipeKey *k) {
              BG.made_ahead++;
          }
          s->pipe = pipeline_made(k, j->pipe, j->res);
@@ -4172,7 +4401,7 @@ index 6bf6535..bd50221 100644
      }
  }
  
-@@ -3543,9 +3699,9 @@ static const char k_ao_common[] =
+@@ -3543,9 +3712,9 @@ static const char k_ao_common[] =
      " return vec3(mix(fr.x, fr.y, uv.x), mix(fr.z, fr.w, uv.y), -nf.x) * (z / -nf.x);\n"
      "}\n"
      "vec3 ao_at(ivec2 q) { return ao_eye(vec2(q) + 0.5, ao_depth(q)); }\n"
@@ -4185,7 +4414,7 @@ index 6bf6535..bd50221 100644
      " vec3 dx = abs(r.z - P.z) < abs(P.z - l.z) ? r - P : P - l;\n"
      " vec3 dy = abs(d.z - P.z) < abs(P.z - u.z) ? d - P : P - u;\n"
      " vec3 n = cross(dx, dy);\n"
-@@ -3557,13 +3713,14 @@ static const char k_ao_common[] =
+@@ -3557,13 +3726,14 @@ static const char k_ao_common[] =
  static const char k_ao_main[] =
      "const float AO_B[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);\n"
      "void main() {\n"
@@ -4202,7 +4431,7 @@ index 6bf6535..bd50221 100644
      " int cell = (q.x & 3) + 4 * (q.y & 3);\n"
      " float rot = (AO_B[cell] + 0.5) / 16.0, jit = (AO_B[(cell * 7 + 5) & 15] + 0.5) / 16.0;\n"
      " float vis = 0.0, tot = 0.0, R2 = R * R;\n"
-@@ -3578,12 +3735,13 @@ static const char k_ao_main[] =
+@@ -3578,12 +3748,13 @@ static const char k_ao_main[] =
      "  if (pl < 1e-4) continue;\n"
      "  float n = sign(dot(pn, ox)) * acos(clamp(dot(pn, V) / pl, -1.0, 1.0));\n"
      "  float sn = sin(n), cn = cos(n), c2 = -sn, c1 = sn;\n"
@@ -4219,7 +4448,7 @@ index 6bf6535..bd50221 100644
      "    vec3 v = ao_at(sq) - P;\n"
      "    float l2 = dot(v, v);\n"
      "    if (l2 < 1e-10) continue;\n"
-@@ -3597,22 +3755,24 @@ static const char k_ao_main[] =
+@@ -3597,22 +3768,24 @@ static const char k_ao_main[] =
      "  tot += pl * (cn + n * sn);\n"
      " }\n"
      " float ao = tot > 1e-6 ? clamp(vis / tot, 0.0, 1.0) : 1.0;\n"
@@ -4248,7 +4477,7 @@ index 6bf6535..bd50221 100644
      "   float w = max(0.0, 1.0 - abs(dot(ao_at(sq) - P, N)) * tol);\n"
      "   s += texelFetch(sampler2D(T2D[TIX(t)], SMP[SIX(t)]), sq, 0).r * w;\n"
      "   ws += w;\n"
-@@ -3657,7 +3817,7 @@ int vk_glass_prog_ready(void) {
+@@ -3657,7 +3830,7 @@ int vk_glass_prog_ready(void) {
      if (!module_of(s.p, 0, "the glass's water", &g_glass_vs, 0, 0)) g_glass_failed = 1;
      s.n = 0;
      glass_fragment_glsl(&s);
@@ -4257,7 +4486,7 @@ index 6bf6535..bd50221 100644
      free(s.p);
      return !g_glass_failed;
  }
-@@ -3675,7 +3835,7 @@ int vk_rain_over_prog_ready(void) {
+@@ -3675,7 +3848,7 @@ int vk_rain_over_prog_ready(void) {
      if (!module_of(s.p, 0, "the rain over a part", &g_rover_vs, 0, 0)) g_rover_failed = 1;
      s.n = 0;
      rain_over_fragment_glsl(&s);
@@ -4266,7 +4495,7 @@ index 6bf6535..bd50221 100644
      free(s.p);
      return !g_rover_failed;
  }
-@@ -3696,6 +3856,7 @@ static void probe_free(void) {
+@@ -3696,6 +3869,7 @@ static void probe_free(void) {
          if (g_rover_vs) vkDestroyShaderModule(VC.device, g_rover_vs, 0);
          if (g_rover_fs) vkDestroyShaderModule(VC.device, g_rover_fs, 0);
      }
@@ -4468,3 +4697,203 @@ index 75ea4d2..e01931f 100644
      pc.tex[0] = VK_TEX_WORD(hi, VK_SAMPLER(0, 0));
      pc.tex[1] = VK_TEX_WORD(li, VK_SAMPLER(0, 0));
      vkCmdPushConstants(cb, vk_prog_layout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+diff --git a/game/net.c b/game/net.c
+index 15afbb9..00287b0 100644
+--- a/game/net.c
++++ b/game/net.c
+@@ -418,6 +418,31 @@ static void ini_set_line(const char *key, float v) {
+    Multiplayer.ini's Default Game Name, Join Password and MOTD, as the game registers them (sub_447130): shown from the
+    file when the page opens, written to it when the server opens. Quotes and control characters are left out (the
+    file's value is between quotes). */
++/* rFactor1VR: per-session overrides only. The regular menu setters write the profile. */
++#define RF_STRING_1(x) #x
++#define RF_STRING(x) RF_STRING_1(x)
++void rf_net_launch(const char *name, const char *password, int port, int players, int ai, int practice, int qualifying) {
++    say("rf1vr-mp/1/" RF_STRING(NET_PROTOCOL) "/" RFV_NET_ID);
++    opt_set("Multiplayer Enum Type", 0);
++    opt_set("Enable Autodownloads", 0);
++    opt_set("Request Autodownloads", 0);
++    opt_set("Spectator Mode", 0);
++    if (!name) {
++        net_join_password(password);
++        return;
++    }
++    str_copy(g_game_name, sizeof(g_game_name), name);
++    str_copy(g_join_password, sizeof(g_join_password), password);
++    opt_set("Port Start", (float)port);
++    opt_set("Query Port Start", (float)(port - 100));
++    opt_set("Max MP Players", (float)players);
++    opt_set("Minimum AI", (float)ai);
++    opt_set("Closed MP Qualify Sessions", 0);
++    opt_set("Practice 1 Time", (float)practice);
++    opt_set("Qualifying Time", (float)qualifying);
++    opt_set("Warmup Time", 2);
++}
++
+ const char *net_server_text(int which) {
+     return which == 0 ? g_game_name : which == 1 ? g_join_password : g_motd;
+ }
+diff --git a/game/rainfx.c b/game/rainfx.c
+index 34ea587..28dd1c9 100644
+--- a/game/rainfx.c
++++ b/game/rainfx.c
+@@ -5,6 +5,7 @@
+ #include "glview.h"
+ #include "water.h"
+ #include "weather.h"
++#include "rf_filter.h"
+ 
+ #include <math.h>
+ #include <string.h>
+@@ -33,14 +34,14 @@ void rainfx_frame(double clock) {
+        still in the cockpit) */
+     if (g_started && glview_frame_number() == g_frame_no) return;
+     g_frame_no = glview_frame_number();
+-    h = g_studio >= 0.0f ? g_studio : weather_rain();
++    h = g_studio >= 0.0f ? g_studio : rf_visual_rain();
+     dt = g_started ? (float)(clock - g_now.clock) : 0.0f;
+     /* a replay's jump, a pause: no step */
+     if (!(dt > 0.0f)) dt = 0.0f;
+     if (dt > 0.25f) dt = 0.25f;
+     mmh = water_rain_mmh(h);
+     I = sat(0.05f * sqrtf(mmh > 0.0f ? mmh : 0.0f));
+-    W = g_studio >= 0.0f ? 0.0f : 0.2f * sat(weather_wet_off());
++    W = g_studio >= 0.0f || rf_weather.dry ? 0.0f : 0.2f * sat(weather_wet_off());
+     if (I > W) W = I;
+     /* E: the ponds' water with the map (summed twice a second: its sum walks every pond), else the lag toward I^0.1 */
+     if (g_studio < 0.0f && water_present()) {
+@@ -58,7 +59,7 @@ void rainfx_frame(double clock) {
+     }
+     g_now.I = I;
+     g_now.W = W;
+-    g_now.E = E;
++    g_now.E = rf_weather.dry && g_studio < 0.f ? 0.f : E;
+     g_now.D = 1.0f - sat(fmaxf(3.0f * I, 100.0f * W));
+     g_now.q = I > 0.0f ? sat(80.0f * I) * powf(I, 0.15f) : 0.0f;
+     g_now.fall = 10.0f + 15.0f * I;
+diff --git a/game/rainfx_car.c b/game/rainfx_car.c
+index 88592c2..cb26c58 100644
+--- a/game/rainfx_car.c
++++ b/game/rainfx_car.c
+@@ -2,6 +2,7 @@
+ /* The port's rain on the cars: each car's map of its wetness seen from above and its block for the lit programs
+    (rainfx.h rainfx_car_block). Drawing only: nothing here is read by the simulation. */
+ #include "rainfx.h"
++#include "rf_filter.h"
+ 
+ #include "glview.h"
+ #include "port.h"
+@@ -122,7 +123,7 @@ int rainfx_car_block(int id, const RainCarIn *in, GfxRainCar *out) {
+     float strength = port_value(PORT_RAIN_CAR_WET), dist, w, l;
+     int slot = id + 2, i, k, map;
+     RainCarMap *m;
+-    if (!port_on(PORT_RAIN_CAR_WET) || !(strength > 0.0f) || slot < 0 || slot >= RC_SLOTS) return 0;
++    if (rf_weather.dry || !port_on(PORT_RAIN_CAR_WET) || !(strength > 0.0f) || slot < 0 || slot >= RC_SLOTS) return 0;
+     if (strength > 1.0f) strength = 1.0f;
+     if (now->clock != g_frame_clock) {
+         g_frame_clock = now->clock;
+diff --git a/game/rainfx_glass.c b/game/rainfx_glass.c
+index 5be2292..7782419 100644
+--- a/game/rainfx_glass.c
++++ b/game/rainfx_glass.c
+@@ -2,6 +2,7 @@
+ /* The port's windscreen: the glass's unwrap and its fixed maps (rainfx.h; ~Rain Windscreen; docs/PORTING.md "Rain on the
+    cars (the port's own, after a clean-room spec)"). Not the game's: rFactor 1.255 has no water on its glass. */
+ #include "rainfx.h"
++#include "rf_filter.h"
+ 
+ #include "common.h"
+ #include "gfx.h"
+@@ -1711,6 +1712,7 @@ void rainfx_glass_frame(int id, int inside, const float eye[3]) {
+     float dt = w->dt, vc[3], ac[3], air[3], down[3] = {0.0f, -1.0f, 0.0f}, gc[3], rv[3], v, la, c, Eg, A, ratio, n, open;
+     int k, reset = 0, emit;
+     static const float rate[4] = {40.0f, 5.0f, 2.5f, 0.5f};
++    if (rf_weather.dry) { G.live = 0; return; }
+     if (!port_on(PORT_RAIN_WINDSCREEN) || !port_on(PORT_RAIN_CAR_WET) || !gfx_rain_able()) return;
+     G.frame++;
+     G.inside = inside;
+diff --git a/game/weather_fx.c b/game/weather_fx.c
+index 054088e..e0c8d7e 100644
+--- a/game/weather_fx.c
++++ b/game/weather_fx.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ #include "weather_fx.h"
++#include "rf_filter.h"
+ 
+ #include "common.h"
+ #include "fsutil.h"
+@@ -114,9 +115,10 @@ void wfx_frame(float dt, double t, int ai_count) {
+         }
+     }
+     /* The storms' events (spec 5.2). */
+-    while (weather_storm_next(t, &ev)) wfx_storm(ev.kind, ev.intensity, ev.file, ev.delay);
++    while (weather_storm_next(t, &ev))
++        if (!rf_weather.dry) wfx_storm(ev.kind, ev.intensity, ev.file, ev.delay);
+     /* The port's rain sound (~Weather Sounds). */
+-    sound_weather_rain(weather_rain());
++    sound_weather_rain(rf_visual_rain());
+     /* AI headlights (spec_phares 3.1; spec_meteo 6.4), r = 0 (the field is never written: spec_phares 3.2): L = 0.94.
+        The safety car is a car of the AI: the same rule, its own state (slot SC_SLOT). The rule's last step, off while the
+        engine stands still at the car's place, is wfx_ai_force_off (race.c). */
+diff --git a/game/particles.c b/game/particles.c
+index 5e4e286..f943927 100644
+--- a/game/particles.c
++++ b/game/particles.c
+@@ -9,6 +9,7 @@
+ #include "settings.h"
+ #include "shaders.h"
+ #include "weather.h"
++#include "rf_filter.h"
+ 
+ 
+ #include <math.h>
+@@ -1782,7 +1783,7 @@ void particles_frame(float dt, double t, const float eye[3], const float fwd[3],
+         for (i = 0; i < 3; i++) g_lit[i] = fminf(1.0f, fminf(1.0f, amb[i] * I) + sun[i] * I * I);
+     }
+     /* The wet band's alpha: 4 (w_off - w_on), again when it moved by more than 0.003. */
+-    f = 4.0f * (weather_wet_off() - weather_wet_on());
++    f = rf_weather.dry ? 0.f : 4.0f * (weather_wet_off() - weather_wet_on());
+     f = f < 0 ? 0 : f > 1.0f ? 1.0f : f;
+     if (g_gf < 0 || fabsf(f - g_gf) > 0.003f || (f == 0 && g_gf != 0)) g_gf = f;
+     dst = g_dyn_cap > 0 ? g_dyn[g_dyn_w] : 0;
+@@ -1804,7 +1805,7 @@ void particles_frame(float dt, double t, const float eye[3], const float fwd[3],
+         switch (pl->kind) {
+         case K_RAIN:
+             /* The port's rain in their place (~Rain Streaks, sky.h): the game's drops neither made nor drawn. */
+-            if (sky_rain_streaks_on()) {
++            if (rf_weather.dry || sky_rain_streaks_on()) {
+                 pl->dquads = 0;
+                 break;
+             }
+@@ -1812,7 +1813,7 @@ void particles_frame(float dt, double t, const float eye[3], const float fwd[3],
+             pl->dquads = rain_quads(pl, t, dt, dst ? dst + 4 * used : 0, room);
+             break;
+         case K_SPARK: pl->dquads = spark_quads(pl, t, dt, dst ? dst + 4 * used : 0, room); break;
+-        case K_SPRAY: pl->dquads = spray_quads(pl, t, dst ? dst + 4 * used : 0, room); break;
++        case K_SPRAY: pl->dquads = rf_weather.dry ? 0 : spray_quads(pl, t, dst ? dst + 4 * used : 0, room); break;
+         case K_SMOKE: pl->dquads = smoke_quads(pl, t, dst ? dst + 4 * used : 0, room); break;
+         default: break;
+         }
+diff --git a/game/spin.c b/game/spin.c
+index aa35088..e2b5985 100644
+--- a/game/spin.c
++++ b/game/spin.c
+@@ -20,6 +20,7 @@
+ #include "race.h"
+ #include "rainfx.h"
+ #include "rearview.h"
++#include "rf_xr.h"
+ #include "rfm.h"
+ #include "settings.h"
+ #include "shaders.h"
+@@ -16016,5 +16017,9 @@ const float *spin_scene_plane(void) {
+ /* The plane of the main view's reflected copies: none once a PLANAR reflection mapper took the scene's (sub_5EDCB0 clears
+    the scene's 0x400 and sets 0x2: the copies are drawn into its map instead, spec_scene_reflets 5.4). */
+ static const float *race_reflect_plane(void) {
++    /* A car GEN can specify a showroom floor at world Y=0. Its unmasked
++       copy can float above a low track in the wide eye views. Keep planar
++       maps, wet-road reflections and the showroom in their own passes. */
++    if (rf_xr_tangents()) return 0;
+     return track_planar_mapper() ? 0 : spin_scene_plane();
+ }

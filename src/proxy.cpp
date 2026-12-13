@@ -73,9 +73,7 @@ static void OnGameCodeReady() {
             config.panelPad[2], config.panelPad[3], config.panelPad[4], config.panelPad[5], config.panelPad[6], config.panelPad[7],
             config.panelPad[8], config.panelPad[9], config.panelPad[10], config.panelPad[11], config.panelPad[12], config.panelWheel,
             config.seatFor, config.hudFor);
-    wchar_t command[1024]{};
-    lstrcpynW(command, GetCommandLineW(), 1024);
-    Log("command line: %ls", command);
+    // The original game's command line can include a private multiplayer password.
     const MH_STATUS status = MH_Initialize();
     if(status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) Log("MinHook init failed: %d", status);
     if(config.vr || neural::Enabled() || (config.padRumble && host.isGame) || (config.fileOpens && host.isGame)) {

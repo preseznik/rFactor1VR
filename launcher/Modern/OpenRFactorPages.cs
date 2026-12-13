@@ -505,7 +505,7 @@ internal sealed partial class OpenRFactorPages
         var defaults = LauncherSettings.Load();
         var original = defaults.For(root.Text);
         selection = root.Text.Length == 0 ? new() : Install.HasSavedDrive ? Install.Load() :
-            new(Mode: "practice", Loose: true, Profile: original.Profile ?? "", Series: original.Mod ?? "",
+            new(Mode: "practice", Profile: original.Profile ?? "", Series: original.Mod ?? "",
                 Car: original.Car ?? "", Track: original.Track ?? "");
         Ui.SelectValue(runtime, selection.Runtime ?? defaults.Runtime);
         if (runtime.SelectedIndex < 0) runtime.SelectedIndex = 0;
@@ -679,7 +679,14 @@ internal sealed partial class OpenRFactorPages
         };
     }
 
-    private async Task Run(bool catalog, bool vr = false, bool background = false, string? replay = null, string? preview = null, OpenDrive? previewDrive = null)
+    internal Task RunMultiplayer(bool vr, Multiplayer lobby, string password) => Run(false, vr, lobby: lobby, password: password);
+    internal string? LobbyCar => ContentItem(car)?.ToString();
+    internal string? LobbyTrack => ContentItem(track)?.ToString();
+    internal IEnumerable<(string Series, string Track)> OnlineLayouts() =>
+        library?.Series.SelectMany(s => s.Tracks.Select(t => (s.Item.Id, t.Id))) ?? [];
+
+    private async Task Run(bool catalog, bool vr = false, bool background = false, string? replay = null, string? preview = null, OpenDrive? previewDrive = null,
+        Multiplayer? lobby = null, string password = "")
     {
         if (vr && replay != null && !(supportsVr && supportsStereoReplay)) return;
         if (Busy || !catalog && !(replay != null || preview != null ? supportsParity && valid : vr ? VrReady : Ready)) return;
@@ -695,7 +702,7 @@ internal sealed partial class OpenRFactorPages
             if (catalog) { if (!browseWhileScanning) loaded = false; }
             else if (preview == null) { Saving?.Invoke(); install.Save(selection); }
             if (await install.Start(preview != null ? (previewDrive ?? selection) with { Mode="preview", Width=1280, Height=720, Fullscreen=false, Neural=null } : selection, catalog, Report, vr, replay, preview,
-                catalog || preview != null ? null : process => { session = process; Changed?.Invoke(); }) is { } result)
+                catalog || preview != null ? null : process => { session = process; Changed?.Invoke(); }, lobby, password) is { } result)
             {
                 if (install != Install || looseAtStart != loose.Checked) return;
                 if (browseWhileScanning) selection = Values();

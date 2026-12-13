@@ -131,11 +131,11 @@ internal sealed record Championship(string Name, string Mod, string Car, int[] P
     private static string DriverKey(RoundEntry entry) =>
         entry.Player ? "\u0001player" : entry.Name.Trim().ToUpperInvariant() + "\u0001" + entry.VehFile.Trim().ToUpperInvariant();
 
-    public List<Standing> Standings()
+    public List<Standing> Standings(bool multiplayer = false)
     {
         var raced = Rounds.Select(r => r.Result).Where(r => r is not null).Select(r => r!).ToList();
         var rows = raced.SelectMany(result => result.Entries.Select(entry => (Result: result, Entry: entry)))
-            .GroupBy(x => DriverKey(x.Entry))
+            .GroupBy(x => multiplayer ? x.Entry.Name.Trim().ToUpperInvariant() : DriverKey(x.Entry))
             .Select(group =>
             {
                 var latest = group.Last().Entry;

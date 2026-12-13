@@ -8,7 +8,7 @@ namespace RFactor1VR;
 // Independent of SessionRequest: rfpc owns the profiles, virtual mod filesystem and renderer.
 // Never stage Classic DLLs, change the original PLR or synthesize an RFM here.
 internal sealed record OpenDrive(string Mode = "menu", string Profile = "", string Series = "", string Car = "", string Track = "",
-    bool Loose = false, int Minutes = 840, int Weather = 0, int Scale = 1, int Opponents = 9, int Laps = 5,
+    bool Loose = true, int Minutes = 840, int Weather = 0, int Scale = 1, int Opponents = 9, int Laps = 5,
     int Width = 0, int Height = 0, bool VSync = true, int Samples = 0, bool Shadows = true, bool Ambient = true,
     bool Wet = true, string Filter = "", int Exposure = 0, bool Fullscreen = true, int EyeScale = 100,
     int DesktopMirrors = 1, int VrMirrors = 2, bool VrHud = true, int HudWidth = 160, int HudDistance = 130, int HudHeight = -8,
@@ -341,7 +341,7 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         return false;
     }
 
-    internal ProcessStartInfo Plan(OpenDrive drive, bool integrated, bool catalog = false, bool vr = false, bool hudBuild = true, bool driveApps = false, bool weatherApp = false, bool neuralBuild = false, bool parityBuild = false, string? replay = null, string? preview = null, bool mirrorBuild = false, bool chaseBuild = false, bool rulesBuild = false)
+    internal ProcessStartInfo Plan(OpenDrive drive, bool integrated, bool catalog = false, bool vr = false, bool hudBuild = true, bool driveApps = false, bool weatherApp = false, bool neuralBuild = false, bool parityBuild = false, string? replay = null, string? preview = null, bool mirrorBuild = false, bool chaseBuild = false, bool rulesBuild = false, Multiplayer? lobby = null)
     {
         if (vr && (catalog || !integrated || drive.EyeScale is < 50 or > 150))
             throw new IOException("VR requires the OpenXR engine and a resolution of 50–150%.");
@@ -407,7 +407,32 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
             Arg("RF1VRReplay", replay);
             if (vr) Arg("RF1VRReplayStereo", 1);
         }
-        if (integrated) Arg("RF1VRSession", catalog ? "catalog" : replay != null ? "replay" : drive.Mode);
+        if (lobby != null)
+        {
+            if (!integrated || !rulesBuild || catalog || replay != null || preview != null || drive.Profile.Length == 0)
+                throw new IOException("Choose a profile and the current Open-rFactor build for multiplayer.");
+            if (!Multiplayer.ValidName(lobby.PlayerName)) throw new IOException("Invalid player name. " + Multiplayer.NameHint);
+            Arg("RF1VRPlayerName", lobby.PlayerName);
+            Toggle("Internet List", false);
+            Toggle("Router Port", false);
+            Toggle("Mod Downloads", false);
+            Toggle("Mod Folders", false);
+            if (lobby.Host)
+            {
+                Arg("RF1VRRoom", lobby.Room);
+                Arg("RF1VRPlayers", lobby.Players);
+                Arg("RF1VRPort", lobby.Port);
+                Arg("RF1VRPractice", lobby.Practice);
+                Arg("RF1VRQualify", lobby.Qualify);
+                if (lobby.TrackDay) Arg("RF1VRTrackDay", 1);
+            }
+            else
+            {
+                Arg("RF1VRAddress", lobby.Endpoint);
+                if (lobby.JoinWithCar && drive.Car.Length > 0) Arg("RF1VRJoinCar", drive.Car);
+            }
+        }
+        if (integrated) Arg("RF1VRSession", lobby != null ? (lobby.Host ? "host" : "join") : catalog ? "catalog" : replay != null ? "replay" : drive.Mode);
         if (catalog) { Arg("Headless", 1); return start; }
         if (chaseBuild && replay == null && preview == null)
         {
@@ -700,8 +725,18 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         SafeFiles.WriteAtomically(Path.Combine(Run, "rf1vr-mirror.ini"), file.ToBytes());
     }
 
-    internal async Task<OpenCatalog?> Start(OpenDrive drive, bool catalog, Action<string> report, bool vr = false, string? replay = null, string? preview = null, Action<Process?>? session = null)
+    internal async Task<OpenCatalog?> Start(OpenDrive drive, bool catalog, Action<string> report, bool vr = false, string? replay = null, string? preview = null, Action<Process?>? session = null,
+        Multiplayer? lobby = null, string password = "")
     {
+        if (lobby != null)
+        {
+            lobby.Validate(password);
+            Multiplayer.OpenIdentity(Engine);
+            if (lobby.Round is { } round) drive = drive with { Series = round.Series, Car = round.Car, Track = round.Track, TrackMount = round.Mount };
+            drive = lobby.Host ? drive with { Mode = "race", Rules = lobby.Rules, Laps = lobby.Rules.Laps!.Value,
+                Opponents = lobby.Rules.Opponents!.Value, Minutes = lobby.Rules.StartTime!.Value, Weather = lobby.Weather, Scale = lobby.Scale }
+                : drive with { Mode = "menu" };
+        }
         var integrated = CheckEngine(out var supportsVr, out var hudBuild, out var live, out var driveApps, out var weatherApp, out var neuralBuild, out var parityBuild, out var stereoReplay, out var mirrorBuild, out var chaseBuild, out var rulesBuild, out var extended);
         if (vr && replay != null && !stereoReplay) throw new IOException("VR replays require the current Open-rFactor engine.");
         if (vr && !supportsVr) throw new IOException("Choose the OpenXR build of rfpc.exe with its 64-bit openxr_loader.dll.");
@@ -711,7 +746,8 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         if (drive.Mode != "menu" && drive.Track.Length != 0) scene["Scene File"] = ContentKey(Game, drive.Track, true, drive.TrackMount);
         var video = FilterSaves.ForTrack(new VideoSettings(DesktopFilter: drive.Filter, VrFilter: drive.VrFilter ?? drive.Filter), Game, scene, vr);
         var selected = vr ? video.VrFilter : video.DesktopFilter;
-        var start = Plan(drive with { Filter = live ? "" : selected }, integrated, catalog, vr, hudBuild, driveApps, weatherApp, neuralBuild, parityBuild, replay, preview, mirrorBuild, chaseBuild, rulesBuild);
+        var start = Plan(drive with { Filter = live ? "" : selected }, integrated, catalog, vr, hudBuild, driveApps, weatherApp, neuralBuild, parityBuild, replay, preview, mirrorBuild, chaseBuild, rulesBuild, lobby);
+        if (lobby != null) start.Environment[Multiplayer.Secret] = password;
         Directory.CreateDirectory(Run);
         if (File.Exists(Path.Combine(Run, "autotest.txt"))) throw new IOException("Remove autotest.txt from the Open-rFactor data folder first.");
         using var guard = new FileStream(Path.Combine(Folder, "session.lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
@@ -789,7 +825,7 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
             return parsed;
         }
         var status = File.ReadAllText(result);
-        var expected = preview != null ? "Showroom preview" : replay != null ? "Playing replay" : drive.Mode == "menu" ? "Menu" : "Driving " + drive.Mode;
+        var expected = lobby != null ? (lobby.Host ? "Hosting" : "Joined") : preview != null ? "Showroom preview" : replay != null ? "Playing replay" : drive.Mode == "menu" ? "Menu" : "Driving " + drive.Mode;
         if (status != expected) throw new IOException(status.StartsWith("Error:") ? status : "The requested session was not confirmed.");
         report("Open-rFactor closed. Last session · " + status);
         return null;

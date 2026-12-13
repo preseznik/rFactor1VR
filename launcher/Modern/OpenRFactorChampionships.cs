@@ -5,9 +5,18 @@ using System.Windows.Controls;
 
 internal sealed partial class OpenRFactorPages
 {
+    internal string SeasonsPath() => Path.Combine(Install.Folder, "championships", ProfileName() + ".json");
+    internal string RoundLayout(CoopRound stage)
+    {
+        var group = library?.Series.FirstOrDefault(s => s.Item.Id == stage.Series);
+        var layout = group?.Tracks.FirstOrDefault(t => t.Id == stage.Track && t.Mount == stage.Mount);
+        if (layout == null || !group!.Cars.Any(c => c.Id == stage.Car))
+            throw new IOException("Read content to locate the co-op series, car and track.");
+        return ResultsLayout(layout);
+    }
+
     private void BuildChampionships()
     {
-        string SeasonsPath() => Path.Combine(Install.Folder, "championships", ProfileName() + ".json");
         List<Championship> Seasons() => Championships.Load(SeasonsPath());
         var page = Page("Championships", "Championships");
         var seasons = Ui.Combo("OpenSeason");

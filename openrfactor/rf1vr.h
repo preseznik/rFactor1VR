@@ -2,10 +2,14 @@
    rFactor1VR desktop integration for Open-rFactor 0.8.0. Included by game/main.c.
    Selection is a single normal menu request. No autotest file, input playback or changes to the game root. */
 #pragma once
+#include <stdlib.h>
 
+extern void rf_net_launch(const char *name, const char *password, int port, int players, int ai, int practice, int qualifying);
 extern const char *pc_setting(const char *key, const char *def);
 extern int pc_setting_int(const char *key, int def);
 extern int apps_launch_pick(const char *vehicle, const char *track);
+extern void apps_rf_driver_name(const char *name);
+extern void race_rf_track_day(void);
 
 static int rf_pending, rf_preview_frame;
 static const char *rf_option(const char *name) { return pc_setting(name, ""); }
@@ -166,7 +170,8 @@ static void rf_prepare(const char *root) {
     const char *mode = rf_option("RF1VRSession"), *player = rf_option("RF1VRProfile");
     if (!*mode) return;
     if (!strcmp(mode, "catalog")) rf_catalog(root);
-    if (strcmp(mode, "menu") && strcmp(mode, "practice") && strcmp(mode, "race") && strcmp(mode, "replay") && strcmp(mode,"preview")) rf_fail("Unknown session.");
+    if (strcmp(mode, "menu") && strcmp(mode, "practice") && strcmp(mode, "race") && strcmp(mode, "replay") &&
+        strcmp(mode, "host") && strcmp(mode, "join") && strcmp(mode,"preview")) rf_fail("Unknown session.");
     if (*player) {
         int i, count = profile_scan(root);
         char name[PATH_CAP * 3];
@@ -177,17 +182,101 @@ static void rf_prepare(const char *root) {
     rf_pending = 1;
 }
 
-static void rf_number(const char *option, const char *key, int low, int high) {
+static int rf_int(const char *option, int low, int high) {
     int n = pc_setting_int(option, -1);
     if (n < low || n > high) rf_fail("Session setting out of range.");
-    settings_test_value(key, (float)n);
+    return n;
+}
+
+static void rf_number(const char *option, const char *key, int low, int high) {
+    char multi[64];
+    if (!strncmp(key, "QUICK ", 6) && !strcmp(rf_option("RF1VRSession"), "host")) {
+        snprintf(multi, sizeof(multi), "MULTI %s", key + 6);
+        key = multi;
+    }
+    settings_test_value(key, (float)rf_int(option, low, high));
+}
+
+/* Use the normal network handshake, team picker and monitor. Never save a room password in Multiplayer.ini. */
+static void rf_multiplayer(int host) {
+    char dir[PATH_CAP];
+    const char *password = getenv("RF1VR_ROOM_PASSWORD");
+    const char *driver = rf_option("RF1VRPlayerName");
+    if (strlen(driver) > 16 || driver[strspn(driver, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")])
+        rf_fail("Invalid multiplayer player name.");
+    apps_rf_driver_name(driver);
+    int practice = host ? rf_int("RF1VRPractice", 0, 165) : 0;
+    int qualify = host ? rf_int("RF1VRQualify", 0, 165) : 0;
+    if (!plat_net_available()) rf_fail("The network is unavailable.");
+    net_profile_dir(dir, sizeof(dir));
+    net_options_load(dir);
+    apps_test_game_mode(GAME_MODE_MULTIPLAYER);
+    settings_multi(1);
+    apps_mods_online(1);
+    rf_net_launch(host ? rf_option("RF1VRRoom") : NULL, password ? password : "",
+                  host ? rf_int("RF1VRPort", 1125, 65526) : 0, host ? rf_int("RF1VRPlayers", 2, 104) : 0,
+                  host ? rf_int("RF1VROpponents", 0, 32) : 0, practice, qualify);
+    if (!host) {
+        nav_open("MPLOBBY");
+        if (!net_join_start(rf_option("RF1VRAddress"))) rf_fail("Could not start the connection.");
+        apps_mp_join_begin();
+        rf_pending = 4;
+        rf_status("Joining");
+        return;
+    }
+    settings_test_value("Run Practice1", practice > 0);
+    settings_test_value("Run Practice2", 0);
+    settings_test_value("Run Practice3", 0);
+    settings_test_value("Run Practice4", 0);
+    settings_test_value("Run Qualify", qualify > 0);
+    /* A new driver cannot take a slot once the race session itself is loaded. */
+    settings_test_value("Run Warmup", !practice && !qualify);
+    rf_number("RF1VRTime", "Practice1StartingTime", 0, 1439);
+    rf_number("RF1VRTime", "QualifyingStartingTime", 0, 1439);
+    rf_number("RF1VRTime", "WarmupStartingTime", 0, 1439);
 }
 
 /* Called once after normal profile and menu initialisation. */
 static int rf_request(void) {
     const char *mode = rf_option("RF1VRSession");
+    int host = !strcmp(mode, "host");
+    if (rf_pending == 4) {
+        /* The normal join path opens the team's page after the server's content is mounted.
+           Leave the picker open when the requested car is taken, unavailable or ambiguous. */
+        const char *page = nav_page() ? nav_page()->name : "";
+        if (str_eq(page, "CLIENT TEAM SELECT")) {
+            const char *car = rf_option("RF1VRJoinCar");
+            const char *base = strrchr(car, '/');
+            char selected[PATH_CAP * 3];
+            rf_pending = 0;
+            rf_status("Joined");
+            if (*car && apps_test_vehicle_click(base ? base + 1 : car) && !apps_mp_used_chosen() &&
+                !strcmp(path_to_system(apps_vehicle_path(), selected, sizeof(selected)), car))
+                apps_button("APP_BUTTON_TEAMDRIVER");
+        } else if (str_eq(page, "JOIN FAILURE PAGE") || str_eq(page, "NO_PLAYER_CARS_PAGE") ||
+                   net_join_state(NULL, 0) == NET_JOIN_FAILED) {
+            char reason[192] = "", line[240];
+            net_join_state(reason, sizeof(reason));
+            snprintf(line, sizeof(line), "Error: %s", *reason ? reason : "Could not join this session.");
+            rf_pending = 0;
+            rf_status(line);
+        }
+        return 0;
+    }
     if (rf_pending == 2) {
         if (!race_active()) rf_fail("The selected session did not load.");
+        if (host) {
+            int port;
+            if (!net_host_start()) rf_fail("Could not open the multiplayer server.");
+            net_host_ports(&port, NULL);
+            if (port != pc_setting_int("RF1VRPort", 0)) {
+                net_close("Port in use");
+                rf_fail("Game port in use. Choose another port in Multiplayer.");
+            }
+            rf_pending = 0;
+            rf_status("Hosting");
+            return 0;
+        }
         rf_pending = 3;
         return APPS_REQ_DRIVE;
     }
@@ -207,14 +296,18 @@ static int rf_request(void) {
         rf_pending = 0;
         return APPS_REQ_PLAY_REPLAY;
     }
-    int race = !strcmp(mode, "race");
+    if (host || !strcmp(mode, "join")) {
+        rf_multiplayer(host);
+        if (!host) return 0;
+    }
+    int race = host || !strcmp(mode, "race");
     const RfmList *series = apps_rfm_list();
     char name[PATH_CAP * 3];
     int i;
     for (i = 0; i < series->count; ++i)
         if (!strcmp(path_to_system(series->items[i].file, name, sizeof(name)), rf_option("RF1VRSeries"))) break;
     if (i == series->count || !apps_test_series(series->items[i].file)) rf_fail("Series unavailable. Refresh content.");
-    apps_test_game_mode(race ? GAME_MODE_QUICKRACE : GAME_MODE_PRACTICE);
+    if (!host) apps_test_game_mode(race ? GAME_MODE_QUICKRACE : GAME_MODE_PRACTICE);
     if (!apps_launch_pick(rf_option("RF1VRCar"), rf_option("RF1VRTrack")))
         rf_fail("The selected car or layout is not available in this series. Refresh content.");
     if (!strcmp(mode,"preview")) {
@@ -235,7 +328,7 @@ static int rf_request(void) {
         rf_number("RF1VRLaps", "QUICK Race Laps", 1, 1500);
         rf_number("RF1VROpponents", "QUICK Opponents", 0, 103);
         if (*rf_option("RF1VRFinish")) rf_number("RF1VRFinish", "QUICK Race Finish Criteria", 0, 3);
-        else settings_test_value("QUICK Race Finish Criteria", 1);
+        else settings_test_value(host ? "MULTI Race Finish Criteria" : "QUICK Race Finish Criteria", 1);
         if (*rf_option("RF1VRDuration")) rf_number("RF1VRDuration", "QUICK Race Time", 1, 1440);
         if (*rf_option("RF1VRStrength")) rf_number("RF1VRStrength", "QUICK AI Driver Strength", 50, 120);
         if (*rf_option("RF1VRFormation")) rf_number("RF1VRFormation", "QUICK Formation Lap", 0, 4);
@@ -246,6 +339,10 @@ static int rf_request(void) {
              mode, apps_player_name(), apps_rfm()->file, apps_vehicle_path(), apps_track_path(),
              settings_value("RaceStartingTime", -1), settings_value("Weather", -1), port_value(PORT_TONE_EXPOSURE), port_on(PORT_BLOOM));
     log_line(line);
+    if (host && pc_setting_int("RF1VRTrackDay", 0)) {
+        race_rf_track_day();
+        log_line("Track Day: untimed practice only");
+    }
     rf_pending = 2;
     return APPS_REQ_LOAD_TRACK;
 }

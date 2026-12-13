@@ -87,6 +87,7 @@ internal sealed partial class ModernWindow : Window
     private readonly ComboBox engine = Ui.Combo("Engine");
     private PageInfo[]? originalPages;
     private OpenRFactorPages? openPages;
+    private readonly MultiplayerPage multiplayer;
     private bool OpenSelected => engine.SelectedIndex == 1;
 
     private readonly TextButton launchDesktop = Ui.Button("Launch", "Launch");
@@ -183,6 +184,13 @@ internal sealed partial class ModernWindow : Window
 
         BuildDrivePage();
         BuildChampionshipsPage();
+        multiplayer = new(() => OpenSelected ? openPages : null,
+            () => new(Ui.Selected(profile), Ui.Selected(mod), Ui.Selected(track), car.Text, track.Text, CurrentRace()),
+            () => content, StartMultiplayer, () => ShowPage("Drive"),
+            useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall);
+        multiplayer.ActionChanged += text => { launchDesktop.Text = text; launchVr.Text = text + " in VR"; };
+        Page("Multiplayer", "Drive", "Multiplayer", 1300).Add(multiplayer.Content);
+        RegisterOpenSections(multiplayer.Content);
         BuildTimesPage();
         BuildStatisticsPage();
         BuildCarsPage();
@@ -426,6 +434,12 @@ internal sealed partial class ModernWindow : Window
         if (currentPage == page.Key) return;
         currentPage = page.Key;
         pageHost.Content = page.Element;
+        if (page.Key == "Multiplayer") multiplayer.ShowMultiplayer();
+        else
+        {
+            if (!multiplayer.InSession) multiplayer.EndLobby();
+            launchDesktop.Text = "Launch"; launchVr.Text = "Launch VR";
+        }
         if (OpenSelected && openPages is { } open)
         {
             if (page.Key is "Times" or "Statistics") { open.RefreshResults(); FillTimes(); }
@@ -1021,6 +1035,7 @@ internal sealed partial class ModernWindow : Window
     // ---- launch ----
     private void Launch(bool vr)
     {
+        if (currentPage == "Multiplayer") { multiplayer.LaunchMultiplayer(vr); return; }
         if (OpenSelected) { _ = openPages!.Launch(vr); return; }
         if (SelectedInstall() is not { } game || content is null || Ui.Selected(profile) is not { } profileName) return;
         if (!SaveChoices()) return;
@@ -1038,13 +1053,23 @@ internal sealed partial class ModernWindow : Window
         }
     }
 
-    private void StartSession(SessionRequest request)
+    private bool StartMultiplayer(bool vr, Multiplayer lobby, string password)
+    {
+        if (SelectedInstall() is not { } game || content == null || Ui.Selected(profile) is not { } driver || !SaveChoices()) return false;
+        StartSession(LaunchPlan.Network(lobby, game, driver, vr, content, Ui.Selected(mod)!, Ui.Selected(car), Ui.Selected(track),
+            choices, presets, controls), password);
+        EnableActions();
+        return true;
+    }
+
+    private void StartSession(SessionRequest request, string password = "")
     {
         if (GameSession.Problem(request, GameSession.ProxySource()) is { } problem) throw new IOException(problem);
         GameSession.WriteRequest(request);
         var startInfo = new ProcessStartInfo(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "rFactor1VR.exe")) { UseShellExecute = false, CreateNoWindow = true };
         startInfo.ArgumentList.Add("--play");
         startInfo.ArgumentList.Add(GameSession.RequestPath(request.Game));
+        if (request.Lobby != null) startInfo.Environment[Multiplayer.Secret] = password;
         supervisor = Process.Start(startInfo) ?? throw new IOException("The session could not start.");
         sessionGame = request.Game;
         sessionTimer.Start();
@@ -1064,6 +1089,7 @@ internal sealed partial class ModernWindow : Window
             var exitCode = supervisor.ExitCode;
             supervisor.Dispose();
             supervisor = null;
+            if (multiplayer.InSession) multiplayer.FinishSession();
             sessionGame = null;
             ShowLastLog();
             if (roundSession is not null) roundSessionEnded = true; // its results come with LoadTimes
@@ -1096,6 +1122,7 @@ internal sealed partial class ModernWindow : Window
     private string originalStatus = "";
     private void SwitchEngine(bool useOpen)
     {
+        if (!multiplayer.SwitchingEngine) multiplayer.EndLobby();
         if (useOpen && openPages is null)
         {
             openPages = new(Owner32, SelectedInstall(), () => content);
@@ -1126,7 +1153,7 @@ internal sealed partial class ModernWindow : Window
         foreach (var page in originalPages)
         {
             // Keep one route table and one tab order. Only replace engine-specific content.
-            pages.Add(useOpen && page.Key is not ("Times" or "Statistics" or "GetMods" or "Replays" or "Screenshots" or "Setups" or "Cars" or "Tracks")
+            pages.Add(useOpen && page.Key is not ("Multiplayer" or "Times" or "Statistics" or "GetMods" or "Replays" or "Screenshots" or "Setups" or "Cars" or "Tracks")
                 ? page with { Element = openPages!.Pages[page.Key] } : page);
         }
         ++replaysVersion;
@@ -1144,7 +1171,7 @@ internal sealed partial class ModernWindow : Window
         }
         else { originalStatus = state.Text; FillTimes(); }
         currentGroup = currentPage = "";
-        ShowPage("Drive");
+        ShowPage(multiplayer.SwitchingEngine ? "Multiplayer" : "Drive");
         notice.Text = "";
         EnableActions();
     }
@@ -1153,6 +1180,7 @@ internal sealed partial class ModernWindow : Window
     {
         if (closing) return;
         var running = supervisor is not null || findingPreviews || previewBatch is not null;
+        multiplayer.Content.IsEnabled = !running && !(OpenSelected && openPages?.Busy == true);
         engine.IsEnabled = !running;
         if (OpenSelected && openPages is { } open)
         {
@@ -1343,6 +1371,7 @@ internal sealed partial class ModernWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        multiplayer.EndLobby();
         closed = true;
         sessionTimer.Stop();
         supervisor?.Dispose();

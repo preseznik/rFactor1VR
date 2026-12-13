@@ -16,7 +16,7 @@ samplerCUBE envMap : register(s3);
 #elif MATERIAL == 8
 sampler2D bumpMap : register(s1);
 samplerCUBE envMap : register(s2);
-#elif MATERIAL == 5
+#elif MATERIAL == 5 || MATERIAL == 10
 sampler2D secondMap : register(s1);
 samplerCUBE envMap : register(s2);
 #else
@@ -38,7 +38,7 @@ struct Input {
     float3 row0 : TEXCOORD4;
     float3 row1 : TEXCOORD5;
     float3 row2 : TEXCOORD6;
-#elif MATERIAL == 5
+#elif MATERIAL == 5 || MATERIAL == 10
     float2 detail : TEXCOORD1;
     float3 normal : TEXCOORD2;
     float3 view : TEXCOORD3;
@@ -55,6 +55,16 @@ float4 strength : register(c30); // road, paint, reflections, direct light
 float4 sunlight : register(c31); // weather RGB multiplier
 
 float3 Square(float3 x) { return x * x; }
+
+#if MATERIAL == 4
+// The fixed-function car shader supplies the reflection vector in TEXCOORD1.
+// Only RGB uses the texture factor. Coverage comes from the base and vertex.
+float4 FixedCoat(float2 uv : TEXCOORD0, float3 r : TEXCOORD1, float4 colour : COLOR0) : COLOR0 {
+    float4 base = tex2D(surfaceMap,uv);
+    float3 rgb = lerp(base.rgb, texCUBE(envMap,r).rgb, finish.x) * colour.rgb;
+    return float4(Square(rgb),base.a * colour.a);
+}
+#endif
 
 #if MATERIAL == 0
 // The verified light sprites use the texture's original coverage and vertex
@@ -81,7 +91,7 @@ float4 Surface(Input i, bool neutral, bool liveSky, out float4 mask) {
     specMask = tex2D(fourthMap, i.detail.zw).rgb;
 #elif MATERIAL == 1 || MATERIAL == 3 || MATERIAL == 7
     specMask = tex2D(secondMap, i.uv.zw).rgb;
-#elif MATERIAL == 5
+#elif MATERIAL == 5 || MATERIAL == 10
     specMask = tex2D(secondMap, i.detail).rgb;
 #endif
 #if MATERIAL == 7 || MATERIAL == 8
@@ -110,7 +120,7 @@ float4 Surface(Input i, bool neutral, bool liveSky, out float4 mask) {
     float asphalt = saturate(1 - 5 * chroma) * saturate(2 - 2 * dot(base.rgb, float3(.299,.587,.114)));
     mask.a = .49*finish.w*asphalt;
     road = strength.x * asphalt;
-    base.rgb = saturate(base.rgb + road * (.22 * base.rgb - .098));
+    base.rgb *= 1 - .30 * road * (1 - base.rgb);
     // Reuse mip-filtered stone detail in the road's own UV space. Taking a
     // difference rejects the texture's average tint and fades at a distance.
     float2 grainUV = i.uv.xy*4.7;
@@ -149,6 +159,11 @@ float4 Surface(Input i, bool neutral, bool liveSky, out float4 mask) {
 #elif MATERIAL == 9
     reflectivity = 1;
     alpha = (base.a + 1) * saturate(illumination.a);
+#elif MATERIAL == 10
+    // This additive cube variant takes its reflection mask from the specular
+    // texture, including in the alpha output. There is no blendPct constant.
+    reflectivity = dot(specMask, float3(.30,.59,.11));
+    alpha = (base.a + reflectivity) * saturate(illumination.a) * i.colour.a;
 #else
     alpha *= 2;
 #endif
@@ -196,6 +211,9 @@ float4 Surface(Input i, bool neutral, bool liveSky, out float4 mask) {
     float3 reflected = Square(env) * lerp(energy, .36*energy + .64, strength.z);
     float glint = pow(saturate(dot(n,normalize(l+v))), max(48, 1.75 * gloss.a));
     float3 coat = strength.y * reflectivity * glint * nl * incident * (1.4 + fresnel);
+    // Give the paint under the clear coat some depth away from the sun glint.
+    float luminance = dot(diffuse, float3(.299,.587,.114));
+    diffuse = max(0, lerp(luminance, diffuse, 1 + .24 * strength.y));
     // Pigmented base coat under the colourless lacquer. Keep the reflected
     // horizon neutral at grazing angles and honour the original paint mask.
     float metal = finish.y * saturate(reflectivity) * (1-fresnel);

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.23 (Experimental)
+
+**Multiplayer on desktop and in VR**
+
+- Host or join races from **Drive → Multiplayer**. Browse LAN and Internet rooms, connect by IP or save favourites. Selecting a listed room automatically switches to the right engine. The 32-bit and 64-bit games still run separate races.
+- Set a player name for both engines. Host a race weekend, open a track day or run a co-op championship with its own standings. LAN lobbies let drivers mark themselves ready before launch.
+- Search and filter rooms by engine, event, weather or installed content. See human driver counts and approximate regions. Internet ping measures the host’s connection to Cloudflare, so your own latency may differ.
+- Internet listing is opt-in. The launcher handles access automatically, with no account or activation code. It requests the host’s address only when you click **Join**. Hosts still need reachable game and query ports.
+
+**Graphics, weather and VR**
+
+- Improved **Materials** and **Road & light** in both engines. More cars respond to paint and reflection adjustments. Fixed a 32-bit issue where some cars in traffic could disable HDR and emissive lighting.
+- In **Open-rFactor**, changing the sky now clears visible rain and spray, even after starting in Monsoon. Choose **Original** to follow the session again. Weather overrides leave tyre grip unchanged.
+- Fixed an upside-down copy of the car floating above the **Open-rFactor VR chase camera**.
+- Open-rFactor now looks for loose mods outside the **Mods** folder by default.
+
+VR checks used an OpenXR test compositor. Physical headset testing is still pending.
+
+Built on [Open-rFactor, by retromodding90](https://github.com/retromodding90/Open-rFactor).
+
 ## 0.1.22 (Experimental)
 
 **Movable in-game apps**

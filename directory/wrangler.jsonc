@@ -1,0 +1,17 @@
+{
+  "name": "rfactor1vr-directory",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-03-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": false },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "rfactor1vr-directory", "database_id": "REPLACE_WITH_D1_ID" }
+  ],
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "13481", "simple": { "limit": 30, "period": 60 } },
+    { "name": "REGISTRATION", "namespace_id": "13482", "simple": { "limit": 8, "period": 60 } },
+    { "name": "JOIN", "namespace_id": "13483", "simple": { "limit": 6, "period": 60 } }
+  ]
+}

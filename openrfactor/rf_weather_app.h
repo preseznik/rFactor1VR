@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
    Visual overrides for the driving Weather app. The simulation owns its clock and weather. */
 static const char *const rf_sky_names[] = {"Original", "Clear", "Broken cloud", "Overcast", "Changing"};
-RfWeather rf_weather = {0, -1, 0, 55, 0};
+RfWeather rf_weather = {0, -1, 0, 55, 0, 0};
 static RfWeather rf_launch_weather;
 static int rf_drag_time;
 enum { RF_RAIL_LEFT = 42, RF_RAIL_RIGHT = 318 };
@@ -12,6 +12,7 @@ static int rf_weather_setting(const char *key, int fallback, int low, int high) 
 }
 
 static void rf_weather_init(void) {
+    rf_weather.dry = 0;
     rf_weather.mode = rf_weather_setting("RF1VRSkyMode", 0, 0, 4);
     rf_weather.minutes = rf_weather_setting("RF1VRSkyMinutes", -1, -1, 1439);
     if (!rf_weather.mode) rf_weather.minutes = -1;
@@ -34,9 +35,9 @@ static int rf_time_available(void) {
 static void rf_weather_changed(void) {
     if (rf_stats) {
         char msg[200];
-        snprintf(msg, sizeof(msg), "Weather app: mode %d sky %d race %d layers %d scatter %d shadows %d rain %.2f wet %.2f",
+        snprintf(msg, sizeof(msg), "Weather app: mode %d sky %d race %d layers %d scatter %d shadows %d rain %.2f wet %.2f visual rain %.2f wet %.2f",
                  rf_weather.mode, rf_weather.minutes, rf_race_minutes(), rf_weather.layered,
-                 rf_weather.scattering, rf_weather.shadows, weather_rain(), weather_wet_on());
+                 rf_weather.scattering, rf_weather.shadows, weather_rain(), weather_wet_on(), rf_visual_rain(), rf_visual_wet());
         log_line(msg);
     }
 }
@@ -71,6 +72,8 @@ static void rf_weather_click(int row, float x) {
     switch (row) {
     case 1:
         rf_weather.mode = (rf_weather.mode + (x < 32 ? 4 : 1)) % 5;
+        /* Only an explicit preset change replaces session precipitation. */
+        rf_weather.dry = rf_weather.mode != 0;
         if (!rf_weather.mode) rf_weather.minutes = -1;
         break;
     case 2:
@@ -97,7 +100,8 @@ static void rf_weather_click(int row, float x) {
         *value = (int)fminf(100,fmaxf(0,*value + (x < 180 ? -5 : 5)));
         break;
     }
-    case 8: rf_weather = rf_launch_weather; break;
+    case 8: rf_weather.dry = !rf_weather.dry; break;
+    case 9: rf_weather = rf_launch_weather; break;
     default: return;
     }
     rf_weather_changed();

@@ -15,7 +15,7 @@ using RFactor1VR.Modern;
 internal static class ModernTests
 {
     private static readonly string[] Pages =
-        ["Drive", "Championships", "Times", "Statistics", "Cars", "Tracks", "Mods", "GetMods", "Setups", "Replays", "Screenshots", "Video", "VR", "Controls", "Apps", "Advanced", "Logs"];
+        ["Drive", "Championships", "Multiplayer", "Times", "Statistics", "Cars", "Tracks", "Mods", "GetMods", "Setups", "Replays", "Screenshots", "Video", "VR", "Controls", "Apps", "Advanced", "Logs"];
 
     public static void Run(string output, string? game, Action<bool, string> check)
     {
@@ -34,6 +34,87 @@ internal static class ModernTests
             }
         }
         finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    private static void MultiplayerPage(ModernWindow window, string shots, bool open, Action<bool,string> check)
+    {
+        var host = window.FindForTest<System.Windows.Controls.RadioButton>("HostMode")!;
+        var join = window.FindForTest<System.Windows.Controls.RadioButton>("JoinMode")!;
+        var practice = window.FindForTest<Tick>("PracticeOn")!;
+        var qualify = window.FindForTest<Tick>("QualifyOn")!;
+        var online = window.FindForTest<Tick>("InternetHost")!;
+        var publish = window.FindForTest<Tick>("PublishRoom")!;
+        var alias = window.FindForTest<System.Windows.Controls.TextBox>("MultiplayerPlayerName")!;
+        check(alias.MaxLength == Multiplayer.NameLimit && Multiplayer.ValidName(alias.Text) &&
+            window.FindForTest<TextButton>("LobbyDrive")!.Text == "Choose car and track…",
+            "Multiplayer shows the player name and explains the Quick drive shortcut");
+        host.IsChecked = true;
+        Pump(() => false, 50);
+        check(window.FindForTest<TextButton>("Launch")?.Text == "Host" &&
+            window.FindForTest<Modern.ValueSlider>("RoomClock") != null && window.FindForTest<NumberBox>("RoomSeats")?.Maximum == (open ? 104 : 32),
+            "Multiplayer host uses this engine’s driver limit and shared time slider");
+        check(online.IsEnabled && !online.Checked && !publish.Checked, "Internet hosting requires opt-in");
+        online.Checked = true;
+        check(publish.Checked, "Header Internet checkbox enables listing");
+        publish.Checked = false;
+        check(!online.Checked, "Host setting clears header Internet checkbox");
+        publish.Checked = true;
+        check(online.Checked, "Host setting enables header Internet checkbox");
+        alias.Text = "Racer42";
+        alias.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+        var savedName = Path.Combine(LauncherSettings.DataDirectory, "multiplayer-name.txt");
+        check(File.Exists(savedName) && File.ReadAllText(savedName) == "Racer42", "Player name remembered locally");
+        var paste = new DataObjectPastingEventArgs(new System.Windows.DataObject(DataFormats.UnicodeText,"A +host"),false,DataFormats.UnicodeText);
+        alias.RaiseEvent(paste);
+        check(paste.CommandCancelled, "Reject pasted commands in player names");
+        alias.Text = "";
+        alias.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+        check(File.ReadAllText(savedName) == "Racer42", "An empty player name cannot replace a saved name");
+        alias.Text = "Racer42";
+        Render(window, Path.Combine(shots, (open ? "Open-" : "") + "Host.png"));
+        var mode = window.FindForTest<ComboBox>("MultiplayerEvent")!;
+        mode.SelectedIndex = 1;
+        check(!practice.IsEnabled && !qualify.IsEnabled, "Track Day locks the weekend schedule");
+        mode.SelectedIndex = 2;
+        check(window.FindForTest<ComboBox>("CoopSeason") != null && practice.IsEnabled && qualify.IsEnabled,
+            "Co-op has a separate calendar and a configurable race weekend");
+        mode.SelectedIndex = 0;
+        practice.Checked = qualify.Checked = false;
+        check(!window.FindForTest<NumberBox>("PracticeLength")!.IsEnabled && !window.FindForTest<NumberBox>("QualifyLength")!.IsEnabled,
+            "Race-only disables both durations");
+        practice.Checked = qualify.Checked = true;
+        join.IsChecked = true;
+        check(!online.IsEnabled && !online.Checked && !publish.Checked, "Leaving Host clears both Internet controls");
+        check(window.FindForTest<TextButton>("LaunchVR")?.Text == "Join in VR" && window.FindForTest<SortableList>("LanRooms") != null,
+            "Join uses the standard VR launch and LAN browser");
+        if (open)
+        {
+            var selector = window.FindForTest<ComboBox>("MultiplayerEngine")!;
+            var rooms = window.FindForTest<SortableList>("LanRooms")!;
+            var item = new LanRoom(Guid.NewGuid(),"D3D9/1.255","Test room",34397,"SERIES","TRACK","5 laps",12,false,true);
+            rooms.Fill([ListRow.Of(new LanEntry(item,System.Net.IPAddress.Loopback,4),("LAN",null)),
+                ListRow.Of(new LanEntry(item with { Engine = "Vulkan/22/" + new string('a',64), Port = 0 },null,0),("Internet",null))]);
+            rooms.SelectedIndex = 0;
+            check(selector.SelectedIndex == 0 && rooms.SelectedIndex == 0 && window.FindForTest<Modern.ValueSlider>("OpenClock") == null,
+                "Choosing a 32-bit room changes the main engine and keeps the selected server");
+            rooms.SelectedIndex = 1;
+            check(alias.Text == "Racer42", "Switching engines keeps the multiplayer player name");
+            check(selector.SelectedIndex == 1 && window.FindForTest<Modern.ValueSlider>("OpenClock") != null &&
+                window.FindForTest<System.Windows.Controls.TextBox>("RoomAddress")!.Text.Length == 0,
+                "Choosing an Internet room selects Vulkan without revealing an address");
+            selector.SelectedIndex = 0;
+            check(rooms.SelectedIndex < 0 && window.FindForTest<System.Windows.Controls.TextBox>("RoomAddress")!.Text.Length == 0,
+                "Manual engine change clears the old target");
+            var address = window.FindForTest<System.Windows.Controls.TextBox>("RoomAddress")!;
+            var saved = window.FindForTest<ComboBox>("FavouriteServers")!;
+            address.Text = "192.0.2.1:34397";
+            window.FindForTest<TextButton>("SaveFavourite")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            selector.SelectedIndex = 1;
+            saved.SelectedIndex = 0;
+            check(selector.SelectedIndex == 0 && address.Text == "192.0.2.1:34397", "A favourite restores the saved engine before direct join");
+            window.FindForTest<TextButton>("RemoveFavourite")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            selector.SelectedIndex = 1;
+        }
     }
 
     // Which interface opens: the Modern one, unless the Classic one was chosen.
@@ -79,6 +160,7 @@ internal static class ModernTests
             {
                 window.ShowPage(key);
                 check(window.CurrentPage == key && window.Content is Grid, $"page {key} opens");
+                if (key == "Multiplayer") MultiplayerPage(window, shots, false, check);
             }
             var current = window.CurrentChoicesForTest();
             check(current is { Runtime: OpenXrRuntimes.SteamVr, Mirrors: 2, PadRumble: 150, Start: StartModes.Race, ClassicInterface: false, VrResolutionPercent: 80 },
@@ -115,6 +197,7 @@ internal static class ModernTests
                 window.ShowPage(page);
                 Pump(() => false, 50);
                 Render(window, Path.Combine(shots, "Open-" + page + ".png"));
+                if (page == "Multiplayer") MultiplayerPage(window, shots, true, check);
             }
             foreach (var name in new[] { "OpenCopyDrive", "OpenLiveFilters", "OpenPresetMirrors", "OpenRefresh", "OpenShader",
                          "OpenLanguage", "OpenWidescreen", "OpenMultiView", "PanelKey0", "PanelPad9", "PanelWheel12",

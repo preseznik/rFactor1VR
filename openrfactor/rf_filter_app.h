@@ -600,7 +600,8 @@ void rf_filter_draw(void) {
                 LABEL(9,7,"-"); LABEL(42,7,line); LABEL(330,7,"+");
             }
         } else { LABEL(9,5,"Choose a time or sky to edit weather"); }
-        LABEL(9,8,"Restore launch weather and time");
+        LABEL(9,8,rf_weather.dry ? "Rain off  (grip unchanged)" : "Rain from session  (grip unchanged)");
+        LABEL(9,9,"Restore launch weather and time");
     } else if(rf_panel){
         char line[120];
         if(rf_panel==RF_SEAT){
@@ -639,7 +640,11 @@ void rf_filter_draw(void) {
                     continue;
                 }
                 if(k==RM_ON || k==RM_AUTO_LIGHTS)snprintf(line,sizeof(line),"%s  %s",rf_mat_label[k],rf_mat[k]?"ON":"OFF");
-                else {LABEL(9,j+2,"-");LABEL(330,j+2,"+");snprintf(line,sizeof(line),"%s  %d%%",rf_mat_label[k],rf_mat[k]);}
+                else {
+                    LABEL(9,j+2,"-"); LABEL(330,j+2,"+");
+                    if (k==RM_WET && !rf_mat[k]) snprintf(line,sizeof(line),"Wet road  Auto");
+                    else snprintf(line,sizeof(line),"%s  %d%%",rf_mat_label[k],rf_mat[k]);
+                }
                 LABEL(35,j+2,line);
             }
             LABEL(9,9,"Restore launch settings");

@@ -21,9 +21,9 @@ namespace {
 
 // Each variant is a full GetFunction SHA-256 on both supported builds. The size
 // check only limits hashing. Cached interfaces are held until eviction or Reset.
-enum class Kind { Other, Caster, Receiver, Unlit, Diffuse, Specular, Layered, Bump,
-                  Coat, CoatMap, Reflect, BumpCoat, BumpReflect, AddCoat };
-constexpr unsigned materialCount = unsigned(Kind::AddCoat) - unsigned(Kind::Diffuse) + 1;
+enum class Kind { Other, Caster, Receiver, Unlit, FixedCoat, Diffuse, Specular, Layered, Bump,
+                  Coat, CoatMap, Reflect, BumpCoat, BumpReflect, AddCoat, SpecMapCoat };
+constexpr unsigned materialCount = unsigned(Kind::SpecMapCoat) - unsigned(Kind::Diffuse) + 1;
 static_assert(std::size(kEnhanced) == materialCount && std::size(kLinear) == materialCount);
 constexpr unsigned firstCoat = unsigned(Kind::Coat) - unsigned(Kind::Diffuse);
 static_assert(std::size(kReflectSky) == materialCount-firstCoat && std::size(kLinearSky) == std::size(kReflectSky));
@@ -36,6 +36,7 @@ constexpr Signature pixels[] = {
     {1088, Kind::BumpCoat, "84877544fb08e0cb8cc827fd92703c10787d69f87c1405a97c7ae1a8e827aae1"},
     {812, Kind::BumpReflect, "e8953fcc45636ce60b0ef4630843e11d4d31e5cde0c2514bc6b5336a13281fe5"},
     {788, Kind::AddCoat, "90e0939699f72504131fd9bf1297b65424ea01adc655fd075d8b3f3cd9a5e3a1"},
+    {928, Kind::SpecMapCoat, "a23dd41e0fd65756cc5b396cad94d815ace8579a44eb29e64d2687c42af78aef"},
     {712, Kind::Specular, "58285e4a5d0fd0c22a23da3cb0d93cc273bcfddc71613e2a3442ec8a66c1ba4c"},
     {876, Kind::Layered, "297f0e941961e24d143a6af07d71375b5688622053f69e9c658e5367a0d33800"},
     {856, Kind::Bump, "488f83c1ac01aa2b9055927a0cb9ee65b28bf3983ccd2d15283c9d66587acd5f"},
@@ -44,6 +45,8 @@ constexpr Signature pixels[] = {
     {104, Kind::Receiver, "263f526b4d23847b76f89a4c59f8e1d62ea419c041dc83bd908ca1d34908767e"},
 };
 constexpr Signature vertices[] = {
+    {892, Kind::FixedCoat, "7193e6ab4a726ef66dc6c2ce126d71e9e885181cc557cf499fdef3e8fa91d909"},
+    {2452, Kind::FixedCoat, "005cf20cfebb4ab6e3cb5191c6d1f4d5453605d5fb33b18f6c143976897b4497"},
     {548, Kind::Unlit, "b32d6df61ccc959ce1a03562e3f9fd7dce1be88f2c1a414fee09d2f098c3d6ae"},
     {1124, Kind::Coat, "4c4e366f4eacf5e1b37a4db294d34da4121b84d07a2e14cf49224c697b5e1e7e"},
     {1148, Kind::CoatMap, "b2dc5e70121f4baacd5d2864c72ecff44c65959c40654b2489f3b4f6de0324ac"},
@@ -64,7 +67,7 @@ Kind Identify(T* shader, std::span<const Signature> table) {
     if(FAILED(shader->GetFunction(nullptr, &size))) return Kind::Other;
     for(const auto& item : table) {
         if(item.bytes != size) continue;
-        BYTE code[1512], digest[32];
+        BYTE code[2452], digest[32];
         if(size > sizeof code || FAILED(shader->GetFunction(code, &size)) || size != item.bytes ||
            BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, code, size, digest, sizeof digest) < 0)
             return Kind::Other;
@@ -135,7 +138,7 @@ struct State {
     IDirect3DDevice9* owner{};
     ShaderCache<IDirect3DPixelShader9> ps;
     ShaderCache<IDirect3DVertexShader9> vs;
-    ComPtr<IDirect3DPixelShader9> programs[9][materialCount], glow[2], saved;
+    ComPtr<IDirect3DPixelShader9> programs[9][materialCount], glow[2], fixedCoat, saved;
     float savedStrength[12]{};
     bool failed{}, noLight[9][materialCount]{}, internal{};
     Hemisphere sky;
@@ -362,7 +365,8 @@ bool Opaque(IDirect3DDevice9* device, Kind kind) {
        FAILED(device->GetPixelShaderConstantF(0, ambient, 1)) ||
        !(ambient[0] < 1 || ambient[1] < 1 || ambient[2] < 1)) return false;
     const unsigned stages = kind == Kind::Layered || kind == Kind::BumpCoat ? 4 :
-        kind == Kind::Bump || kind == Kind::BumpReflect || kind == Kind::CoatMap ? 3 : kind == Kind::Diffuse ? 1 : 2;
+        kind == Kind::Bump || kind == Kind::BumpReflect || kind == Kind::CoatMap || kind == Kind::SpecMapCoat ? 3 :
+        kind == Kind::Diffuse ? 1 : 2;
     for(unsigned i = 0; i < stages; ++i) {
         if(i && (FAILED(device->GetTexture(i, &tex)) || !tex)) return false;
         if(kind >= Kind::Coat && i + 1 == stages) {
@@ -674,13 +678,47 @@ void Cleared(IDirect3DDevice9* device, DWORD count, DWORD flags, D3DCOLOR colour
     if(FrameTracing()) Log("lighting: %u mask surface %p owned by texture %p", side,slot->original.Get(),slot->stock.Get());
 }
 
+// Older cars can use the fixed-function texture combiner with a vertex shader.
+// Match the complete base / cube / diffuse chain before replacing it in HDR.
+static bool BindFixedCoat(IDirect3DDevice9* d) {
+    constexpr D3DTEXTURESTAGESTATETYPE keys[]{D3DTSS_COLOROP,D3DTSS_COLORARG1,D3DTSS_COLORARG2,
+        D3DTSS_ALPHAOP,D3DTSS_ALPHAARG1,D3DTSS_ALPHAARG2,D3DTSS_RESULTARG};
+    constexpr DWORD stages[][std::size(keys)]{
+        {D3DTOP_SELECTARG1,D3DTA_TEXTURE,D3DTA_CURRENT,D3DTOP_SELECTARG1,D3DTA_TEXTURE,D3DTA_CURRENT,D3DTA_CURRENT},
+        {D3DTOP_BLENDFACTORALPHA,D3DTA_TEXTURE,D3DTA_CURRENT,D3DTOP_SELECTARG1,D3DTA_CURRENT,D3DTA_CURRENT,D3DTA_CURRENT},
+        {D3DTOP_MODULATE,D3DTA_CURRENT,D3DTA_DIFFUSE,D3DTOP_MODULATE,D3DTA_CURRENT,D3DTA_DIFFUSE,D3DTA_CURRENT}
+    };
+    DWORD value{}, factor{};
+    for(unsigned stage=0; stage<std::size(stages); ++stage)
+        for(unsigned k=0; k<std::size(keys); ++k)
+            if(FAILED(d->GetTextureStageState(stage,keys[k],&value)) || value!=stages[stage][k]) return false;
+    ComPtr<IDirect3DBaseTexture9> base, cube;
+    if(FAILED(d->GetTextureStageState(3,D3DTSS_COLOROP,&value)) || value!=D3DTOP_DISABLE ||
+       FAILED(d->GetTexture(0,&base)) || !base || base->GetType()!=D3DRTYPE_TEXTURE ||
+       FAILED(d->GetTexture(1,&cube)) || !cube || cube->GetType()!=D3DRTYPE_CUBETEXTURE ||
+       FAILED(d->GetRenderState(D3DRS_TEXTUREFACTOR,&factor))) return false;
+    if(!s.fixedCoat) {
+        if(FAILED(d->CreatePixelShader(reinterpret_cast<const DWORD*>(kFixedCoat[0]),&s.fixedCoat))) return false;
+        Log("scene HDR: fixed-function car reflections ready");
+    }
+    const float blend[]{(factor >> 24)/255.f,0,0,0};
+    if(FAILED(d->GetPixelShaderConstantF(29,s.savedStrength,3)) || FAILED(d->SetPixelShaderConstantF(29,blend,1))) return false;
+    if(SUCCEEDED(d->SetPixelShader(s.fixedCoat.Get()))) return true;
+    if(FAILED(d->SetPixelShaderConstantF(29,s.savedStrength,1))) Disable("restore cube blend");
+    return false;
+}
+
 Change Prepare(IDirect3DDevice9* device, bool buffered) noexcept {
     if(s.internal) return Change::None;
     if(device == recording) { RejectCaster(); return Change::None; }
     if(!s.caster && (s.mainView || (!Effects().softLighting && !Effects().materials && !s.count.maps && s.eye != 1))) return Change::None;
     ComPtr<IDirect3DPixelShader9> ps;
     ComPtr<IDirect3DVertexShader9> vs;
-    const auto kind = SUCCEEDED(device->GetPixelShader(&ps)) ? s.ps.Lookup(ps.Get(), pixels) : Kind::Other;
+    if(FAILED(device->GetPixelShader(&ps))) {
+        if(s.caster) RejectCaster();
+        return Change::None;
+    }
+    const auto kind = s.ps.Lookup(ps.Get(), pixels);
     if(s.caster) {
         if(buffered && kind == Kind::Caster && SUCCEEDED(device->GetVertexShader(&vs)) &&
            s.vs.Lookup(vs.Get(), vertices) == Kind::Caster) return Cast(device);
@@ -688,6 +726,9 @@ Change Prepare(IDirect3DDevice9* device, bool buffered) noexcept {
         return Change::None;
     }
     const auto& config = Effects();
+    if(!ps && device==hdr::pending && SUCCEEDED(device->GetVertexShader(&vs)) &&
+       s.vs.Lookup(vs.Get(),vertices)==Kind::FixedCoat && hdr::Bound(device) && BindFixedCoat(device))
+        return Change::Linear;
     // Validate the complete shader pair, texture upload and draw state. Never
     // infer a lamp from brightness, texture dimensions or clock time.
     if(config.emissive && device==hdr::pending && (kind==Kind::Unlit || kind==Kind::Diffuse)) {
@@ -713,7 +754,8 @@ Change Prepare(IDirect3DDevice9* device, bool buffered) noexcept {
     }
     const bool diffuse = kind >= Kind::Diffuse && (config.materials || (kind <= Kind::Bump && config.softLighting));
     if(!diffuse && !(kind == Kind::Receiver && GetConfig().detailedShadows)) return Change::None;
-    if(FAILED(device->GetVertexShader(&vs)) || s.vs.Lookup(vs.Get(), vertices) != (kind == Kind::AddCoat ? Kind::Coat : kind)) return Change::None;
+    const Kind vertexKind = kind == Kind::AddCoat ? Kind::Coat : kind == Kind::SpecMapCoat ? Kind::CoatMap : kind;
+    if(FAILED(device->GetVertexShader(&vs)) || s.vs.Lookup(vs.Get(), vertices) != vertexKind) return Change::None;
     if(diffuse) ++s.count.candidates;
     if(!stereo::WorldTarget(device)) return Change::None;
     if(kind == Kind::Receiver) return Receive(device);

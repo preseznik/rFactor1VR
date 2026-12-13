@@ -71,6 +71,8 @@ internal sealed record ResultFile(string Path, string Setting, string PlayerFile
     // A layout, as the player sees it: the GDB's TrackName (TrackCourse), else its event or venue.
     public string Track => ModCatalog.FirstNonEmpty(Course, Event, Venue);
     public bool OpenRFactorResult { get; init; }
+    public string ServerName { get; init; } = "";
+    public bool Dedicated { get; init; }
 }
 
 internal static class RaceResults
@@ -106,7 +108,8 @@ internal static class RaceResults
         return new ResultFile(path, Text(results, "Setting"), Text(results, "PlayerFile"), Time(results, "DateTime"), Text(results, "Mod"),
             Text(results, "Season"), Text(results, "TrackVenue"), Text(results, "TrackCourse"), Text(results, "TrackEvent"),
             Number(results, "TrackLength") ?? 0, Text(results, "GameVersion"), sessions)
-            { OpenRFactorResult = Text(results, "Simulator").Equals("Open-rFactor", StringComparison.OrdinalIgnoreCase) };
+            { OpenRFactorResult = Text(results, "Simulator").Equals("Open-rFactor", StringComparison.OrdinalIgnoreCase),
+                ServerName = Text(results, "ServerName"), Dedicated = Text(results, "Dedicated") == "1" };
     }
 
     private static ResultSession ParseSession(XElement session) =>

@@ -38,12 +38,14 @@ extern unsigned rf_neural_revision;
 extern int rf_neural_state, rf_neural_ms10;
 extern unsigned rf_neural_fresh, rf_neural_reused, rf_neural_skipped;
 typedef struct RfWeather {
-    int mode, minutes, layered, scattering, shadows;
+    int mode, minutes, layered, scattering, shadows, dry;
 } RfWeather;
 extern RfWeather rf_weather;
 typedef struct RfDepthProfile { int density, start, half_distance, colour, ao_range, ao_steps; } RfDepthProfile;
 extern RfDepthProfile rf_depth_profile;
 float rf_visual_clouds(float original);
+float rf_visual_rain(void);
+float rf_visual_wet(void);
 float rf_darkness(void);
 int rf_automatic_headlights(void);
 int rf_app_visible(void);

@@ -280,6 +280,7 @@ void End(IDirect3DDevice9* d) noexcept {
 }
 
 bool Ready(unsigned eye) noexcept { return p.views[eye].ready; }
+bool Failed() noexcept { return p.failed; }
 IDirect3DSurface9* DesktopInput(IDirect3DSurface9* normal) noexcept {
     return p.views[0].ready ? p.views[0].Target() : normal;
 }

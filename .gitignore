@@ -6,6 +6,12 @@ artifacts/
 __pycache__/
 *.user
 *.log
+/directory/node_modules/
+/.wrangler/
+/directory/.wrangler/
+/directory/.dev.vars*
+/directory/.env*
+/directory/wrangler.local.jsonc
 
 # Same publishing rule as DIRT3VR: only what builds the mod and its installer is published.
 # Development notes, tests and research or diagnostic tools stay in the local checkout.

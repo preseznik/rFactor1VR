@@ -19,7 +19,7 @@ internal static class OpenRFactorTests
               Value("RF1VRSeries") == drive.Series && Value("RF1VRCar") == drive.Car && Value("RF1VRTrack") == drive.Track,
             "Open-rFactor data isolation and exact paths with spaces");
         check(Value("RF1VRTime") == "1070" && Value("RF1VRWeather") == "2" && Value("RF1VROpponents") == "4" &&
-              Value("RF1VRLaps") == "3" && Value("~Mods Folder Only") == "1", "Open-rFactor race and content defaults");
+              Value("RF1VRLaps") == "3" && Value("~Mods Folder Only") == "0", "Open-rFactor races include loose mods by default");
         check(Value("~Tone Mapping Exposure") == "5" && Value("~Auto Exposure") == "1" && Value("~Bloom") == "1" &&
               Value("RF1VRSaturation") == "88" && Value("RF1VRContrast") == "108", "Open-rFactor native preset mapping");
         var appDrive = drive with { DesktopMaterials = new(EnhancedMaterials: true, Asphalt: 122, FollowHeadlights: true),
@@ -51,9 +51,11 @@ internal static class OpenRFactorTests
         check(!game.Plan(depthDrive,true,driveApps:true).ArgumentList.Contains("--RF1VRHazeDensity") &&
               !game.Plan(depthDrive,true,vr:true,driveApps:true,neuralBuild:true).ArgumentList.Contains("--RF1VRAORange"),
               "Preserve older engine arguments and separate headset depth settings");
-        var scan = game.Plan(drive with { Loose = true }, true, true).ArgumentList;
+        var scan = game.Plan(drive, true, true).ArgumentList;
         check(scan.Contains("catalog") && scan.Contains("--Headless") && !scan.Contains("--RF1VRCar") &&
-              scan[scan.IndexOf("--~Mods Folder Only") + 1] == "0", "Open-rFactor loose mod scan");
+              Value("~Mods Folder Only",scan) == "0", "Open-rFactor scans loose mods by default");
+        check(Value("~Mods Folder Only",game.Plan(drive with { Loose=false },true,true).ArgumentList) == "1",
+            "Open-rFactor can still restrict scans to the Mods folder");
         var standard = game.Plan(new(), false);
         check(!standard.ArgumentList.Any(k => k.StartsWith("--RF1VR")), "Stock rfpc main menu does not require the bridge");
         void Reject(Action run, string label)
@@ -97,6 +99,8 @@ internal static class OpenRFactorTests
         check(Mirrors(drive,true)=="4", "Reset car mirrors falls back to the series");
         File.Delete(seriesPath);
         check(Mirrors(drive,true)=="2", "Reset series mirrors falls back to VR settings");
+        File.WriteAllText(Path.Combine(game.Folder,"drive.json"), """{"Profile":"Player"}""");
+        check(game.Load() is { Profile:"Player", Loose:true }, "Older settings without a loose mod preference include installed mods");
         game.Save(drive);
         check(game.Load() == drive && (game with { Game = folder + "2" }).Load() == new OpenDrive(), "Independent installation settings");
         var chase = drive with { Runtime = OpenXrRuntimes.Vdxr, ChaseCamera = new(125, 175, true, true, 15) };
@@ -219,7 +223,7 @@ internal static class OpenRFactorTests
         check(game.CheckEngine(out _,out _,out _,out _,out _,out _,out _,out var stereoReplay,out var mirror11,out var chase11, out var rules12) && stereoReplay && mirror11 && chase11 && rules12,
             "Integration 13 provides stereo playback, control mirroring, chase and extended rules");
         var specialized = drive with {
-            LiveFilters=false, Shader=2, Widescreen=false, MultiView=true, Refresh=144, Language="Driver.DIC",
+            Loose=false, LiveFilters=false, Shader=2, Widescreen=false, MultiView=true, Refresh=144, Language="Driver.DIC",
             Width = 2304, Height = 1296, Minutes = 1439, Opponents = 103, Laps = 1500, Samples = 4,
             AppsEdge = 3, DirectNeural = true, FrameTrace = true, DisabledMods = ["disabled.zip"],
             Filter = "pure-dynamic", VrFilter = "crystal-vr-plus", Shadows = false, Wet = false, Ambient = false,
@@ -414,7 +418,7 @@ internal static class OpenRFactorTests
         var firstRun = game with { Game = other };
         firstRun.Save(drive);
         Directory.CreateDirectory(Path.Combine(firstRun.Run, "UserData.part"));
-        File.WriteAllLines(Path.Combine(firstRun.Folder, "catalog-mods.tsv"), ["V\t2\tBridge", "E\t1\t"]);
+        File.WriteAllLines(Path.Combine(firstRun.Folder, "catalog-loose.tsv"), ["V\t2\tBridge", "E\t1\t"]);
         using var form = new MainForm { ShowInactive = true, StartPosition = FormStartPosition.Manual, Location = new Point(-32000,-32000) };
         form.Show();
         var engine = (ComboBox)form.Controls.Find("Engine", true).Single();
@@ -423,13 +427,21 @@ internal static class OpenRFactorTests
         Application.DoEvents();
         check(form.Controls.Find("Notice", true).Single().Text.Contains("Read content to retry"),
             "An interrupted profile copy offers a retry instead of suggesting a new profile");
-        check(form.Tabs.TabPages.Cast<TabPage>().Select(t => t.Text).SequenceEqual(["Drive","Times","Setups","Replays","Championships","Mods","Video","VR","Controls","Apps","Advanced","Logs","Statistics","Screenshots","Cars","Tracks"]) &&
+        check(form.Tabs.TabPages.Cast<TabPage>().Select(t => t.Text).SequenceEqual(["Drive","Times","Setups","Replays","Championships","Multiplayer","Mods","Video","VR","Controls","Apps","Advanced","Logs","Statistics","Screenshots","Cars","Tracks"]) &&
               !form.Controls.Find("LaunchVR", true).Single().Enabled, "Classic switches to Open-rFactor inside its own tabs");
         var host = (System.Windows.Forms.Integration.ElementHost)form.Tabs.TabPages[0].Controls[0];
+        check(Modern.Ui.Find<Modern.Tick>(host.Child, "OpenLoose")?.Checked == true,
+            "The 64-bit Quick drive page includes loose mods by default");
         var session = Modern.Ui.Find<System.Windows.Controls.ComboBox>(host.Child, "OpenMode")!;
         session.SelectedIndex = 0;
         check(form.Controls.Find("LaunchVR", true).Single().Enabled && form.Controls.Find("Launch", true).Single().Enabled,
             "Both launch buttons follow the selected OpenXR engine");
+        form.Tabs.SelectedTab = form.Tabs.TabPages["MultiplayerPage"];
+        var lobby = (System.Windows.Forms.Integration.ElementHost)form.Tabs.SelectedTab!.Controls[0];
+        Modern.Ui.Find<System.Windows.Controls.RadioButton>(lobby.Child, "HostMode")!.IsChecked = true;
+        check(form.Controls.Find("Launch", true).Single().Text == "Host" &&
+            form.Controls.Find("LaunchVR", true).Single().Text == "Host in VR", "Classic can host a multiplayer session from either launch button");
+        form.Tabs.SelectedIndex = 0;
         session.SelectedIndex = 1;
         check(!form.Controls.Find("LaunchVR", true).Single().Enabled, "Practice waits for a catalog selection");
         Modern.Ui.Find<System.Windows.Controls.ComboBox>(host.Child, "Engine")!.SelectedIndex = 0;

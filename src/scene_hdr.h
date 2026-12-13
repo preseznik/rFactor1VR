@@ -14,6 +14,7 @@ void BeforeDraw(IDirect3DDevice9* device, bool linear) noexcept;
 void AfterDraw(IDirect3DDevice9* device) noexcept;
 void End(IDirect3DDevice9* device) noexcept;
 bool Ready(unsigned eye) noexcept;
+bool Failed() noexcept;
 IDirect3DSurface9* DesktopInput(IDirect3DSurface9* normal) noexcept;
 IDirect3DTexture9* EyeInput(unsigned eye, IDirect3DTexture9* normal) noexcept;
 void Resolve(IDirect3DDevice9* device, unsigned eye, bool inside = false) noexcept;

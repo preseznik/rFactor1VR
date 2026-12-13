@@ -78,8 +78,8 @@ remembers your engine choice. Open-rFactor has separate profiles, replays, setup
    - **Seat & HUD** moves the cockpit eye point and the instruments independently. Choose **This car** or **Series** before saving. **Cancel** restores the placement you opened with. Desktop and VR have independent placements. On **VR**, you can also set mirrors for each car or series.
      Configure the shared keyboard, gamepad and wheel shortcuts under **Controls → In-game seat and HUD panel**.
      With the default keys, Tab opens the panel, H switches between seat and HUD, Enter saves and Esc cancels.
-   - **Graphics** adjusts road and paint shading, reflections and lighting during the drive. **Restore launch settings** returns to the selected graphics profile.
-   - **Weather** changes the sky while you drive. Drag the 24-hour slider, click **Dawn**, **Noon**, **Dusk** or **Night**, or choose **Follow race time**. Sky changes leave the session clock, rain and grip under the game's control.
+   - **Graphics** adjusts road and paint shading, reflections and lighting during the drive. **Restore launch settings** returns to the selected graphics profile. In Open-rFactor, **Wet road** on **Auto** follows the visible weather. A percentage keeps the pavement looking wet even under a clear sky.
+   - **Weather** changes the sky while you drive. Drag the 24-hour slider, click **Dawn**, **Noon**, **Dusk** or **Night**, or choose **Follow race time**. In Open-rFactor, selecting a new sky hides session rain. Click **Rain** to show it again or choose **Original** to follow the session. Changing the time alone leaves rain as it was. The session clock and tyre grip stay under the game's control.
    - **Controls** shows the profile's uniquely bound keyboard actions. Click an action, press a free key, then drive with it immediately. Escape cancels capture. Reset one binding or all bindings. These edits last for the session.
 6. On **Video** choose desktop mirrors. On **VR** choose per-eye resolution, mirrors and the driving HUD.
    **VR runtime** offers the system default, VDXR and SteamVR. Connect your headset before **Launch VR**.
@@ -349,7 +349,7 @@ All effects start off. Each game folder remembers separate desktop and VR choice
 - **Enhanced materials** changes how supported surfaces respond to light before the
   selected filter runs. Try the default 65% settings with **Original** first. Adjust
   **Asphalt detail** for contrast and sheen on neutral track surfaces, **Paint clear coat**
-  for glints on reflective materials, **Reflections** for the angle-dependent strength
+  for richer paint colour and sun glints, **Reflections** for the angle-dependent strength
   of existing environment maps and **Sunlight** for warmer direct light. Some objects
   share these materials. A slider at zero removes that adjustment. Turn off the option
   to restore the previous lighting mode.
@@ -389,6 +389,7 @@ All effects start off. Each game folder remembers separate desktop and VR choice
   dark. The game still controls which lights are on. Other textures, including
   custom lights the renderer does not recognise, keep their original appearance.
   Adjust the strength during a drive under **Road & light** in the graphics app.
+  If scene-linear HDR falls back to SDR, the app shows why this control is unavailable.
 - **HDR bloom** spreads light from highlights above white before tone mapping.
   Try 40% with the Original filter. If your filter also adds bloom, reduce one
   of the two amounts. Both HDR sliders require **Scene-linear HDR**.
@@ -449,6 +450,109 @@ Live rendering can reduce
 frame rate and increase input latency. GPU, driver and runtime compatibility varies.
 If processing fails during a drive, the game continues with the ordinary scene and your
 chosen filter. Check `neural-helper.log` and `proxy.log` in that session's logs.
+
+## Multiplayer
+
+Open **Drive → Multiplayer** in Modern or the **Multiplayer** tab in Classic.
+The engine selector here and on Quick drive stays in sync. Original rFactor and
+Open-rFactor run separate races. **Refresh LAN** and **Refresh Internet** show
+both engines by default. Select a server to switch engines automatically.
+Check the version, series and layout before joining. The launcher can detect
+missing content but the game makes the final file checks. For an unlisted direct
+address choose the engine yourself.
+
+**Player name** is the name other drivers see when you host or join. Use 1–16
+letters (A–Z, a–z) or digits (0–9). The launcher remembers this name for both
+engines. Your profile, offline driver name and room name stay separate. Use the
+same player name for every round of a co-op championship.
+
+1. **Choose car and track…** opens **Quick drive** for your engine and profile.
+   For hosting, select an installed
+   series, car and track. Temporary Quick drive series and Open-rFactor folder mods
+   inside `Mods` are for offline driving.
+2. Choose **Host** on Multiplayer. Set the room name, driver slots, optional password,
+   event, AI, time, weather and race rules. Practice and qualifying can each be turned off.
+   Turning both off leaves a two-minute warm-up so drivers can take their grid slots.
+3. Choose **Open LAN lobby** and stay on the page. Other drivers can choose
+   **Browse and join → Refresh LAN**, select the room and click **Ready**.
+   The count includes the host. It shows who is ready in the launcher.
+4. The host clicks **Host** or **Host in VR**. Once the server opens, guests enter
+   any required password and click **Join** or **Join in VR**. Pick a car in the game.
+   Open-rFactor can also try your Quick drive car if it is available.
+
+For a direct connection, the host can skip opening the LAN lobby. Enter the host's
+IPv4 address and game port, for example `192.168.1.20:34397`. Saved favourites
+remember their engine and switch to it when selected. The launcher handles the query port
+(34297 by default, always 100 below the game port). LAN discovery uses UDP 34498
+and lists rooms opened in this launcher. Direct connections rely on the game's own
+compatibility checks.
+
+### Internet rooms
+
+Choose **Drive → Multiplayer → Browse and join → Refresh Internet**. The first
+Internet request creates a signing key in your Windows user profile. The launcher
+automatically registers the public key and renews access in the background.
+You don't need an account or activation code. Both hosts and guests need the
+updated launcher. LAN and direct IP connections work without the directory.
+
+Tick **Internet** next to **Host** or **List this host on the Internet** below
+the game port. Both control the same setting for the current session.
+Other players can see your engine, room name, event details, series, track,
+password requirement, human driver count, approximate region and ping to
+Cloudflare. The list omits the host address and
+port. When a player clicks **Join**, the launcher requests the selected server's
+public IPv4 address and game port. The game checks any password after that.
+Leave listing off if you only want to share your address with invited friends.
+
+The launcher renews the listing once a minute and reports changes in the
+driver count at most once every ten seconds.
+It requests removal on exit. A listing stops appearing after three minutes
+without an update. Keep the launcher open while hosting.
+
+The directory does not relay traffic or configure routers. Hosts need reachable
+game and query ports. If the host's network blocks incoming connections, a listed
+server can still be unreachable. Refresh the list before joining. Search by room,
+series or layout and filter by engine, event, weather, password or installed
+content. Click a column heading to sort.
+
+- **Slots** shows connected human drivers and capacity. For example, **1/12**
+  means one driver and eleven free places. AI cars are excluded. Before a LAN
+  host launches the game, this shows ready drivers. **—/12** means the server
+  has twelve places and the current count is unavailable.
+- **Region** comes from the host's Internet connection. **EU** means Europe,
+  **US** the United States and **NA** the rest of North America. A VPN can
+  change the estimate. The launcher needs no location permission.
+- **Ping** on the Internet measures the host's round trip to Cloudflare.
+  Your own latency to the game server may be very different. On LAN it measures
+  the round trip between launchers. Hover over the row for details.
+
+### Track Day and co-op
+
+**Track day** keeps practice open for drivers to come and go while the host stays
+in the game. Open-rFactor uses an untimed practice session. Original rFactor has a
+165-minute practice timer. The launcher requests **Restart Weekend** after 150
+minutes, which returns drivers to the garage. Use the dedicated server controls
+if a restart is needed manually.
+
+For **Co-op**, make a calendar in Championships for the selected engine. On the host
+page choose **Co-op**, select the calendar, give the new season a name and choose
+**Create co-op season**. This copies the calendar and points system with fresh
+results. The host chooses the same co-op season each time. The launch uses the
+next unscored round. Guests join the listed room as usual. Use a unique, consistent
+driver name throughout the season.
+
+End the session after the race has been classified. The host reads the matching
+race result and updates the standings. Unfinished races leave the round open.
+Use **Copy standings** to share the table with the other drivers. Standings stay
+on the host's PC and are separate from offline championship results.
+
+### Original rFactor hosting
+
+Original rFactor hosting requires `rFactor Dedicated.exe` in the game folder. Its
+window provides race control and closes when the host ends the session. Use a
+unique game password. Original rFactor receives it on its command line, visible
+to local processes, and the host's temporary dedicated profile contains it while
+the server runs. The launcher leaves passwords out of favourites and LAN messages.
 
 ## Modern and Classic interface
 
@@ -655,7 +759,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.22` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.23` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

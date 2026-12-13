@@ -4,6 +4,16 @@ namespace RFactor1VR;
 // command line (rFactor1VR.exe --launch) go through here, so both start exactly the same session.
 internal static class LaunchPlan
 {
+    internal static SessionRequest Network(Multiplayer lobby, string game, string profile, bool vr, DriveContent content,
+        string series, string? car, string? track, Choices choices, IReadOnlyList<ModPreset> presets, DrivingControls controls)
+    {
+        if (lobby.Round is { } round) (series, car, track) = (round.Series, round.Car, round.Track);
+        var request = Request(game, profile, vr, content, series, car, track, choices with { Start = StartModes.Menu }, presets, driving: controls);
+        // A guest picks from the server's cars. Do not mount a temporary single-player series or edit the career.
+        if (!lobby.Host) request = request with { Selection = [], CareerFile = null, CareerVehicle = null, QuickRfm = null, QuickRfmName = null };
+        return request with { Lobby = lobby };
+    }
+
     public static SessionRequest Request(string game, string profile, bool vr, DriveContent content, string rfm, string? vehicle, string? track,
         Choices choices, IReadOnlyList<ModPreset> presets, IReadOnlyDictionary<string, string>? extraProxyEnvironment = null, DrivingControls? driving = null,
         IReadOnlyDictionary<string, string>? raceKeys = null)

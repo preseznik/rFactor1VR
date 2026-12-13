@@ -73,7 +73,7 @@ internal sealed record SessionJournal(
 
     // Undoes everything recorded. Returns what could not be undone because the player (or another
     // program) changed it since; those are left as they are.
-    public List<string> Restore()
+    public List<string> Restore(bool endingMultiplayer = false)
     {
         var kept = new List<string>();
         foreach (var group in Keys.GroupBy(k => k.File, StringComparer.OrdinalIgnoreCase))
@@ -90,9 +90,11 @@ internal sealed record SessionJournal(
                 if (rebound && key.Key == "Basic Controls") continue;
                 var current = file.Get(key.Key);
                 if (current is null) continue;
-                if (current == key.Applied)
+                // Joining a room automatically writes its assigned car into both offline slots.
+                // Only undo that substitution at game exit. Later recovery still respects edits.
+                if (current == key.Applied || endingMultiplayer && key.Key is ("Vehicle File" or "SinglePlayerVehicle"))
                 {
-                    if (key.Original != key.Applied) { file.Set(key.Key, key.Original); changed = true; }
+                    if (key.Original != current) { file.Set(key.Key, key.Original); changed = true; }
                 }
                 else if (current != key.Original) kept.Add($"{key.Key} in {group.Key} was changed to \"{current}\" during the session; kept.");
             }

@@ -53,7 +53,8 @@ internal sealed record SessionRequest(
     bool FileOpens = false,
     Dictionary<string, string>? RaceKeys = null,
     FilterPreset? Filter = null,
-    string? PreviewId = null)
+    string? PreviewId = null,
+    Multiplayer? Lobby = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Showroom => ProxyEnvironment?.GetValueOrDefault("RF1VR_SHOWROOM_PREVIEW") == "1";
@@ -112,7 +113,7 @@ internal static class GameSession
         foreach (var (key, value) in request.Selection)
         {
             // A quick drive's mod file is gone afterwards, so its car and track go back with the mod.
-            if (request.QuickRfmName is not null) journaled.Add((key, value));
+            if (request.QuickRfmName is not null || request.Lobby != null) journaled.Add((key, value));
             else persistent.Add((key, value));
         }
         foreach (var (key, value) in request.RaceKeys ?? []) persistent.Add((key, value));
@@ -165,6 +166,8 @@ internal static class GameSession
     // Why a session cannot start now, or null.
     public static string? Problem(SessionRequest request, string? proxy)
     {
+        if (request.Lobby != null && (request.Start != StartModes.Menu || request.QuickRfmName != null || request.Showroom))
+            return "Multiplayer needs an installed series. Choose it on Quick drive.";
         if (Installations.Problem(request.Game) is { } install) return install;
         if (Installations.IsRunning(request.Game)) return "rFactor is already running from this folder. Close it first.";
         using var videoSetup = Installations.VideoSetup(request.Game);
@@ -268,11 +271,15 @@ internal static class GameSession
             var runningMessage = (request.Vr ? "rFactor is running in VR." : "rFactor is running.") + (warnings.Count > 0 ? " " + string.Join(" ", warnings) : "");
             var steamBuild = Installations.Build(game) is { Steam: true };
             if (steamBuild && Installations.RepairSteamProcessId() is { } repaired) Note(repaired);
+            using var server = request.Lobby is { Host: true } room
+                ? ClassicServer.Start(request, room, Environment.GetEnvironmentVariable(Multiplayer.Secret) ?? "", Note) : null;
+            bool privateRoom = start.ArgumentList.Contains("+password");
+            if (privateRoom) Multiplayer.QuoteClassicPassword(start);
             using var process = Process.Start(start) ?? throw new IOException("rFactor did not start.");
             var running = Stopwatch.StartNew();
             journal = journal with { State = SessionJournal.Running, ProcessId = process.Id };
             journal.Save();
-            Note($"Started {start.FileName} {string.Join(' ', start.ArgumentList)} as process {process.Id}.");
+            Note($"Started {start.FileName} {(request.Lobby == null ? string.Join(' ', start.ArgumentList) : "multiplayer")} as process {process.Id}.");
             Report(game, SessionStatus.Running, runningMessage, process.Id, logFolder);
             var stoppedShowroom = request.Showroom && WaitForShowroom(process, logFolder, Note, cancel);
             if (!request.Showroom) process.WaitForExit();
@@ -314,12 +321,13 @@ internal static class GameSession
                 Note($"rFactor exited{ExitCodeText(steamStarted)}.");
                 CheckVideoStartup(logFolder);
             }
-            if (request.TraceGame) CopyGameTrace(game, logFolder, journal.StartedUtc, Note);
+            server?.Dispose();
+            if (request.TraceGame && !privateRoom) CopyGameTrace(game, logFolder, journal.StartedUtc, Note);
             panelWheel?.Dispose();
             filterSaves?.Dispose();
             panelSaves?.Dispose(); // its last look at seat-panel.txt
             Report(game, SessionStatus.Restoring, "Restoring the original files…", 0, logFolder);
-            var kept = RestoreAfter(game, journal, Note);
+            var kept = RestoreAfter(game, journal, Note, endingMultiplayer: request.Lobby != null);
             var saved = panelSaves is { Saves: > 0 } ? " Your seat and HUD changes from the in-game panel are saved." : "";
             var videoFallback = File.Exists(Path.Combine(logFolder, "video-windowed-fallback.txt"))
                 ? " The selected fullscreen mode was unavailable. rFactor opened in a window." : "";
@@ -444,14 +452,14 @@ internal static class GameSession
     }
 
     // After the game exited: puts the original files back and ends the journal. Returns what was kept.
-    private static IReadOnlyList<string> RestoreAfter(string game, SessionJournal journal, Action<string> note)
+    private static IReadOnlyList<string> RestoreAfter(string game, SessionJournal journal, Action<string> note, bool endingMultiplayer = false)
     {
         // The game's own processes may linger a moment after the main one exits.
         for (var wait = 0; wait < 50 && Installations.IsRunning(game); ++wait) Thread.Sleep(200);
         journal = journal with { State = SessionJournal.Restoring };
         journal.Save();
         foreach (var line in DrivingInput.StopSessionFeedback(journal.LogFolder)) note(line);
-        var kept = journal.Restore();
+        var kept = journal.Restore(endingMultiplayer);
         SessionJournal.Delete(game);
         foreach (var line in kept) note("Kept: " + line);
         note("Restored the original files.");
@@ -565,6 +573,10 @@ internal static class GameSession
         }
 
         var (persistent, journaled) = PlayerKeyPlan(request);
+        request.Lobby?.StageClassic(journal);
+        // A guest has no staged car. The native team picker can still replace the offline vehicle.
+        if (request.Lobby is { Host: false } && player.Get("Vehicle File") is { } offlineCar)
+            journal.Keys.Add(new JournalKey(playerRelative, "Vehicle File", offlineCar, offlineCar));
         foreach (var (key, value) in journaled)
         {
             var original = player.Get(key);
@@ -586,6 +598,11 @@ internal static class GameSession
                 var file = GameTextFile.Load(career);
                 var updatedFilter = request.QuickRfmName == QuickDriveRfm.FileName && request.QuickRfm is { } quick &&
                     QuickDriveRfm.UpdateOpponentFilter(file, quick);
+                if (request.Lobby != null && file.Get("SinglePlayerVehicle") is { } previous)
+                {
+                    journal.Keys.Add(new JournalKey(careerRelative, "SinglePlayerVehicle", previous, vehicle));
+                    journal.Save();
+                }
                 var updatedVehicle = file.Set("SinglePlayerVehicle", vehicle);
                 if (updatedVehicle || updatedFilter)
                 {
@@ -625,9 +642,10 @@ internal static class GameSession
         // drifted between cores): the graphics driver's, D3D9On12's, the VR runtime's and the sound's
         // threads then all share one core with the game.
         start.ArgumentList.Add(AllCpusArgument);
+        request.Lobby?.ClassicArguments(start, Environment.GetEnvironmentVariable(Multiplayer.Secret) ?? "");
         // Diagnostic logging: rFactor's own trace at its most detailed level, in UserData\LOG\trace.txt (copied
         // into the log folder after the session, CopyGameTrace).
-        if (request.TraceGame) start.ArgumentList.Add(TraceArgument);
+        if (request.TraceGame && !start.ArgumentList.Contains("+password")) start.ArgumentList.Add(TraceArgument);
 
         var video = request.Video?.ForSession(request.Vr, request.Showroom);
         if (video is not null)

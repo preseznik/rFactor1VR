@@ -83,6 +83,8 @@ internal sealed partial class MainForm : LauncherForm
     private readonly ComboBox engine = Combo("Engine");
     private TabPage[]? originalTabs, openTabs;
     private Modern.OpenRFactorPages? openPages;
+    private readonly Modern.MultiplayerPage multiplayer;
+    private readonly TabPage multiplayerTab = new("Multiplayer") { Name = "MultiplayerPage" };
     private bool OpenSelected => engine.SelectedIndex == 1;
 
     private readonly Button launchDesktop = Button("Launch", "Launch");
@@ -146,6 +148,19 @@ internal sealed partial class MainForm : LauncherForm
         BuildSetupsPage();
         BuildReplaysPage();
         BuildChampionshipsPage();
+        multiplayer = new(() => OpenSelected ? openPages : null,
+            () => new(Selected(profile), Selected(mod), Selected(track), car.Text, track.Text, CurrentRace()),
+            () => content, StartMultiplayer, () => Tabs.SelectedIndex = 0,
+            useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall);
+        multiplayer.ActionChanged += text => { launchDesktop.Text = text; launchVr.Text = text + " in VR"; };
+        var lobby = new System.Windows.Controls.ScrollViewer {
+            Content = multiplayer.Content, Padding = new System.Windows.Thickness(22,16,22,18),
+            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto
+        };
+        lobby.Resources.MergedDictionaries.Add(new Modern.Theme());
+        lobby.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, "Surface");
+        multiplayerTab.Controls.Add(new System.Windows.Forms.Integration.ElementHost { Dock = DockStyle.Fill, Child = lobby });
+        Tabs.TabPages.Add(multiplayerTab);
         BuildModsPage();
         BuildVideoPage();
         BuildVrPage();
@@ -320,6 +335,10 @@ internal sealed partial class MainForm : LauncherForm
         page.Controls.Add(Row(refresh, folder));
         page.Controls.Add(logText);
         Tabs.SelectedIndexChanged += (_, _) => {
+            if (multiplayer.SwitchingEngine) return;
+            if (Tabs.SelectedTab == multiplayerTab) { multiplayer.ShowMultiplayer(); return; }
+            if (!multiplayer.InSession) multiplayer.EndLobby();
+            launchDesktop.Text = "Launch"; launchVr.Text = "Launch VR";
             if (OpenSelected && Tabs.SelectedTab is {} tab) openPages?.PageShown(tab.Text);
             else if (Tabs.SelectedTab?.Text == "Logs") ShowLastLog();
         };
@@ -691,6 +710,7 @@ internal sealed partial class MainForm : LauncherForm
     // ---- launch ----
     private void Launch(bool vr)
     {
+        if (Tabs.SelectedTab == multiplayerTab) { multiplayer.LaunchMultiplayer(vr); return; }
         if (OpenSelected) { _ = openPages!.Launch(vr); return; }
         if (SelectedInstall() is not { } game || content is null || Selected(profile) is not { } profileName) return;
         if (!SaveChoices()) return;
@@ -708,13 +728,23 @@ internal sealed partial class MainForm : LauncherForm
         }
     }
 
-    private void StartSession(SessionRequest request)
+    private bool StartMultiplayer(bool vr, Multiplayer lobby, string password)
+    {
+        if (SelectedInstall() is not { } game || content == null || Selected(profile) is not { } driver || !SaveChoices()) return false;
+        StartSession(LaunchPlan.Network(lobby, game, driver, vr, content, Selected(mod)!, Selected(car), Selected(track),
+            choices, presets, controls), password);
+        EnableActions();
+        return true;
+    }
+
+    private void StartSession(SessionRequest request, string password = "")
     {
         if (GameSession.Problem(request, GameSession.ProxySource()) is { } problem) throw new IOException(problem);
         GameSession.WriteRequest(request);
         var start = new ProcessStartInfo(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "rFactor1VR.exe")) { UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("--play");
         start.ArgumentList.Add(GameSession.RequestPath(request.Game));
+        if (request.Lobby != null) start.Environment[Multiplayer.Secret] = password;
         supervisor = Process.Start(start) ?? throw new IOException("The session could not start.");
         sessionGame = request.Game;
         sessionTimer.Start();
@@ -734,6 +764,7 @@ internal sealed partial class MainForm : LauncherForm
             var exitCode = supervisor.ExitCode;
             supervisor.Dispose();
             supervisor = null;
+            if (multiplayer.InSession) multiplayer.FinishSession();
             sessionGame = null;
             ShowLastLog();
             if (roundSession is not null) roundSessionEnded = true; // its results come with LoadTimes
@@ -753,6 +784,7 @@ internal sealed partial class MainForm : LauncherForm
 
     private void SwitchEngine(bool useOpen)
     {
+        if (!multiplayer.SwitchingEngine) multiplayer.EndLobby();
         if (useOpen && openPages is null)
         {
             openPages = new(this, SelectedInstall(), () => content);
@@ -795,20 +827,23 @@ internal sealed partial class MainForm : LauncherForm
             ((Modern.PageStack)openPages.Pages["Mods"].Content).Add(browser);
             string[] order = ["Drive","Times","Setups","Replays","Championships","Mods","Video","VR","Controls","Apps","Advanced","Logs",
                 "Statistics","Screenshots","Cars","Tracks"];
-            openTabs = openPages.Pages.OrderBy(item => Array.IndexOf(order, item.Key)).Select(item =>
+            var tabs = openPages.Pages.OrderBy(item => Array.IndexOf(order, item.Key)).Select(item =>
             {
                 var tab = new TabPage(item.Key) { Name = "Open" + item.Key + "Page" };
                 item.Value.Resources.MergedDictionaries.Add(new Modern.Theme());
                 tab.Controls.Add(new System.Windows.Forms.Integration.ElementHost { Dock = DockStyle.Fill, Child = item.Value });
                 return tab;
-            }).ToArray();
+            }).ToList();
+            tabs.Insert(tabs.FindIndex(t => t.Text == "Championships") + 1, multiplayerTab);
+            openTabs = tabs.ToArray();
         }
         if (!useOpen) { drivePresets = DrivePresets.Load(); FillDrivePresets(null); }
         restore.Visible = !useOpen;
         Tabs.SuspendLayout();
         Tabs.TabPages.Clear();
         Tabs.TabPages.AddRange(useOpen ? openTabs! : originalTabs);
-        Tabs.SelectedIndex = 0;
+        if (multiplayer.SwitchingEngine) Tabs.SelectedTab = multiplayerTab;
+        else Tabs.SelectedIndex = 0;
         Tabs.ResumeLayout();
         notice.Text = "";
         EnableActions();
@@ -818,6 +853,7 @@ internal sealed partial class MainForm : LauncherForm
     {
         if (WindowClosing) return;
         var running = supervisor is not null || findingPreviews || previewBatch is not null;
+        multiplayer.Content.IsEnabled = !running && !(OpenSelected && openPages?.Busy == true);
         engine.Enabled = !running;
         if (OpenSelected && openPages is { } open)
         {
@@ -1017,8 +1053,9 @@ internal sealed partial class MainForm : LauncherForm
     {
         // From here on, the handlers that tearing down the lists sets off fill nothing again.
         if (disposing) closingWindow = true;
+        if (disposing) multiplayer?.EndLobby();
         if (disposing && originalTabs != null)
-            foreach (var tab in (OpenSelected ? originalTabs : openTabs!)) tab.Dispose();
+            foreach (var tab in (OpenSelected ? originalTabs : openTabs!)) if (tab != multiplayerTab) tab.Dispose();
         if (disposing) { sessionTimer.Dispose(); supervisor?.Dispose(); tips.Dispose(); drivePreviewMenu?.Dispose(); playerRowFont?.Dispose(); differsFont?.Dispose(); }
         base.Dispose(disposing);
     }

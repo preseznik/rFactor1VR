@@ -2,6 +2,7 @@
 #include "filters.h"
 #include "live_bindings.h"
 #include "neural.h"
+#include "scene_hdr.h"
 #include "seat_panel.h"
 #include "stereo.h"
 #include <windowsx.h>
@@ -210,7 +211,10 @@ struct Ui {
                 c.followHeadlights = !c.followHeadlights;
             y += 39;
             percent(L"Night lighting",c.nightLighting);
-            if(c.materials && c.sceneHdr) percent(L"Emissive materials",c.emissive);
+            if(c.materials && c.sceneHdr) {
+                if(hdr::Failed()) Label(y,L"Emissive materials unavailable in SDR",true);
+                else percent(L"Emissive materials",c.emissive);
+            }
         } else {
             if(GetConfig().vr || !neural::Enabled() || neural::Transport()) {
                 Label(y,L"DLSS 5 requires a desktop drive.");
