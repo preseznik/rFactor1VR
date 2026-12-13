@@ -77,8 +77,8 @@ internal sealed partial class MultiplayerPage
     {
         var r = item.Room;
         int? ping = item.Internet ? r.EdgePing : item.Ping;
-        var row = ListRow.Of(item,(r.Name,null),(r.Version,null),(r.Mode,null),(r.Series,null),(r.Track,null),
-            (r.Slots,r.Occupied),(roomWeather.Items[r.Weather].ToString()!,null),(r.Locked ? "Password" : "Open",null),
+        var row = ListRow.Of(item,(r.Name,null),(r.Version,null),(item.Native ? r.Weekend : r.Mode,null),(r.Series,null),(r.Track,null),
+            (r.Slots,r.Occupied),(item.Native ? "—" : roomWeather.Items[r.Weather].ToString()!,null),(r.Locked ? "Password" : "Open",null),
             (item.Internet ? r.Region ?? "—" : "LAN",null),(ping.HasValue ? $"{ping} ms" : "—",ping));
         row.Tip = (item.Internet ? $"{EdgeTip}\n{RegionTip}" : $"{LanTip}\n{item.Address}") +
             $"\n{r.Name} · {r.Version} · {r.Drivers}\n{r.Series} · {r.Track} · {r.Weekend}";
@@ -89,9 +89,9 @@ internal sealed partial class MultiplayerPage
     {
         var r = item.Room;
         if (engineFilter.SelectedIndex > 0 && r.Vulkan != (engineFilter.SelectedIndex == 2) ||
-            modeFilter.SelectedIndex > 0 && (string)modeFilter.SelectedItem != r.Mode ||
+            modeFilter.SelectedIndex > 0 && (item.Native || (string)modeFilter.SelectedItem != r.Mode) ||
             accessFilter.SelectedIndex > 0 && r.Locked != (accessFilter.SelectedIndex == 2) ||
-            weatherFilter.SelectedIndex > 0 && r.Weather != weatherFilter.SelectedIndex - 1 ||
+            weatherFilter.SelectedIndex > 0 && (item.Native || r.Weather != weatherFilter.SelectedIndex - 1) ||
             !$"{r.Name} {r.Series} {r.Track}".Contains(search.Text.Trim(),StringComparison.OrdinalIgnoreCase)) return false;
         if (!compatible.Checked) return true;
         if (r.Vulkan != OpenSelected) return false;

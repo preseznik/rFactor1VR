@@ -1,17 +1,17 @@
-# Builds the optional GPL engine separately. No game data or Classic binaries are copied.
+# Builds the optional MPL-2.0 engine separately. No game data or Classic binaries are copied.
 param([switch]$Upstream, [switch]$SourceBundle)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$source = if ($SourceBundle) { Join-Path $root 'Open-rFactor' } else { Join-Path $root 'build\open-rfactor-review' }
+$source = if ($SourceBundle) { Join-Path $root 'Open-rFactor' } else { Join-Path $root 'build\open-rfactor-081' }
 $tools = Join-Path $root 'build\orf-tools'
-$revision = '6e7fd39e75c1371e11fac1121ca4bbba506ffd9b'
+$revision = 'ec971ca83e222790629bdb3a2830b2b6d58ca8c6'
 $patch = Join-Path $root 'openrfactor\integration.patch'
 if ($SourceBundle -and $Upstream) { throw 'The source bundle contains the modified engine.' }
 if (!$SourceBundle -and !(Test-Path $source)) {
-    git clone --depth 1 --branch v0.8.0 https://github.com/retromodding90/Open-rFactor.git $source
+    git clone --depth 1 --branch v0.8.1 https://github.com/retromodding90/Open-rFactor.git $source
     if ($LASTEXITCODE) { throw 'Open-rFactor checkout failed.' }
 }
-if (!$SourceBundle -and (git -C $source rev-parse HEAD) -ne $revision) { throw "Expected Open-rFactor v0.8.0 at $revision." }
+if (!$SourceBundle -and (git -C $source rev-parse HEAD) -ne $revision) { throw "Expected Open-rFactor v0.8.1 at $revision." }
 if (Test-Path "$tools\ziglang\zig.exe") { $env:PYTHONPATH = $tools }
 if (Test-Path "$tools\Vulkan\Include\vulkan\vulkan.h") { $env:VULKAN_SDK = "$tools\Vulkan" }
 $env:ZIG_GLOBAL_CACHE_DIR = Join-Path $tools 'zig-cache'
@@ -54,7 +54,7 @@ if ($Upstream) {
     $vulkan = Join-Path $source 'platforms\pc\src\vulkan'
     New-Item -ItemType Directory -Force "$vulkan\openxr" | Out-Null
     Copy-Item "$sdk\include\openxr\*.h" "$vulkan\openxr"
-    foreach ($name in 'rf1vr.h','rf_filter.h','rf_filter_app.h','rf_drive_apps.h','rf_weather_app.h','rf_filter_shader.h','rf_air_shader.h','rf_neural_gpu.h','rf_xr.h','rf_xr.c') {
+    foreach ($name in 'rf1vr.h','rf_scene.c','rf_view.c','rf_view.h','rf_filter.h','rf_filter_app.h','rf_drive_apps.h','rf_weather_app.h','rf_filter_shader.h','rf_air_shader.h','rf_neural_gpu.h','rf_xr.h','rf_xr.c') {
         $inputFile = Join-Path "$root\openrfactor" $name
         $outputFile = if ($name -eq 'rf_xr.c') { Join-Path $vulkan $name } else { Join-Path "$source\game" $name }
         if (!(Test-Path -LiteralPath $outputFile) -or (Get-FileHash $inputFile).Hash -ne (Get-FileHash $outputFile).Hash) {
@@ -68,8 +68,16 @@ if ($Upstream) {
 if ($LASTEXITCODE) { throw 'Open-rFactor build failed.' }
 $dist = Join-Path $source 'dist\rfpc'
 if (!$Upstream) {
+    # Verify the engine's own build result. Never override NET_PROTOCOL, RFV_NET_ID or its handshake.
+    # The reference is computed from the 131 RFV_NET_IDENTITY inputs in the v0.8.1 source archive.
+    $stock = 'rf1vr-mp/1/24/64ca8a7fa8d194e73e0aea7094a630fa877ad6f2ce4bfc9ad96654d84392be3c'
+    $binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $dist 'rfpc.exe')))
+    if (!$binary.Contains($stock)) {
+        throw 'Network compatibility changed. Check the upstream protocol and simulation inputs before packaging.'
+    }
     Copy-Item "$source\NOTICE","$source\LICENSE" $dist
     Copy-Item "$root\openrfactor\integration.patch","$root\openrfactor\rf_filter.h","$root\openrfactor\rf_filter_app.h","$root\openrfactor\rf_drive_apps.h","$root\openrfactor\rf_weather_app.h","$root\openrfactor\rf_filter_shader.h","$root\openrfactor\rf_air_shader.h","$root\openrfactor\rf_neural_gpu.h","$root\openrfactor\rf1vr.h" $dist
+    Copy-Item "$root\openrfactor\rf_scene.c","$root\openrfactor\rf_view.c","$root\openrfactor\rf_view.h" $dist
     Copy-Item "$root\openrfactor\rf_xr.c","$root\openrfactor\rf_xr.h","$xrBuild\src\loader\Release\openxr_loader.dll" $dist
     Copy-Item "$sdk\LICENSE" "$dist\OpenXR-Loader-LICENSE.txt"
     Write-Host "On Drive select Open-rFactor and choose $dist\rfpc.exe"

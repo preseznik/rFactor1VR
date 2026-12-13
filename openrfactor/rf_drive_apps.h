@@ -172,7 +172,7 @@ static const char *rf_key_status = "Session only";
 static void rf_list_keys(void) {
     rf_action_count = 0;
     memset(rf_occupied, 0, sizeof(rf_occupied));
-    int count = controls_count();
+    int count = CTL_COUNT;
     for (int c = 0; c < count; c++) {
         int type, key;
         controls_pair(c, &type, &key);

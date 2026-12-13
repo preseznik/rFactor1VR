@@ -821,7 +821,10 @@ internal sealed record OpenRFactor(string Game, string Engine, string? DataOverr
         }
         finally { session?.Invoke(null); }
         if (!catalog && integrated && File.Exists(result) && File.ReadAllText(result) is { } error && error.StartsWith("Error:"))
-            throw new IOException(error);
+            throw new IOException(lobby != null && Engine.Equals(Bundled, StringComparison.OrdinalIgnoreCase) &&
+                error.Contains("Incompatible game versions", StringComparison.OrdinalIgnoreCase)
+                ? "This server needs a different engine version. The bundled engine supports Open-rFactor 0.8.1 (protocol 24)."
+                : error);
         if (process.ExitCode != 0) throw new IOException($"Open-rFactor exited with code 0x{process.ExitCode:X8}. See log.txt in its data folder.");
         if (!integrated) { report("Open-rFactor closed."); return null; }
         if (!File.Exists(result)) throw new IOException("Open-rFactor did not confirm startup. Close other copies and check log.txt.");

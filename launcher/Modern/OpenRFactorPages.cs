@@ -156,7 +156,7 @@ internal sealed partial class OpenRFactorPages
         var link = Ui.Button("Open-rFactor by retromodding90 ↗", "OpenUpstream");
         link.Click += (_, _) => Try(() => Process.Start(new ProcessStartInfo("https://github.com/retromodding90/Open-rFactor") { UseShellExecute = true }));
         drive.Add(Ui.Row(link));
-        drive.Add(Ui.Hint(OpenRFactor.Marker + " · GPL-3.0-or-later with the additional terms in NOTICE."));
+        drive.Add(Ui.Hint(OpenRFactor.Marker + " · Bundled engine based on 0.8.1 · MPL-2.0 · See NOTICE for attribution."));
         var copyDrive = Ui.Button("Use Direct3D 9 selection", "OpenCopyDrive");
         copyDrive.Click += (_, _) => Try(ImportSelection);
         drive.Add(Ui.Row(scan, copyDrive));

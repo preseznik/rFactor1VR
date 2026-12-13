@@ -73,9 +73,9 @@ internal static class MultiplayerTests
 
         var engine = Path.Combine(game,"rfpc.exe");
         var hash = new string('a',64);
-        File.WriteAllBytes(engine, Encoding.ASCII.GetBytes(new string(' ',65532) + "rf1vr-mp/1/22/" + hash + "     "));
+        File.WriteAllBytes(engine, Encoding.ASCII.GetBytes(new string(' ',65532) + "rf1vr-mp/1/24/" + hash + "     "));
         var identity = Multiplayer.OpenIdentity(engine);
-        check(identity == "Vulkan/22/" + hash, "Embedded network identity read across buffers");
+        check(identity == "Vulkan/24/" + hash, "Embedded network identity read across buffers");
         var open = new OpenRFactor(game, engine);
         var drive = new OpenDrive("race", "Driver", "series.rfm", "car.veh", "layout.gdb", Laps: 8, Opponents: 2, Rules: rules);
         var args = open.Plan(drive, true, rulesBuild:true, lobby:host).ArgumentList;
@@ -88,7 +88,7 @@ internal static class MultiplayerTests
             "Open join uses game port and native vehicle selection");
         var room = new LanRoom(Guid.NewGuid(),identity,"Saturday GP",35492,"SERIES","LAYOUT","8 laps",6,true,false);
         check(room.Problem(identity,[("Series.rfm",@"folder\layout.scn")]) == null &&
-            room.Problem(identity,[]) != null && room.Problem("D3D9/1.255",[]) != null && room.Problem("Vulkan/22/other",[]) != null,
+            room.Problem(identity,[]) != null && room.Problem("D3D9/1.255",[]) != null && room.Problem("Vulkan/24/other",[]) != null,
             "Cross-engine, missing content and mismatched Open builds detected");
         using var server = new LanLobby(room, 0);
         using var client = new LanLobby(port:server.Port);
@@ -130,7 +130,7 @@ internal static class MultiplayerTests
             RoomOccupancy.Parse(classic with { Port=34397 },[],status) == null, "Dedicated status excludes AI and checks the port pair");
 
         byte[] query = new byte[29], info = new byte[78];
-        "ORFN\x16\0\x02"u8.CopyTo(info);
+        "ORFN\x18\0\x02"u8.CopyTo(info);
         info[22] = 54;
         query[24] = info[24] = 17;
         new byte[] {2,65,66,1,67,2,68,69,1,70}.CopyTo(info,28);
@@ -141,6 +141,30 @@ internal static class MultiplayerTests
         check(RoomOccupancy.Parse(room,query,info) == null, "Impossible driver counts are unavailable");
         info[28] = 255;
         check(RoomOccupancy.Parse(room,query,info) == null, "Malformed Open-rFactor text lengths are bounded");
+
+        // INFO from the unmodified Windows 0.8.1 server, through the server flags.
+        var source = new IPEndPoint(IPAddress.Loopback,34305);
+        var native = new byte[162];
+        var request = RoomOccupancy.OpenQuery();
+        "ORFN\x18\0\x02"u8.CopyTo(native);
+        native[22] = (byte)(native.Length - 24);
+        request.AsSpan(24,4).CopyTo(native.AsSpan(24));
+        "\u000cOpen-rFactor\u0011SRGrandPrix05.rfm\nMILLS_LONG\u0010unofficial build"u8.CopyTo(native.AsSpan(28));
+        Convert.FromHexString("4b8f3e360e0f03441bc33ce8c795055786b7829fb7d3a2e4d89b05c79247c175").CopyTo(native,87);
+        new byte[] {0x65,0x86,1,0,16,1}.CopyTo(native,119);
+        native[160] = 0x6e;
+        native[161] = 0x7a;
+        var found = RoomOccupancy.OpenServer(source,request,native);
+        check(found is { Started:true, Locked:true, Seats:16, Connected:1, Port:34405, Weekend:"Practice" } &&
+            found.Problem(RoomOccupancy.Stock081,[("SRGrandPrix05.rfm","MILLS_LONG.gdb")]) == null &&
+            found.Id == RoomOccupancy.OpenServer(source,request,native)?.Id, "Stock LAN listing maps to the compatible 64-bit engine");
+        check(RoomOccupancy.OpenServer(new(source.Address,34304),request,native) == null &&
+            RoomOccupancy.OpenServer(source,request,native[..^1]) == null, "Native LAN rejects inconsistent endpoints and truncated replies");
+        native[87] ^= 1;
+        check(RoomOccupancy.OpenServer(source,request,native) == null, "Same protocol with different simulation is incompatible");
+        native[87] ^= 1;
+        native[4] = 22;
+        check(RoomOccupancy.OpenServer(source,request,native) == null, "Protocol 22 is not advertised as a 0.8.1 server");
     }
 
     private sealed class TestDirectory : HttpMessageHandler

@@ -59,8 +59,8 @@ remembers your engine choice. Open-rFactor has separate profiles, replays, setup
    The bundled engine provides Quick Drive, VR, filters, driving apps and the launcher's
    multiplayer integration. If you previously selected a different executable, click
    **Use bundled engine** under **Installation and profile**. With original game data,
-   the launcher can open stock 0.8.0 at its desktop main menu, including its own multiplayer.
-   Stock 0.8.0 and the bundled engine use different network IDs and cannot race together.
+   the launcher can also open a stock engine at its desktop main menu. You can keep the
+   bundled engine selected and race with drivers using stock Open-rFactor 0.8.1.
 2. The bundled engine reads content when you open Quick Drive. **Read content** refreshes the catalog
    after installing mods. The first scan copies UserData into the launcher's separate folder.
    New setups include loose mods. Existing setups keep their saved choice. **Mods → Check content**
@@ -470,8 +470,11 @@ Open **Drive → Multiplayer** in Modern or the **Multiplayer** tab in Classic.
 The engine selector here and on Quick drive stays in sync. Original rFactor and
 Open-rFactor run separate races. **Refresh LAN** and **Refresh Internet** show
 both engines by default. Select a server to switch engines automatically.
-For 64-bit races, the host and all drivers need matching builds of the bundled
-engine. Stock Open-rFactor 0.8.0 servers and clients are incompatible with it.
+For 64-bit races the bundled engine supports stock Open-rFactor **0.8.1** on Windows.
+Use **Refresh LAN** for a local stock host or connect directly by IP and game port.
+Stock drivers can also join a launcher host by IP. Open-rFactor 0.8.0 uses an older
+protocol. The launcher's private Internet list only shows servers listed through
+rFactor1VR. Stock drivers do not need the launcher to join a reachable address.
 Check the version, series and layout before joining. The launcher can detect
 missing content but the game makes the final file checks. For an unlisted direct
 address choose the engine yourself.

@@ -138,7 +138,7 @@ internal sealed partial class MultiplayerPage
             lan.Search();
             nextSearch = Environment.TickCount64 + 2000;
             lobbyTimer.Start();
-            roomInfo.Text = "Searching for launcher rooms on this LAN…";
+            roomInfo.Text = "Searching for launcher and compatible Open-rFactor servers on this LAN…";
         });
         readyButton.Click += (_, _) => LobbyAction(() => {
             if (chosenRoom == null || lan == null) return;
@@ -333,7 +333,10 @@ internal sealed partial class MultiplayerPage
             roomContent.Text += $"    ·    {selection.Series}    ·    {selection.CarName}    ·    {selection.TrackName}";
         }
         roomInfo.Text = hosting ? OpenSelected ? "Use matching builds and series. Folder mods inside Mods are offline only." :
-            "The launcher starts rFactor Dedicated with your event and joins it locally. Use its window for race control." : "Select an Internet or LAN room to switch engines automatically, or enter an address below.";
+            "The launcher starts rFactor Dedicated with your event and joins it locally. Use its window for race control." : "Select a listed server to switch engines automatically, or enter an address below.";
+        if (OpenSelected && openPages!.Install.Engine.Equals(OpenRFactor.Bundled, StringComparison.OrdinalIgnoreCase))
+            roomInfo.Text += hosting ? " Stock Open-rFactor 0.8.1 drivers can join by IP." :
+                " For stock Open-rFactor 0.8.1, use Refresh LAN or direct IP.";
         secretHint.Text = "Leave blank for an open room. Use a unique game password." +
             (OpenSelected ? "" : " Original rFactor receives it on its command line, visible to local processes.");
         if (!SwitchingEngine) LobbyAction(LoadFavourites);
@@ -398,13 +401,15 @@ internal sealed partial class MultiplayerPage
         favourites.SelectedIndex = -1;
         ChangeEngine(entry.Room.Vulkan);
         roomAddress.Text = entry.Address;
-        LobbyAction(() => { CheckRoom(entry); readyButton.IsEnabled = !entry.Internet; ShowRoom(entry.Room); });
+        LobbyAction(() => { CheckRoom(entry); readyButton.IsEnabled = !entry.Internet && !entry.Native; ShowRoom(entry); });
     }
 
-    private void ShowRoom(LanRoom room)
+    private void ShowRoom(LanEntry entry)
     {
-        roomInfo.Text = $"{room.Series} · {room.Track} · {room.Weekend} · {roomWeather.Items[room.Weather]}\n{room.Drivers}   ·   " +
-            (room.Locked ? "Password required" : "Open room") + (room.Started ? "   ·   Host launched" : "   ·   Waiting for host");
+        var room = entry.Room;
+        var detail = entry.Native ? "Open-rFactor 0.8.1" : roomWeather.Items[room.Weather];
+        roomInfo.Text = $"{room.Series} · {room.Track} · {room.Weekend} · {detail}\n{room.Drivers}   ·   " +
+            (room.Locked ? "Password required" : "Open server") + (room.Started ? "   ·   Host launched" : "   ·   Waiting for host");
     }
 
     private async Task UpdateHost(LanRoom host)
@@ -453,7 +458,7 @@ internal sealed partial class MultiplayerPage
         updatingRooms = false;
         if (match != null)
         {
-            if (chosenRoom?.Room != match.Room) { CheckRoom(match); ShowRoom(match.Room); }
+            if (chosenRoom?.Room != match.Room) { CheckRoom(match); ShowRoom(match); }
             chosenRoom = match;
         }
         else

@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace RFactor1VR;
 
-// LAN rendezvous for launcher-hosted rooms only. No account, password, file path or command is exchanged.
+// LAN rendezvous and native Open-rFactor discovery. No account, password, file path or command is exchanged.
 // Addresses always come from the UDP sender. The game performs its own authentication and content checks.
 internal sealed record LanRoom(Guid Id, string Engine, string Name, int Port, string Series, string Track, string Weekend,
     int Seats, bool Locked, bool Started, int Ready = 0, string Mode = "Weekend", int Weather = 0,
@@ -35,11 +35,11 @@ internal sealed record LanRoom(Guid Id, string Engine, string Name, int Port, st
     }
 }
 
-internal sealed record LanEntry(LanRoom Room, IPAddress? Source, int Ping)
+internal sealed record LanEntry(LanRoom Room, IPAddress? Source, int Ping, bool Native = false)
 {
     internal bool Internet => Source == null;
     internal string Address => Internet ? "" : $"{Source}:{Room.Port}";
-    public override string ToString() => $"{Room.Name}  ·  {Room.Version}  ·  {Room.Mode}  ·  {Room.Track}" +
+    public override string ToString() => $"{Room.Name}  ·  {Room.Version}  ·  {(Native ? Room.Weekend : Room.Mode)}  ·  {Room.Track}" +
         (Room.Locked ? "  ·  Locked" : "") + (Internet ? "" : $"  ·  {Ping} ms");
 }
 
@@ -53,10 +53,13 @@ internal sealed class LanLobby : IDisposable
     private readonly Dictionary<IPEndPoint, long> ready = [];
     private readonly Dictionary<Guid, (LanEntry Entry, long Seen)> rooms = [];
     private Guid query;
+    private byte[] openQuery = [];
     private long sent;
     internal LanRoom? Host { get; set; }
     internal int Ready => ready.Count;
-    internal IEnumerable<LanEntry> Entries => rooms.Values.Select(x => x.Entry).OrderBy(x => x.Room.Name);
+    // A launcher host can answer both queries. Keep its extra lobby and event information.
+    internal IEnumerable<LanEntry> Entries => rooms.Values.Select(x => x.Entry)
+        .OrderBy(x => x.Native).DistinctBy(x => (x.Source, x.Room.Port, x.Room.Engine)).OrderBy(x => x.Room.Name);
 
     internal LanLobby(LanRoom? host = null, int port = DiscoveryPort)
     {
@@ -77,6 +80,11 @@ internal sealed class LanLobby : IDisposable
         sent = Environment.TickCount64;
         var packet = new Packet(Protocol, query, selected?.Room.Id ?? Guid.Empty, null);
         socket.SendTo(JsonSerializer.SerializeToUtf8Bytes(packet), new IPEndPoint(selected?.Source ?? target ?? IPAddress.Broadcast, Port));
+        if (Host != null || selected != null || Port != DiscoveryPort) return;
+        // Same ten local query ports as Open-rFactor's own Refresh LAN.
+        openQuery = RoomOccupancy.OpenQuery();
+        for (int i = 0; i < 10; i++)
+            socket.SendTo(openQuery, new IPEndPoint(target ?? IPAddress.Broadcast, Multiplayer.DefaultPort - 100 + i));
     }
 
     internal static bool Local(IPAddress ip)
@@ -99,6 +107,14 @@ internal sealed class LanLobby : IDisposable
             {
                 int n = socket.ReceiveFrom(data, ref source);
                 if (source is not IPEndPoint peer || !Local(peer.Address)) continue;
+                if (Host == null && peer.Port != Port)
+                {
+                    if (peer.Port is >= Multiplayer.DefaultPort - 100 and < Multiplayer.DefaultPort - 90 &&
+                        RoomOccupancy.OpenServer(peer, openQuery, data[..n]) is { } native &&
+                        (rooms.Count < 64 || rooms.ContainsKey(native.Id)))
+                        rooms[native.Id] = (new LanEntry(native, peer.Address, (int)Math.Clamp(now - sent, 0, 9999), Native:true), now);
+                    continue;
+                }
                 var packet = JsonSerializer.Deserialize<Packet>(data[..n]);
                 if (packet is not { Tag: Protocol } || packet.Query == Guid.Empty) continue;
                 if (Host is { } host && packet.Room == null)

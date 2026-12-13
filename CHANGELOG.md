@@ -6,7 +6,7 @@
 
 - Point Setup at your existing game data folder containing `GameData` and `UIData\UI.OSC`. You no longer need `rFactor.exe` to install for 64-bit play. Your existing Open-rFactor engine stays in place.
 - The launcher includes a modified 64-bit engine for Quick Drive, VR, filters, in-game apps and launcher multiplayer. If you previously selected stock `rfpc.exe`, choose **Installation and profile → Use bundled engine**.
-- **Stock Open-rFactor 0.8.0 and the bundled engine can’t race together.** For 64-bit multiplayer, use the same bundled build as the host.
+- **Race with stock Open-rFactor 0.8.1 drivers.** Find local servers with **Refresh LAN** or join by IP. Friends using stock 0.8.1 can join your server by IP without installing rFactor1VR. Everyone needs matching content. Version 0.8.0 uses an older protocol.
 
 **Multiplayer on desktop and in VR**
 

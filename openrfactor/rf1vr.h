@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   rFactor1VR desktop integration for Open-rFactor 0.8.0. Included by game/main.c.
+   rFactor1VR desktop integration for Open-rFactor 0.8.1. Included by game/main.c.
    Selection is a single normal menu request. No autotest file, input playback or changes to the game root. */
 #pragma once
 #include <stdlib.h>
@@ -65,7 +65,7 @@ static void rf_content_row(int fd, char kind, const CatalogItem *item, const cha
     char raw[PATH_CAP * 3], classes[PATH_CAP * 3], line[PATH_CAP * 16];
     const char *issue = "";
     const char *virtual_path = item->path;
-    int mounted = modfs_from_archive(virtual_path) || modfs_from_folder(virtual_path);
+    int mounted = modfs_from_archive(virtual_path);
     snprintf(raw, sizeof(raw), "%s %s %s", item->team ? item->team : "", item->classes ? item->classes : "", item->category ? item->category : "");
     snprintf(meta, sizeof(meta), "%s", path_to_system(raw, line, sizeof(line)));
     snprintf(label, sizeof(label), "%s", path_to_system(item->label, line, sizeof(line)));
@@ -206,6 +206,7 @@ static void rf_multiplayer(int host) {
         rf_fail("Invalid multiplayer player name.");
     apps_rf_driver_name(driver);
     int practice = host ? rf_int("RF1VRPractice", 0, 165) : 0;
+    if (host && pc_setting_int("RF1VRTrackDay", 0)) practice = 165;
     int qualify = host ? rf_int("RF1VRQualify", 0, 165) : 0;
     if (!plat_net_available()) rf_fail("The network is unavailable.");
     net_profile_dir(dir, sizeof(dir));
@@ -267,6 +268,10 @@ static int rf_request(void) {
         if (!race_active()) rf_fail("The selected session did not load.");
         if (host) {
             int port;
+            if (pc_setting_int("RF1VRTrackDay", 0)) {
+                race_rf_track_day();
+                log_line("Track Day: untimed practice only");
+            }
             if (!net_host_start()) rf_fail("Could not open the multiplayer server.");
             net_host_ports(&port, NULL);
             if (port != pc_setting_int("RF1VRPort", 0)) {
@@ -339,10 +344,6 @@ static int rf_request(void) {
              mode, apps_player_name(), apps_rfm()->file, apps_vehicle_path(), apps_track_path(),
              settings_value("RaceStartingTime", -1), settings_value("Weather", -1), port_value(PORT_TONE_EXPOSURE), port_on(PORT_BLOOM));
     log_line(line);
-    if (host && pc_setting_int("RF1VRTrackDay", 0)) {
-        race_rf_track_day();
-        log_line("Track Day: untimed practice only");
-    }
     rf_pending = 2;
     return APPS_REQ_LOAD_TRACK;
 }

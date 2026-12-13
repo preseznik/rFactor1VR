@@ -10,7 +10,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ENGINE = ROOT / "build/open-rfactor-review"
+ENGINE = ROOT / "build/open-rfactor-081"
 DIST = ENGINE / "dist/rfpc"
 PC_BUILD = ENGINE / "build/pc/release"
 
@@ -56,8 +56,11 @@ def package(stage, source_zip):
                     install(cached, f"rfpc/themes/{theme}/fonts/{font}")
                     archive.write(cached, "Open-rFactor/" + cached.relative_to(ENGINE).as_posix())
 
-        for name in ("rf1vr.h", "rf_filter.h", "rf_filter_app.h", "rf_drive_apps.h", "rf_weather_app.h", "rf_filter_shader.h", "rf_air_shader.h", "rf_neural_gpu.h", "rf_xr.c", "rf_xr.h", "integration.patch", "README.md"):
+        for name in ("rf1vr.h", "rf_scene.c", "rf_view.c", "rf_view.h", "rf_filter.h", "rf_filter_app.h", "rf_drive_apps.h", "rf_weather_app.h", "rf_filter_shader.h", "rf_air_shader.h", "rf_neural_gpu.h", "rf_xr.c", "rf_xr.h", "integration.patch", "README.md"):
             archive.write(ROOT / "openrfactor" / name, "openrfactor/" + name)
+        for notice in ("GPL-3.0.txt", "Open-rFactor-0.8.0-NOTICE.txt"):
+            archive.write(ROOT / "openrfactor" / notice, "openrfactor/" + notice)
+            install(ROOT / "openrfactor" / notice, "rfpc/licenses/" + notice)
         archive.write(ROOT / "openrfactor/README.md", "README.md")
         archive.write(ROOT / "tools/build-openrfactor.ps1", "tools/build-openrfactor.ps1")
         sdk = ROOT / ".deps/OpenXR-SDK"
@@ -75,7 +78,7 @@ def package(stage, source_zip):
             cached = next((PC_BUILD / "_deps").rglob(name))
             archive.write(verified(cached, digest), "Open-rFactor/" + cached.relative_to(ENGINE).as_posix())
 
-    for name in ("rfpc.exe", "glslang.dll", "openxr_loader.dll", "LICENSE", "NOTICE", "OpenXR-Loader-LICENSE.txt"):
+    for name in ("rfpc.exe", "avcodec-61.dll", "avformat-61.dll", "avutil-59.dll", "glslang.dll", "openxr_loader.dll", "LICENSE", "NOTICE", "OpenXR-Loader-LICENSE.txt"):
         install(DIST / name, "rfpc/" + name)
     for notice in (DIST / "licenses").iterdir():
         if notice.is_file() and notice.suffix.lower() in (".txt", ".md", ".1"):
