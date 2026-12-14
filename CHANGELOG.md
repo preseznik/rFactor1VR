@@ -4,11 +4,15 @@
 
 **Multiplayer event downloads**
 
-- Guests can now join a shared WRC Subaru event without installing the full mod separately. Both 32-bit rFactor and 64-bit Open-rFactor can include the series’ custom menus, driver data and showroom files in the event ZIP.
+- Guests can now join events using compatible mods without installing the full mod separately. In both 32-bit rFactor and 64-bit Open-rFactor, the event ZIP can include the selected series’ custom menus, driver data and showroom files alongside the cars and track.
 - The launcher tells you when a download includes custom menus. The original game menus stay untouched.
 - If an installed file differs from the host’s copy, the launcher names the conflicting file and stops before installing anything.
 
-**Racing the WRC Subaru?** Update both launchers to 0.1.29. The host needs the full mod and should select **WRC SUBARU 1.2**, enable sharing and reopen the lobby. Guests can then choose **Download event content** and join when the lights turn green.
+**How to use it**
+
+Update both launchers to 0.1.29. The host installs the full mod, selects its series, enables sharing and opens or reopens the lobby. Guests choose **Download event content** and join when the lights turn green.
+
+For example, to host a WRC Subaru event, select **WRC SUBARU 1.2** instead of **All Tracks and Vehicles**.
 
 The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
 
