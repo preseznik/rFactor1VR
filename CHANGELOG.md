@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.31 (Experimental)
+
+**Internet multiplayer**
+
+- The launcher now includes its version when contacting the Internet server directory. This helps us see which versions players still use for multiplayer.
+- The directory keeps anonymous daily counts of server list refreshes and newly hosted servers for 90 days. These statistics contain no player names, IP addresses or installation IDs.
+- Older launchers can still use the directory. LAN and direct IP connections are unchanged.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.30 (Experimental)
 
 **Automatic series selection**

@@ -8,14 +8,24 @@ const room = { Id:"149cc285-5b3e-4e88-9c88-c800c63d45cb", Engine:"D3D9/1.255", N
   Port:34397, Series:"SRGP", Track:"MILLS_LONG", Weekend:"5 laps", Seats:8, Locked:true,
   Mode:"Weekend", Weather:1, Started:true };
 
+async function dispatch(request,env) {
+  const pending = [];
+  const response = await worker.fetch(request,env,{waitUntil:task=>pending.push(task)});
+  await Promise.all(pending);
+  return response;
+}
+
 async function fixture() {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("schema.sql",import.meta.url),"utf8"));
   const env = {
-    DB:{prepare:sql=>({bind:(...args)=>({
-      run:()=>({meta:db.prepare(sql).run(...args)}), all:()=>({results:db.prepare(sql).all(...args)}),
-      first:()=>db.prepare(sql).get(...args)
-    })})},
+    DB:{
+      prepare:sql=>({bind:(...args)=>({
+        run:()=>({meta:db.prepare(sql).run(...args)}), all:()=>({results:db.prepare(sql).all(...args)}),
+        first:()=>db.prepare(sql).get(...args)
+      })}),
+      batch:([read,write])=>[read.all(),write.run()]
+    },
     LIMIT:{limit:()=>({success:true})}, JOIN:{limit:()=>({success:true})}, REGISTRATION:{limit:()=>({success:true})}
   };
   const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
@@ -33,7 +43,7 @@ async function fixture() {
     headers["X-RF-Signature"] = Buffer.from(sig).toString("base64");
     return new Request("https://example.test"+path,{method,headers,body});
   };
-  const send = async (...args) => worker.fetch(await signed(...args),env);
+  const send = async (...args) => dispatch(await signed(...args),env);
   const register = () => send("POST",undefined,"a",undefined,"/v1/session");
   token = (await (await register()).json()).Token;
   assert.match(token,/^[a-f0-9]{64}$/);
@@ -47,30 +57,30 @@ test("a valid signature from another installation cannot use a copied token", as
   const {env,token,send} = await fixture();
   const other = await fixture();
   const request = await other.signed("GET",undefined,"a","192.0.2.1","/v1/rooms",token);
-  assert.equal((await worker.fetch(request,env)).status,401);
+  assert.equal((await dispatch(request,env)).status,401);
   assert.equal((await send("GET")).status,200);
 });
 
 test("unsigned requests, tampering, replay, expiry, revoked keys and separate limits", async () => {
   const {env,db,pub,send,signed,register,join} = await fixture();
   for (const path of ["/v1/rooms","/v1/rooms/"+room.Id,"/v1/session"]) {
-    const res = await worker.fetch(new Request("https://example.test"+path,{
+    const res = await dispatch(new Request("https://example.test"+path,{
       method:path.endsWith("session")?"POST":"GET",headers:{"CF-Connecting-IP":"192.0.2.1"}}),env);
     assert.equal(res.status,401);
     assert.equal(res.headers.get("Cache-Control"),"no-store");
   }
   const get = await signed("GET");
-  assert.equal((await worker.fetch(new Request(get.url+"/"+room.Id,get),env)).status,401);
+  assert.equal((await dispatch(new Request(get.url+"/"+room.Id,get),env)).status,401);
   const put = await signed("PUT",room);
-  assert.equal((await worker.fetch(new Request(put,{body:JSON.stringify({...room,Seats:9})}),env)).status,401);
+  assert.equal((await dispatch(new Request(put,{body:JSON.stringify({...room,Seats:9})}),env)).status,401);
   const altered = await signed("PUT",room);
   altered.headers.set("X-Room-Key","c".repeat(64));
-  assert.equal((await worker.fetch(altered,env)).status,401);
+  assert.equal((await dispatch(altered,env)).status,401);
   const copy = await signed("GET");
   copy.headers.set("X-RF-Key",(await fixture()).pub);
-  assert.equal((await worker.fetch(copy,env)).status,401);
+  assert.equal((await dispatch(copy,env)).status,401);
   const original = await signed("GET");
-  const replay = await Promise.all([worker.fetch(original,env),worker.fetch(original.clone(),env)]);
+  const replay = await Promise.all([dispatch(original,env),dispatch(original.clone(),env)]);
   assert.deepEqual(replay.map(r=>r.status).sort(),[200,401]);
   env.JOIN.limit = ()=>({success:false});
   assert.equal((await join(room.Id)).status,429);
@@ -84,6 +94,76 @@ test("unsigned requests, tampering, replay, expiry, revoked keys and separate li
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM directory_sessions").get().n,0);
   env.REGISTRATION.limit = ()=>({success:false});
   assert.equal((await register()).status,429);
+  assert.equal(db.prepare("SELECT list_refreshes FROM daily_stats").get().list_refreshes,2);
+});
+
+test("only successful list reads count, grouped by UTC date and numeric launcher version", async t => {
+  let now = Date.parse("2026-12-14T23:59:59Z");
+  t.mock.method(Date,"now",()=>now);
+  const {db,env,signed,send,join} = await fixture();
+  const refresh = async agent => {
+    const request = await signed("GET");
+    request.headers.set("User-Agent",agent);
+    assert.equal((await dispatch(request,env)).status,200);
+  };
+  await refresh("rFactor1VR/0.1.31");
+  await refresh("rFactor1VR/0.1.31");
+  await refresh("rFactor1VR/1.2.3");
+  await send("GET"); // Older launcher
+  await refresh("rFactor1VR/0.1.31 extra text");
+  await refresh("rFactor1VR/0.1.123456789");
+  await refresh("other/1.2.3");
+  assert.equal((await join(room.Id)).status,404);
+  now += 1000;
+  await refresh("rFactor1VR/0.1.31");
+  assert.deepEqual(db.prepare("SELECT * FROM daily_stats ORDER BY day,version").all().map(row=>({...row})),[
+    {day:"2026-12-14",version:"0.1.31",list_refreshes:2,servers_hosted:0},
+    {day:"2026-12-14",version:"1.2.3",list_refreshes:1,servers_hosted:0},
+    {day:"2026-12-14",version:"unknown",list_refreshes:4,servers_hosted:0},
+    {day:"2026-12-15",version:"0.1.31",list_refreshes:1,servers_hosted:0}
+  ]);
+  now += 89*86400000;
+  await worker.scheduled({},env);
+  assert.deepEqual(db.prepare("SELECT day FROM daily_stats").all().map(r=>r.day),["2026-12-15"]);
+});
+
+test("count each joinable lease once across lobby changes, heartbeats, retries and rehosting", async () => {
+  const {db,env,signed,send,list,join,register} = await fixture();
+  const publish = async (data,access) => {
+    const request = await signed("PUT",data,"a",undefined,"/v1/rooms",access);
+    request.headers.set("User-Agent","rFactor1VR/0.1.31");
+    return (await dispatch(request,env)).status;
+  };
+  const hosted = () => db.prepare("SELECT servers_hosted FROM daily_stats WHERE version='0.1.31'").get()?.servers_hosted;
+  assert.equal(await publish({...room,Started:false,Ready:1}),200);
+  assert.equal(await publish({...room,Started:false,Ready:2}),200);
+  assert.equal(await publish({...room,Port:0}),400);
+  assert.equal(hosted(),undefined);
+  // Independent sessions can arrive in either order without violating the signed sequence.
+  const other = (await (await register()).json()).Token;
+  assert.deepEqual(await Promise.all([publish(room),publish(room,other)]),[200,200]);
+  assert.equal(await publish({...room,Connected:5}),200);
+  assert.equal((await send("PUT",room,"b")).status,409);
+  assert.equal(hosted(),1);
+  const [{Id}] = await list();
+  assert.equal((await join(Id)).status,200);
+  assert.deepEqual({...db.prepare("SELECT list_refreshes,servers_hosted FROM daily_stats WHERE version='unknown'").get()},
+    {list_refreshes:1,servers_hosted:0});
+  await send("DELETE",room);
+  assert.equal(await publish(room),200);
+  assert.equal(hosted(),2);
+  db.exec("UPDATE rooms SET expires=0");
+  assert.equal(await publish(room),200);
+  assert.equal(hosted(),3);
+});
+
+test("unavailable counters do not break hosting or browsing", async t => {
+  const {db,send,list} = await fixture();
+  const warning = t.mock.method(console,"warn",()=>{});
+  db.exec("DROP TABLE daily_stats");
+  assert.equal((await send("PUT",room)).status,200);
+  assert.equal((await list()).length,1);
+  assert.equal(warning.mock.callCount(),2);
 });
 
 test("host counts, approximate regions and host-to-edge latency remain separate from join addresses", async () => {
@@ -91,7 +171,7 @@ test("host counts, approximate regions and host-to-edge latency remain separate 
   const publish = async (Connected,cf) => {
     const request = await signed("PUT",{...room,Connected,Region:"ZZ",EdgePing:1,City:"untrusted"});
     Object.defineProperty(request,"cf",{value:cf});
-    assert.equal((await worker.fetch(request,env)).status,200);
+    assert.equal((await dispatch(request,env)).status,200);
     return (await list())[0];
   };
   const {Port,...summary} = room;
@@ -137,7 +217,7 @@ test("lobby lookup is signed, rate limited and only resolves waiting hosts with 
   const [entry] = await list();
   assert.equal(entry.LobbyCertificate,pinned.LobbyCertificate);
   assert.ok(!("Address" in entry || "Chat" in entry || "Port" in entry || "LanId" in entry));
-  assert.equal((await worker.fetch(new Request("https://example.test"+path,{headers:{"CF-Connecting-IP":"192.0.2.1"}}),env)).status,401);
+  assert.equal((await dispatch(new Request("https://example.test"+path,{headers:{"CF-Connecting-IP":"192.0.2.1"}}),env)).status,401);
   assert.equal((await join(Id)).status,404);
   assert.deepEqual(await (await send("GET",undefined,"a","192.0.2.2",path)).json(),{Address:"192.0.2.1",Port:room.Port});
   await send("PUT",{...pinned,Started:true});
@@ -199,6 +279,7 @@ test("protected listings, join resolution, ownership, expiry and cleanup", async
   assert.equal((await join(Id)).status,404);
   assert.equal((await send("PUT",{...room,Port:34401})).status,200);
   assert.equal((await send("PUT",room)).status,409); // Expired rows awaiting cleanup have no reserved slot.
+  assert.equal(db.prepare("SELECT servers_hosted FROM daily_stats").get().servers_hosted,7);
   assert.equal((await list()).length,4);
   db.exec("UPDATE rooms SET expires=0");
   assert.deepEqual(await list(),[]);

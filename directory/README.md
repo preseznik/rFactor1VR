@@ -84,6 +84,43 @@ account configuration, dependencies and build output out of the game package.
 If you deploy a separate instance, change `InternetRooms.Endpoint` in the
 launcher to that instance's HTTPS URL.
 
+## Anonymous daily statistics
+
+Open [D1 SQL database](https://dash.cloudflare.com/?to=/:account/workers/d1) in
+Cloudflare, choose **rfactor1vr-directory**, then **Console**. Paste one query
+at a time and select **Execute**.
+
+Daily activity by launcher version, newest first
+
+```sql
+SELECT day, version, list_refreshes, servers_hosted
+FROM daily_stats
+ORDER BY day DESC, list_refreshes DESC, version;
+```
+
+Totals for today and the previous six UTC days
+
+```sql
+SELECT version, SUM(list_refreshes) AS refreshes, SUM(servers_hosted) AS hosted
+FROM daily_stats
+WHERE day >= date('now', '-6 days')
+GROUP BY version
+ORDER BY refreshes DESC, version;
+```
+
+Only authenticated, successful server list reads and newly joinable listings
+count. A server counts once when it opens, including from a waiting lobby.
+Heartbeats, driver count updates and address lookups add nothing. Reopening
+after removal or expiry starts a new listing. Repeated refreshes count each time.
+These are activity counts. They cannot tell you how many people played.
+
+Versions are self-reported. Missing or unrecognized headers, including those
+from published builds through 0.1.30, appear as `unknown`. Only the four
+columns above are recorded for statistics. There is no public statistics route.
+The cleanup job keeps 90 UTC dates including today. A day without activity
+has no row. Counts are best effort so a failed statistics write cannot prevent
+browsing or hosting.
+
 ## Limits
 
 The Worker returns up to 128 current listings. It allows up to four active
@@ -94,5 +131,7 @@ Expired rooms disappear from reads after 180 seconds. The cleanup job runs
 every five minutes. A continuously running server with stable occupancy makes
 about 1,440 heartbeats a day. Budget for extra updates as players join and leave,
 both the sequence update and the room update per heartbeat,
-plus sessions, cleanup, browsing and joins. Check D1 usage before expanding.
+plus sessions, cleanup, browsing and joins. A live listing update also reads
+the current lease by primary key. Each list refresh or new server adds one
+counter write. Check D1 usage before expanding.
 The launcher preserves LAN and direct IP connections during outages.

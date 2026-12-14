@@ -609,6 +609,12 @@ automatically registers the public key and renews access in the background.
 You don't need an account or activation code. Both hosts and guests need the
 updated launcher. LAN and direct IP connections work without the directory.
 
+Starting with 0.1.31, the launcher includes its version in Internet directory
+requests. The directory keeps anonymous daily counts of list refreshes and
+newly hosted servers by launcher version for 90 days. These counts contain
+no player names, IP addresses or installation IDs. A server counts once when
+it becomes joinable. Routine listing updates don't add to the count.
+
 Tick **Internet** next to **Host** or **List this host on the Internet** below
 the game port. Both control the same setting for the current session.
 Other players can see your engine, room name, event details, series, track,
@@ -889,7 +895,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.30` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.31` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

@@ -20,3 +20,11 @@ CREATE INDEX IF NOT EXISTS session_expiry ON directory_sessions(expires);
 CREATE TABLE IF NOT EXISTS revoked_keys (
     public_key TEXT PRIMARY KEY
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS daily_stats (
+    day TEXT NOT NULL,
+    version TEXT NOT NULL,
+    list_refreshes INTEGER NOT NULL,
+    servers_hosted INTEGER NOT NULL,
+    PRIMARY KEY (day, version)
+) WITHOUT ROWID;

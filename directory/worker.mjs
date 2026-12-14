@@ -37,8 +37,24 @@ function advert(r) {
   return room;
 }
 
+// Only retain the numeric release, never the raw header or an installation identifier.
+async function countActivity(db, request, now) {
+  const version = /^rFactor1VR\/(\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(request.headers.get("User-Agent"))?.[1] ?? "unknown";
+  const hosted = request.method === "PUT" ? 1 : 0;
+  try {
+    await db.prepare(
+      "INSERT INTO daily_stats(day,version,list_refreshes,servers_hosted) VALUES(date(?,'unixepoch'),?,?,?) " +
+      "ON CONFLICT(day,version) DO UPDATE SET list_refreshes=list_refreshes+excluded.list_refreshes, " +
+      "servers_hosted=servers_hosted+excluded.servers_hosted")
+      .bind(now,version,1-hosted,hosted).run();
+  } catch {
+    // Statistics are best effort. A failed counter must never interrupt multiplayer.
+    console.warn("Directory statistics update failed");
+  }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const { pathname, search, protocol } = new URL(request.url);
     const method = request.method;
     const join = pathname.match(/^\/v1\/rooms\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(\/lobby)?$/);
@@ -72,7 +88,9 @@ export default {
     if (method === "GET") {
       const {results} = await env.DB.prepare(
         "SELECT json_remove(advert,'$.Port','$.LanId') AS summary FROM rooms WHERE expires > ? ORDER BY expires DESC LIMIT 128").bind(now).all();
-      return reply(200, results.map(row => JSON.parse(row.summary)));
+      const response = reply(200, results.map(row => JSON.parse(row.summary)));
+      ctx.waitUntil(countActivity(env.DB,request,now));
+      return response;
     }
     // Cloudflare sets this header at ingress. Never accept a forwarded address in JSON.
     if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) || /^(?:0|10|127|169\.254|172\.(?:1[6-9]|2\d|3[01])|192\.168|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])|2(?:2[4-9]|[3-5]\d))\./.test(ip))
@@ -101,17 +119,32 @@ export default {
     const id = await digest([hash,ip,room.Port,room.Id].join("/"));
     room.LanId = room.Id;
     room.Id = [id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20,32)].join("-");
-    // A second host can't take over a live lease. One indexed statement per heartbeat.
-    const write = await env.DB.prepare("INSERT INTO rooms(ip,port,owner,advert,expires) SELECT ?,?,?,?,? WHERE " +
+    // A second host can't take over a live lease.
+    const upsert = env.DB.prepare("INSERT INTO rooms(ip,port,owner,advert,expires) SELECT ?,?,?,?,? WHERE " +
       "(SELECT COUNT(*) FROM rooms WHERE ip=? AND port<>? AND expires>?) < 4 " +
       "ON CONFLICT(ip,port) DO UPDATE SET owner=excluded.owner,advert=excluded.advert,expires=excluded.expires " +
       "WHERE rooms.owner=excluded.owner OR rooms.expires<=?")
-      .bind(ip,room.Port,hash,JSON.stringify(room),now+leaseSeconds,ip,room.Port,now,now).run();
+      .bind(ip,room.Port,hash,JSON.stringify(room),now+leaseSeconds,ip,room.Port,now,now);
+    let write;
+    if (room.Started) {
+      // Check the previous lease and publish in one transaction. Concurrent heartbeats
+      // must not both see a new server, including when a waiting lobby opens.
+      const active = env.DB.prepare(
+        "SELECT 1 FROM rooms WHERE ip=? AND port=? AND expires>? AND json_extract(advert,'$.Started')=1")
+        .bind(ip,room.Port,now);
+      const [previous, saved] = await env.DB.batch([active,upsert]);
+      write = saved;
+      if (write.meta.changes && !previous.results.length) ctx.waitUntil(countActivity(env.DB,request,now));
+    } else {
+      write = await upsert.run();
+    }
     return write.meta.changes ? reply(200,{leaseSeconds}) : reply(409,{error:"Endpoint already listed or host limit reached"});
   },
   async scheduled(_event, env) {
     const now = Math.floor(Date.now()/1000);
     await env.DB.prepare("DELETE FROM rooms WHERE expires <= ?").bind(now).run();
     await env.DB.prepare("DELETE FROM directory_sessions WHERE expires <= ?").bind(now).run();
+    // Keep today and the preceding 89 UTC dates.
+    await env.DB.prepare("DELETE FROM daily_stats WHERE day < date(?,'unixepoch','-89 days')").bind(now).run();
   }
 };
