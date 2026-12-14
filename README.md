@@ -520,11 +520,15 @@ same player name for every round of a co-op championship.
    On original rFactor, guests can join even while the host is still choosing a car.
    Direct IP and older listings without class details use the native car picker.
 
-Check any car warnings before starting. Some rFactor mods need their own series
-to find textures such as `undershadow.dds`. For the Subaru, the host should
-select **WRC SUBARU 1.2** instead of **All Tracks and Vehicles**. With sharing
-enabled, guests can use **Download event content** to get the series files,
-eligible cars and track together. Both PCs need the updated launcher.
+Quick drive and **Choose car and track…** automatically select a car’s own series
+when there’s a clear match for the car and current layout. For example, picking
+an Impreza from **All Tracks and Vehicles** selects **WRC SUBARU 1.2** so rFactor
+can find `undershadow.dds`. If several series fit equally well or the layout
+is unavailable in the car’s series, check **Series** before starting.
+
+The host confirms any changes to a waiting lobby. Guests use the host’s series.
+With sharing enabled, guests can use **Download event content** to get the
+series files, eligible cars and track together. Both PCs need the updated launcher.
 
 In multiplayer the Weather app shows the server clock and sky without letting
 drivers change them. Launcher listings use the host's event weather. Direct IP
@@ -885,7 +889,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.29` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.30` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

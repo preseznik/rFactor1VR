@@ -13,7 +13,7 @@ using System.Windows.Threading;
 // (the previews Quick drive shows: ContentPreviews.cs), filtered by name and series, with what the
 // catalog knows of the one selected, the series that have it and your best laps with it. Select for
 // Quick drive (or a double click) puts it on Quick drive, in a series that has it: the one chosen
-// there when it does, otherwise one that also has the other half of the selection, otherwise None.
+// there when suitable, preferring the car's own series over a catch-all.
 internal sealed partial class ModernWindow
 {
     private ContentBrowser? carsBrowser, tracksBrowser;
@@ -133,8 +133,9 @@ internal sealed partial class ModernWindow
         string target;
         if (!entry.IsTrack)
         {
-            target = currentMod is not null && HasCar(currentMod, entry.Path) ? currentMod
-                : entry.Series.FirstOrDefault(s => HasTrack(s.File, currentTrack))?.File ?? entry.Series.FirstOrDefault()?.File ?? DriveContent.QuickDrive;
+            target = content.SeriesForCar(currentMod,entry.Path,currentTrack) ??
+                (currentMod is not null && HasCar(currentMod, entry.Path) ? currentMod
+                : entry.Series.FirstOrDefault(s => HasTrack(s.File, currentTrack))?.File ?? entry.Series.FirstOrDefault()?.File ?? DriveContent.QuickDrive);
         }
         else
         {

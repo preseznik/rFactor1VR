@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.30 (Experimental)
+
+**Automatic series selection**
+
+- In Quick Drive and Multiplayer, choosing a car from **All Tracks and Vehicles** now selects its own series when there’s a clear match for the car and track. This works in both 32-bit rFactor and 64-bit Open-rFactor.
+- This helps mods find the graphics files they need. For example, choosing a WRC Subaru Impreza now selects **WRC SUBARU 1.2**, avoiding the `UNDERSHADOW` error and the grey placeholder car.
+- Your track layout stays selected. If several series fit equally well or the car’s series doesn’t support that layout, you can choose the series manually.
+- Hosts can review the new series before applying changes to a waiting lobby. Guests use the host’s series.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.29 (Experimental)
 
 **Multiplayer event downloads**

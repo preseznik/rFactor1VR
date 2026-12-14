@@ -491,7 +491,7 @@ internal sealed partial class MainForm
         if (!(Selected(mod)?.Equals(c.Mod, StringComparison.OrdinalIgnoreCase) ?? false) && !SelectValue(mod, c.Mod)) missing.Add("its series");
         else
         {
-            if (!(Selected(car)?.Equals(c.Car, StringComparison.OrdinalIgnoreCase) ?? false) && !SelectValue(car, c.Car)) missing.Add("its car");
+            if (!(Selected(car)?.Equals(c.Car, StringComparison.OrdinalIgnoreCase) ?? false) && !SetSeriesCar(c.Car)) missing.Add("its car");
             if (!(Selected(track)?.Equals(round.Track, StringComparison.OrdinalIgnoreCase) ?? false) && !SelectValue(track, round.Track)) missing.Add($"the track of round {index + 1}");
         }
         if (missing.Count > 0)

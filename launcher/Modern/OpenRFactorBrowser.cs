@@ -34,12 +34,15 @@ internal sealed partial class OpenRFactorPages
     internal bool SelectEntry(ModernWindow.BrowserEntry entry)
     {
         if (Busy || library == null) return false;
-        var group = library.Series.Where(s => entry.Series.Any(m => m.File.Equals(s.Item.Id, StringComparison.OrdinalIgnoreCase)))
+        var group = !entry.IsTrack && entry.Native is OpenItem vehicle && ContentItem(track) is { } layout
+            ? library.SeriesForCar(series.SelectedItem as OpenSeries,vehicle,layout) : null;
+        group ??= library.Series.Where(s => entry.Series.Any(m => m.File.Equals(s.Item.Id, StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(s => ReferenceEquals(s, series.SelectedItem)).FirstOrDefault();
         if (group == null) return false;
         var other = SelectedKey(!entry.IsTrack);
         series.SelectedItem = group;
-        if (other != null) Ui.SelectValue(entry.IsTrack ? car : track, other);
+        if (other != null && entry.IsTrack) SetSeriesCar(other);
+        if (other != null && !entry.IsTrack) Ui.SelectValue(track,other);
         if (!Ui.SelectValue(entry.IsTrack ? track : car, entry.Path)) return false;
         if (mode.SelectedIndex == 0) mode.SelectedIndex = 1;
         return true;

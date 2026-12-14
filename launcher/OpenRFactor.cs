@@ -40,6 +40,19 @@ internal sealed class OpenCatalog
     public List<string> Profiles { get; } = [];
     public List<OpenSeries> Series { get; } = [];
 
+    internal OpenSeries? SeriesForCar(OpenSeries? current, OpenItem vehicle, OpenItem layout)
+    {
+        static bool Specific(OpenSeries group) => !group.Item.Id.Equals("ANY_DEV_ONLY.rfm",StringComparison.OrdinalIgnoreCase);
+        // Two packages can expose the same virtual path. Keep both mounts intact.
+        static bool Same(OpenItem a, OpenItem b) => a.Id.Equals(b.Id,StringComparison.OrdinalIgnoreCase) &&
+            a.Mount.Equals(b.Mount,StringComparison.OrdinalIgnoreCase) && a.Archive.Equals(b.Archive,StringComparison.OrdinalIgnoreCase);
+        bool HasCar(OpenSeries group) => group.Cars.Any(c => Same(c,vehicle) && c.Issue.Length == 0);
+        if (current != null && Specific(current) && HasCar(current)) return null;
+        var matches = Series.Where(s => Specific(s) && HasCar(s) &&
+            s.Tracks.Any(t => Same(t,layout) && t.Issue.Length == 0)).Take(2).ToList();
+        return matches.Count == 1 ? matches[0] : null;
+    }
+
     // Replay headers contain basenames only. Never guess between different mounted vehicles.
     internal OpenItem? ReplayItem(string file, bool layout)
     {

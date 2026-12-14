@@ -486,7 +486,7 @@ internal sealed partial class ModernWindow
         if (!(Ui.Selected(mod)?.Equals(c.Mod, StringComparison.OrdinalIgnoreCase) ?? false) && !Ui.SelectValue(mod, c.Mod)) missing.Add("its series");
         else
         {
-            if (!(Ui.Selected(car)?.Equals(c.Car, StringComparison.OrdinalIgnoreCase) ?? false) && !Ui.SelectValue(car, c.Car)) missing.Add("its car");
+            if (!(Ui.Selected(car)?.Equals(c.Car, StringComparison.OrdinalIgnoreCase) ?? false) && !SetSeriesCar(c.Car)) missing.Add("its car");
             if (!(Ui.Selected(track)?.Equals(round.Track, StringComparison.OrdinalIgnoreCase) ?? false) && !Ui.SelectValue(track, round.Track)) missing.Add($"the track of round {index + 1}");
         }
         if (missing.Count > 0)

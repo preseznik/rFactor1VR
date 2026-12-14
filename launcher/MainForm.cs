@@ -152,7 +152,7 @@ internal sealed partial class MainForm : LauncherForm
             () => new(Selected(profile), Selected(mod), Selected(track), car.Text, track.Text, CurrentRace(), Selected(car)),
             () => content, StartMultiplayer, (series,vehicle,layout) => {
                 SelectValue(mod,series);
-                SelectValue(car,vehicle);
+                SetSeriesCar(vehicle);
                 SelectValue(track,layout);
             },
             useOpen => engine.SelectedIndex = useOpen ? 1 : 0, SelectedInstall, () => RescanContent(asked:true));
@@ -645,7 +645,8 @@ internal sealed partial class MainForm : LauncherForm
         {
             mod.Items.Clear();
             foreach (var item in content.Mods) mod.Items.Add(new Option(item.File, item.Label));
-            if (!SelectValue(mod, saved.Mod ?? "") && mod.Items.Count > 0) mod.SelectedIndex = 0;
+            var series = content.SeriesForCar(saved.Mod,saved.Car,saved.Track) ?? saved.Mod;
+            if (!SelectValue(mod, series ?? "") && mod.Items.Count > 0) mod.SelectedIndex = 0;
         }
         finally { filling = false; }
         ModChanged(saved);
@@ -668,9 +669,26 @@ internal sealed partial class MainForm : LauncherForm
         RememberSelection();
     }
 
+    // Presets, championship rounds and confirmed lobby events specify their own series.
+    private bool keepSeries;
+    private bool SetSeriesCar(string vehicle)
+    {
+        keepSeries = true;
+        try { return SelectValue(car,vehicle); }
+        finally { keepSeries = false; }
+    }
+
     private void CarChanged(InstallChoice? saved = null)
     {
         if (content is null || Selected(mod) is not { } file) return;
+        if (saved == null && !keepSeries && content.SeriesForCar(file,Selected(car),Selected(track)) is { } target)
+        {
+            var choice = choices.For(SelectedInstall() ?? "") with { Mod=target, Car=Selected(car), Track=Selected(track) };
+            filling = true;
+            try { SelectValue(mod,target); } finally { filling = false; }
+            ModChanged(choice);
+            return;
+        }
         saved ??= choices.For(SelectedInstall() ?? "");
         var keep = Selected(track) ?? saved.Track;
         filling = true;

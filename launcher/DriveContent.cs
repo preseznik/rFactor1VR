@@ -276,6 +276,23 @@ internal sealed class DriveContent
     internal ModInfo? FindMod(string file) => mods.FirstOrDefault(m => m.FileName.Equals(file, StringComparison.OrdinalIgnoreCase));
     internal CarInfo? FindCar(string path) => catalog.FindCar(path);
     internal TrackInfo? FindTrack(string path) => catalog.FindTrack(path);
+
+    // Generic series can list a car without supplying its <VEHDIR> and menu.
+    // Never trade away the chosen layout or guess between equally good matches.
+    internal string? SeriesForCar(string? current, string? vehicle, string? layout)
+    {
+        if (vehicle == null || FindCar(vehicle) is not { Drivable: true } car ||
+            layout == null || FindTrack(layout) is not { } track) return null;
+        bool OwnFolder(ModInfo m) => !m.VehiclesDir.Equals(catalog.VehiclesDir,StringComparison.OrdinalIgnoreCase);
+        bool Specific(ModInfo m) => !m.IsCatchAll || OwnFolder(m);
+        bool HasCar(ModInfo m) => m.Cars.Contains(car);
+        if (current != null && FindMod(current) is { } selected && Specific(selected) && HasCar(selected)) return null;
+        var matches = mods.Where(m => Specific(m) && HasCar(m) && m.Tracks.Contains(track) &&
+            CarDependencies.SeriesWarning(catalog.GameFolder,m) == null).ToList();
+        if (matches.Any(OwnFolder)) matches.RemoveAll(m => !OwnFolder(m));
+        return matches.Count == 1 ? matches[0].FileName : null;
+    }
+
     private string Plr(string path) => ModCatalog.PlrPath(catalog, path);
 
     private static string ModLabel(ModInfo mod) => ModCatalog.FirstNonEmpty(mod.Name, Path.GetFileNameWithoutExtension(mod.FileName));

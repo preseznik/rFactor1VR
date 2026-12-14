@@ -222,7 +222,7 @@ internal sealed partial class OpenRFactorPages
                 var vehicle=group.Cars.FirstOrDefault(v=>v.Id==c.Car);
                 if(vehicle==null || layout==null) throw new IOException("This round’s car or layout is unavailable.");
                 Ui.SelectValue(track,OpenRFactor.ContentKey(root.Text,layout.Id,true,layout.Mount));
-                Ui.SelectValue(car,OpenRFactor.ContentKey(root.Text,vehicle.Id,false,vehicle.Mount));
+                SetSeriesCar(OpenRFactor.ContentKey(root.Text,vehicle.Id,false,vehicle.Mount));
                 Ui.SelectValue(mode,"race");
                 if(settings!=null) {
                     time.Value=settings.Minutes;

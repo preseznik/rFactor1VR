@@ -324,6 +324,7 @@ internal sealed partial class OpenRFactorPages
                 LoadRules(RaceSettings.FromPlayer(path) with { RaceEnd = 1, StartTime = null });
         };
         series.SelectionChanged += (_, _) => SelectSeries();
+        car.SelectionChanged += (_, _) => { if (!keepSeries) MatchCarSeries(); };
         scan.Click += async (_, _) => await Run(true);
         foreach (var box in new[] { profile, car, track }) box.SelectionChanged += (_, _) => Sync();
         BuildLibrary(owner);
@@ -694,10 +695,29 @@ internal sealed partial class OpenRFactorPages
     internal OpenItem? LobbyVehicle => ContentItem(car);
     internal OpenItem? LobbyLayout => ContentItem(track);
     internal IEnumerable<OpenSeries> LobbySeriesList => library?.Series ?? [];
+
+    internal OpenSeries? SeriesForCar(string file, OpenItem vehicle, OpenItem layout) =>
+        library?.SeriesForCar(LobbySeries(file),vehicle,layout);
+
+    private void MatchCarSeries()
+    {
+        if (ContentItem(car) is { } vehicle && ContentItem(track) is { } layout &&
+            library?.SeriesForCar(series.SelectedItem as OpenSeries,vehicle,layout) is { } target)
+            SetLobbyDrive(target.Item.Id,vehicle,layout);
+    }
+
+    private bool keepSeries;
+    private void SetSeriesCar(string key)
+    {
+        keepSeries = true;
+        try { Ui.SelectValue(car,key); }
+        finally { keepSeries = false; }
+    }
+
     internal void SetLobbyDrive(string file, OpenItem vehicle, OpenItem layout)
     {
         series.SelectedItem = LobbySeries(file);
-        Ui.SelectValue(car, OpenRFactor.ContentKey(root.Text, vehicle.Id, false, vehicle.Mount));
+        SetSeriesCar(OpenRFactor.ContentKey(root.Text, vehicle.Id, false, vehicle.Mount));
         Ui.SelectValue(track, OpenRFactor.ContentKey(root.Text, layout.Id, true, layout.Mount));
     }
     internal OpenSeries? LobbySeries(string file) =>
@@ -754,6 +774,7 @@ internal sealed partial class OpenRFactorPages
         profile.SelectedItem = result.Profiles.FirstOrDefault(p => p == selection.Profile) ?? result.Profiles.FirstOrDefault();
         foreach (var s in result.Series) series.Items.Add(s);
         series.SelectedItem = result.Series.Find(s => s.Item.Id.Equals(selection.Series, StringComparison.OrdinalIgnoreCase)) ?? result.Series.FirstOrDefault();
+        if (selection.Car.Length > 0 && selection.Track.Length > 0) MatchCarSeries();
         catalogSummary = $"{result.Series.Count} series · {result.Series.SelectMany(s => s.Cars).Select(i => ContentKey(i, false)).Distinct().Count()} cars · " +
             $"{result.Series.SelectMany(s => s.Tracks).Select(i => ContentKey(i, true)).Distinct().Count()} layouts";
         loaded = true;

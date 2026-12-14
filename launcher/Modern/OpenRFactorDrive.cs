@@ -38,7 +38,7 @@ internal sealed partial class OpenRFactorPages
     private void ApplyDrive(DrivePreset preset)
     {
         series.SelectedItem = series.Items.OfType<OpenSeries>().FirstOrDefault(s => s.Item.Id.Equals(preset.Mod, StringComparison.OrdinalIgnoreCase)) ?? series.SelectedItem;
-        if (preset.Car != null) Ui.SelectValue(car, preset.Car);
+        if (preset.Car != null) SetSeriesCar(preset.Car);
         if (preset.Track != null) Ui.SelectValue(track, preset.Track);
         if (preset.Start != null) Ui.SelectValue(mode, preset.Start);
         var clock = preset.Start == StartModes.Practice ? preset.Race?.PracticeStartTime ?? preset.Race?.StartTime : preset.Race?.StartTime;

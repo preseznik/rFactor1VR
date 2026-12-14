@@ -123,6 +123,13 @@ internal static class ModCatalogTests
         var dev = Mod("ANY_DEV_ONLY.rfm");
         check(dev.IsCatchAll && dev.Cars.Count == 10 && dev.Tracks.Count == 5, $"fixture: catch-all mod sees every drivable car/track of the default folders ({dev.Cars.Count}/{dev.Tracks.Count})");
         var drive = DriveContent.Load(game);
+        check(drive.SeriesForCar(dev.FileName,a1.Path,alphaRing.ScnPath) == alpha.FileName &&
+              drive.SeriesForCar(DriveContent.QuickDrive,a1.Path,alphaRing.ScnPath) == alpha.FileName,
+            "A car selects its series from either generic list");
+        check(drive.SeriesForCar(alpha.FileName,a1.Path,alphaRing.ScnPath) == null &&
+              drive.SeriesForCar(dev.FileName,a1.Path,Track("Night_Oval").ScnPath) == null &&
+              drive.SeriesForCar(dev.FileName,Car("l1.veh").Path,alphaRing.ScnPath) == null,
+            "Keep the current series for explicit choices, incompatible layouts and loose cars");
         var racePlan = drive.Plan(dev.FileName, a1.Path, alphaRing.ScnPath, "Player", StartModes.Race);
         var practicePlan = drive.Plan(dev.FileName, a1.Path, alphaRing.ScnPath, "Player", StartModes.Practice);
         var menuPlan = drive.Plan(dev.FileName, a1.Path, alphaRing.ScnPath, "Player");

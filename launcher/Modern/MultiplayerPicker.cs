@@ -13,6 +13,7 @@ internal sealed partial class MultiplayerPage
     private readonly TextBlock pickInfo = Ui.Hint("");
     private readonly Tick pickShare = Ui.Check("LobbyShare","Offer the updated event for download");
     private readonly TextButton applyEvent = Ui.Button("Apply selection","LobbyApply");
+    private bool fillingPicker;
 
     private void BuildPicker(PageStack top, Action<string,string,string> setDrive)
     {
@@ -53,14 +54,36 @@ internal sealed partial class MultiplayerPage
                 if (Ui.IsShown(picker)) picker.BringIntoView();
             },System.Windows.Threading.DispatcherPriority.Loaded);
         }
-        pickSeries.SelectionChanged += (_,_) => LobbyAction(FillPicker);
-        pickCar.SelectionChanged += (_,_) => DescribePick();
+        pickSeries.SelectionChanged += (_,_) => { if (!fillingPicker) LobbyAction(() => FillPicker()); };
+        pickCar.SelectionChanged += (_,_) => { if (!fillingPicker) LobbyAction(PickCar); };
         pickTrack.SelectionChanged += (_,_) => DescribePick();
         applyEvent.Click += async (_,_) => await ApplyPick(setDrive);
         cancel.Click += (_,_) => Ui.Shown(picker,false);
     }
 
-    private void FillPicker()
+    private void PickCar()
+    {
+        if (Ui.Selected(pickSeries) is { } series && pickCar.SelectedItem is OpenItem car && pickTrack.SelectedItem is OpenItem track)
+        {
+            var target = openPages is { } open ? open.SeriesForCar(series,car,track)?.Item.Id :
+                catalog()?.SeriesForCar(series,car.Id,track.Id);
+            if (target != null) { FillPicker(target,car,track); return; }
+        }
+        DescribePick();
+    }
+
+    private void FillPicker(string? target = null, OpenItem? car = null, OpenItem? track = null)
+    {
+        fillingPicker = true;
+        try
+        {
+            if (target != null) Ui.SelectValue(pickSeries,target);
+            FillPickerItems(car,track);
+        }
+        finally { fillingPicker = false; }
+    }
+
+    private void FillPickerItems(OpenItem? car, OpenItem? track)
     {
         if (Ui.Selected(pickSeries) is not { } series) return;
         var current = Selection;
@@ -73,14 +96,14 @@ internal sealed partial class MultiplayerPage
         }
         if (openPages is { } open && open.LobbySeries(series) is { } group)
         {
-            Fill(pickCar,GridCars(series),current.Car,open.LobbyVehicle?.Mount);
-            Fill(pickTrack,group.Tracks,current.Track,open.LobbyLayout?.Mount);
+            Fill(pickCar,GridCars(series),car?.Id ?? current.Car,car?.Mount ?? open.LobbyVehicle?.Mount);
+            Fill(pickTrack,group.Tracks,track?.Id ?? current.Track,track?.Mount ?? open.LobbyLayout?.Mount);
         }
         else if (catalog() is { } db)
         {
             Fill(pickCar,db.Cars(series).Where(c => db.FindCar(c.Path)?.Drivable == true)
-                .Select(c=>new OpenItem(c.Path,c.Label,Classes:db.CarClasses(c.Path) ?? "")),current.Car,null);
-            Fill(pickTrack,db.Tracks(series,null).Select(t=>new OpenItem(t.Path,t.Label)),current.Track,null);
+                .Select(c=>new OpenItem(c.Path,c.Label,Classes:db.CarClasses(c.Path) ?? "")),car?.Id ?? current.Car,null);
+            Fill(pickTrack,db.Tracks(series,null).Select(t=>new OpenItem(t.Path,t.Label)),track?.Id ?? current.Track,null);
         }
         DescribePick();
     }

@@ -280,10 +280,31 @@ internal static class ModernTests
             var group = new OpenSeries(new("Test.rfm","Sprint"));
             group.Cars.AddRange([new("A.veh","Alpha",Classes:"RC2"),new("B.veh","Beta",Classes:"RC3")]);
             group.Tracks.AddRange([new("Circuit.gdb","Short"),new("Circuit.gdb","Tour",Mount:"zip2")]);
-            window.OpenCatalogForTest(new OpenCatalog { Series={group}, Profiles={"Driver"} });
+            var any = new OpenSeries(new("ANY_DEV_ONLY.rfm","All Tracks and Vehicles"));
+            any.Cars.AddRange(group.Cars);
+            any.Tracks.AddRange(group.Tracks);
+            var library = new OpenCatalog { Series={any,group}, Profiles={"Driver"} };
+            window.OpenCatalogForTest(library);
+            var openSeries = window.FindForTest<ComboBox>("OpenSeries")!;
+            var openCar = window.FindForTest<ComboBox>("OpenCar")!;
+            var openTrack = window.FindForTest<ComboBox>("OpenTrack")!;
+            openSeries.SelectedItem=any;
+            Ui.SelectValue(openTrack,@"ZIP2\CIRCUIT.SCN");
+            Ui.SelectValue(openCar,"B.VEH");
+            check(ReferenceEquals(openSeries.SelectedItem,group) && Ui.Selected(openCar)=="B.VEH" && Ui.Selected(openTrack)==@"ZIP2\CIRCUIT.SCN",
+                "Vulkan Quick drive chooses the car's series and preserves the exact mounted layout");
+            check(library.SeriesForCar(any,any.Cars[1] with {Mount="another"},any.Tracks[0])==null,
+                "A different mounted copy of a vehicle cannot select a series");
+            var otherGroup = new OpenSeries(new("Second.rfm","Second")) { Cars={any.Cars[1]}, Tracks={any.Tracks[0]} };
+            library.Series.Add(otherGroup);
+            check(library.SeriesForCar(any,any.Cars[1],any.Tracks[0])==null,"Ambiguous series are left for the driver to choose");
+            library.Series.Remove(otherGroup);
+            openSeries.SelectedItem=any;
             window.ShowPage("Multiplayer");
             Click(window,"LobbyDrive");
             window.FindForTest<ComboBox>("LobbyCar")!.SelectedIndex=1;
+            check(Ui.Selected(window.FindForTest<ComboBox>("LobbySeries")!)=="Test.rfm" && ReferenceEquals(openSeries.SelectedItem,any),
+                "Vulkan lobby picker proposes the car's series without changing Quick drive before Apply");
             window.FindForTest<ComboBox>("LobbyTrack")!.SelectedIndex=1;
             Click(window,"LobbyApply");
             check(window.CurrentPage=="Multiplayer" && Ui.Selected(window.FindForTest<ComboBox>("OpenCar")!)=="B.VEH" &&
@@ -315,6 +336,8 @@ internal static class ModernTests
     // what else is known of them; a pick selects it in the list, which itself keeps every car.
     private static void FindOnQuickDrive(string shots, ModernWindow window, DriveContent content, ComboBox car, ComboBox track, Action<bool, string> check)
     {
+        var series = window.FindForTest<ComboBox>("Mod")!;
+        var original = Ui.Selected(series);
         var card = window.DriveCardControlForTest(false)!;
         var all = car.Items.Count;
         var before = car.SelectedItem as Option;
@@ -341,14 +364,15 @@ internal static class ModernTests
         card.Find.Text = target.Label;
         card.Pick(target);
         Pump(() => false, 50);
-        check(ReferenceEquals(car.SelectedItem, target) && card.Find.Text.Length == 0 && !card.MatchesShown && track.Items.Count > 0,
+        check(Ui.Selected(car) == target.Value && card.Find.Text.Length == 0 && !card.MatchesShown && track.Items.Count > 0,
             $"picking a match selects that car on Quick drive and empties the find box ({target.Label})");
         card.Find.Text = "zzqx-nothing-matches";
         Pump(() => false, 50);
-        check(card.MatchesShown && !card.Matches.Items.OfType<Option>().Any() && ReferenceEquals(car.SelectedItem, target), "a search that matches nothing says so");
+        check(card.MatchesShown && !card.Matches.Items.OfType<Option>().Any() && Ui.Selected(car) == target.Value, "a search that matches nothing says so");
         card.Find.Text = "";
         check(!card.MatchesShown && words.Length > 0, "an empty find box shows nothing");
-        if (before is not null) car.SelectedItem = before;
+        if (original != null) Ui.SelectValue(series,original);
+        if (before is not null) Ui.SelectValue(car,before.Value);
         Pump(() => false, 50);
     }
 
@@ -496,6 +520,28 @@ internal static class ModernTests
                 if (eventSeries.Cars.FirstOrDefault(c=>c.Drivable && c.Classes=="Impreza_2000") is { } subaru &&
                     CarDependencies.Warning(eventSeries.VehiclesDir,subaru.Path)?.Contains("undershadow",StringComparison.OrdinalIgnoreCase)==true)
                 {
+                    if (content.FindMod("WRC_SUBARU.rfm") is { } wrc && CarDependencies.SeriesWarning(game,wrc)==null &&
+                        wrc.Tracks.Contains(eventTrack) && wrc.Cars.Contains(subaru))
+                    {
+                        var vehicle = Path.GetRelativePath(game,subaru.Path).ToUpperInvariant();
+                        var eventLayout = Path.GetRelativePath(game,eventTrack.ScnPath).ToUpperInvariant();
+                        Ui.SelectValue(mod,eventSeries.FileName);
+                        Ui.SelectValue(track,eventLayout);
+                        Ui.SelectValue(car,vehicle);
+                        check(Ui.Selected(mod)==wrc.FileName && Ui.Selected(car)==vehicle && Ui.Selected(track)==eventLayout,
+                            "Quick drive selects the Subaru series and preserves car and track");
+                        Ui.SelectValue(mod,eventSeries.FileName);
+                        Ui.SelectValue(car,Path.GetRelativePath(game,kodi.Path));
+                        Ui.SelectValue(mod,eventSeries.FileName);
+                        Click(window,"LobbyDrive");
+                        var picker = window.FindForTest<ComboBox>("LobbyCar")!;
+                        picker.SelectedItem = picker.Items.OfType<OpenItem>().First(i=>i.Id==vehicle);
+                        check(Ui.Selected(window.FindForTest<ComboBox>("LobbySeries")!)==wrc.FileName && Ui.Selected(mod)==eventSeries.FileName,
+                            "A staged Subaru selection changes only the lobby picker");
+                        Click(window,"LobbyApply");
+                        check(Ui.Selected(mod)==wrc.FileName && Ui.Selected(car)==vehicle && Ui.Selected(track)==eventLayout,
+                            "Confirming the Subaru event also applies its series to Quick drive");
+                    }
                     var rally = server with { Id=Guid.NewGuid(), CarFilter="|Impreza_2000" };
                     rooms.Fill([ListRow.Of(new LanEntry(rally,System.Net.IPAddress.Loopback,2),("LAN",null))]);
                     rooms.SelectedIndex = 0;

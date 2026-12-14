@@ -196,7 +196,7 @@ internal sealed partial class ModernWindow
             if (Ui.Selected(mod)?.Equals(rfm, StringComparison.OrdinalIgnoreCase) == true) { }
             else if (!Ui.SelectValue(mod, rfm)) missing.Add("its series");
         }
-        if (preset.Car is { } vehicle && Ui.Selected(car)?.Equals(vehicle, StringComparison.OrdinalIgnoreCase) != true && !Ui.SelectValue(car, vehicle)) missing.Add("its car");
+        if (preset.Car is { } vehicle && Ui.Selected(car)?.Equals(vehicle, StringComparison.OrdinalIgnoreCase) != true && !SetSeriesCar(vehicle)) missing.Add("its car");
         if (preset.Track is { } layout && Ui.Selected(track)?.Equals(layout, StringComparison.OrdinalIgnoreCase) != true && !Ui.SelectValue(track, layout)) missing.Add("its track");
         if (preset.Start is { } mode) Ui.SelectValue(start, mode);
         if (preset.Race is { } race) ShowRace(race.Over(raceProfile));
