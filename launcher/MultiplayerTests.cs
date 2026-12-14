@@ -540,6 +540,8 @@ internal static class MultiplayerTests
         {
             string Header(string name) => request.Headers.TryGetValues(name,out var values) ? values.Single() : "";
             var pub = Header("X-RF-Key");
+            if (request.Headers.UserAgent.ToString() != "rFactor1VR/" + BuildInfo.Version)
+                throw new InvalidDataException("Missing or incorrect directory User-Agent.");
             var seq = Header("X-RF-Sequence");
             var owner = Header("X-Room-Key");
             var auth = request.Headers.Authorization?.Parameter ?? "";

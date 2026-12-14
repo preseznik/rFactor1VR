@@ -47,6 +47,7 @@ internal sealed class DirectorySession(HttpClient http, ECDsa? testKey = null)
         var signature = key.SignData(Encoding.UTF8.GetBytes(data),HashAlgorithmName.SHA256,
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         using var message = new HttpRequestMessage(method,new Uri(new Uri(InternetRooms.Endpoint),path));
+        message.Headers.UserAgent.ParseAdd("rFactor1VR/" + BuildInfo.Version);
         message.Headers.Add("X-RF-Key",pub);
         message.Headers.Add("X-RF-Sequence",seq);
         message.Headers.Add("X-RF-Signature",Convert.ToBase64String(signature));
