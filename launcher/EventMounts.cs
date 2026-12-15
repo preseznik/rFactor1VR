@@ -46,6 +46,7 @@ internal sealed class EventMounts(string game) : IDisposable
 
     internal string Resolve(string path) => files.GetValueOrDefault(path,path);
     internal IEnumerable<string> Children(string dir) => directories.GetValueOrDefault(dir) ?? [];
+    internal IEnumerable<string> Vehicles => files.Keys.Where(p => p.EndsWith(".veh",StringComparison.OrdinalIgnoreCase));
 
     public void Dispose()
     {

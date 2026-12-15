@@ -106,6 +106,7 @@ internal static partial class EventPack
         string Source(string file) => mounts?.Resolve(file) ?? file;
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var leaves = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var vehicles = cars.ToArray();
         if (vehicles.Length == 0) throw new IOException("No cars selected for sharing.");
         void Check(string file)
@@ -135,7 +136,9 @@ internal static partial class EventPack
             for (var dir = leaf; dir != null && SafeFiles.IsInside(dir,root) &&
                  !dir.Equals(root,StringComparison.OrdinalIgnoreCase); dir = Path.GetDirectoryName(dir))
             {
-                if (!visited.Add(dir)) break;
+                // A team folder can also be the parent of another car's folder.
+                // Visit it as a leaf once so its loose livery textures are included.
+                if (dir == leaf ? !leaves.Add(dir) : !visited.Add(dir)) break;
                 Check(dir);
                 if (Directory.Exists(dir))
                     foreach (string file in Directory.EnumerateFiles(dir)) add(file,dir == leaf);
@@ -150,7 +153,8 @@ internal static partial class EventPack
                 stems.Contains(Path.GetFileNameWithoutExtension(file)))
                 Add(file);
         });
-        foreach (var car in vehicles)
+        var safety = folders.FindSafetyCar(game,mounts,token);
+        foreach (var car in safety == null ? vehicles : vehicles.Append(safety))
         {
             Add(car);
             Walk(car,"Vehicles",(file,leaf) => {
@@ -271,15 +275,26 @@ internal static partial class EventPack
         Require(scene);
         TrackFiles(plan.StagingFolder,scene,gdb,null,Require,default,game);
         var filter = RfFilter.Compile(room.CarFilter);
+        bool hasDriver = false, hasSafety = false;
         foreach (var car in plan.Files.Where(f => f.TargetPath.EndsWith(".veh",StringComparison.OrdinalIgnoreCase)))
         {
             if (folders.Vehicles != null && !car.TargetPath.StartsWith(folders.Vehicles+"\\",StringComparison.OrdinalIgnoreCase))
                 throw new IOException("The ZIP contains a car outside the series vehicle folder.");
             var text = RfText.ReadText(Path.Combine(plan.StagingFolder,car.StagedPath),256*1024);
             var classes = RfText.Get(RfText.Parse(text),"Classes");
-            if (string.IsNullOrWhiteSpace(classes) || !filter.Matches(RfFilter.Words(classes)))
+            var words = RfFilter.Words(classes ?? "");
+            if (RfFilter.SafetyCar(words))
+            {
+                if (hasSafety || !folders.IsSafetyCar(car.TargetPath))
+                    throw new IOException("The ZIP contains an unexpected safety car.");
+                hasSafety = true;
+                continue;
+            }
+            if (words.Contains("AI_ONLY") || !filter.Matches(words))
                 throw new IOException("The ZIP contains a car outside the advertised classes.");
+            hasDriver = true;
         }
+        if (!hasDriver) throw new IOException("The event ZIP is missing a playable car.");
         var preview = ModArchiveInstaller.Preview(plan,game,openData:room.Vulkan);
         if (preview.Files.FirstOrDefault(f=>f.Change==ModFileChange.Replaced) is { } conflict)
             throw new IOException($"Your copy of {conflict.TargetPath} differs from the host’s. No files installed. Check the mod versions with the host.");

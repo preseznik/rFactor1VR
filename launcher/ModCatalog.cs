@@ -13,7 +13,7 @@ internal sealed record CarInfo(
     string Classes, string Category, string VehiclesDir)
 {
     // The game keeps AI_ONLY cars and pace cars out of the player's car list.
-    public bool Drivable { get; } = !RfFilter.Words(Classes).Overlaps(["AI_ONLY", "PaceCar"]);
+    public bool Drivable { get; } = RfFilter.Drivable(Classes);
     public string FileName => System.IO.Path.GetFileName(Path);
 }
 
@@ -525,6 +525,15 @@ internal sealed partial class CatalogCacheJson : JsonSerializerContext
 // - An empty filter admits nothing; a filter of only excluded words admits everything else.
 internal static class RfFilter
 {
+    internal static bool SafetyCar(IReadOnlySet<string> classes) =>
+        classes.Overlaps(["PaceCar","Pace_Car","SafetyCar","Safety_Car"]);
+
+    internal static bool Drivable(string classes)
+    {
+        var words = Words(classes);
+        return !words.Contains("AI_ONLY") && !SafetyCar(words);
+    }
+
     private static readonly char[] Separators = [' ', ',', '\t', '|', '&', '!', '\r', '\n'];
     private static readonly (string Keyword, char Mode)[] Keywords = [("AND:", '&'), ("NOT:", '!'), ("OR:", '|')];
 

@@ -144,13 +144,10 @@ internal sealed partial class MultiplayerPage
             chosenRoom = entry with { Room=updated };
             RefreshRows();
             Trace($"Lobby event revision {setup.Revision} · classes={setup.Classes} · download={setup.Offer != null}");
-            ShowRoom(chosenRoom);
         }
         checkedCatalog = current;
         OfferCars(chosenRoom);
-        string? problem = null;
-        try { CheckRoom(chosenRoom); }
-        catch (IOException e) { problem = e.Message; }
+        var problem = ShowRoom(chosenRoom);
         readyButton.IsEnabled = problem == null;
         ShowEventContent(setup,problem,null);
     }
@@ -160,9 +157,12 @@ internal sealed partial class MultiplayerPage
         var missing = problem != null;
         var needCar = !missing && !joinCar.Items.OfType<OpenItem>().Any(c => LanRoom.ContentId(c.Id)==setup.Car);
         var offer = setup.Offer;
-        var show = (missing || needCar || warning != null) && offer != null && EventRoot != null;
+        // An older event may already have the playable cars but lack the safety
+        // car or shared assets. Keep the host's optional repair download accessible.
+        var show = offer != null && EventRoot != null;
         Ui.Shown(lobbyDownload,show);
-        if (show) lobbyDownload.Text = $"Download event content ({offer!.Bytes/1048576d:0.0} MB)…";
+        if (show) lobbyDownload.Text = (missing || needCar || warning != null ? "Download" : "Check and repair") +
+            $" event content ({offer!.Bytes/1048576d:0.0} MB)…";
         var status = problem ?? warning ?? (needCar ? "Host car missing. Another eligible car is available." : "Event content installed.");
         if (missing && !show) status += offer == null ? " The host is not sharing this event." : " Choose a game installation first.";
         DescribeEvent(setup,status);

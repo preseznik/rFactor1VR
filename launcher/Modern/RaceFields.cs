@@ -16,7 +16,7 @@ internal sealed class RaceFields(string prefix = "", int maxOpponents = 60, int 
     internal readonly NumberBox Fuel = Ui.Number(prefix + "RaceFuel", 0, 10);
     internal readonly NumberBox Tires = Ui.Number(prefix + "RaceTires", 0, 10);
 
-    internal void AddTo(PageStack page)
+    internal void AddTo(PageStack page, bool includeOpponents = true)
     {
         static void Field(PageStack target, string title, System.Windows.UIElement control) =>
             target.Add(new FieldRow(title, control));
@@ -33,7 +33,7 @@ internal sealed class RaceFields(string prefix = "", int maxOpponents = 60, int 
 
         var first = new PageStack();
         var second = new PageStack();
-        Field(first, "Opponents", Opponents);
+        if (includeOpponents) Field(first, "Opponents", Opponents);
         Field(first, "Race ends after", End);
         Field(first, "Laps", Laps);
         Field(first, "Minutes", Minutes);

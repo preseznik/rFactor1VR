@@ -95,6 +95,8 @@ internal sealed record Multiplayer(string Address, int Port, string Room, int Pl
         }
         Set("Multiplayer Enum Type", 0);
         Set("Spectator Mode", 0);
+        // Otherwise late joins can remain TEMP cars until the local driver returns to the garage.
+        if (file.Get("Delay Vehicle Graphics") != null) Set("Delay Vehicle Graphics", 0);
         Set("Request Autodownloads", 0);
         Set("Auto Join Chat Server", 0);
         Set("Buddy List Announce", 0);

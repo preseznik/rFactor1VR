@@ -17,7 +17,7 @@ internal sealed partial class MultiplayerPage
 
     private void BuildModes()
     {
-        Field(hostPanel,"Event",mode);
+        hostPanel.Add(new Columns(Input("Event",mode),Input("AI opponents",roomRace.Opponents),600,.5,16));
         mode.ItemsSource = new[] { "Weekend", "Track day", "Co-op" };
         mode.SelectedIndex = 0;
         mode.SelectionChanged += (_, _) => ShowMultiplayer();
@@ -68,6 +68,7 @@ internal sealed partial class MultiplayerPage
 
     private void ShowRound()
     {
+        UpdatePreview();
         copyTable.IsEnabled = false;
         standings.Text = "";
         nextRound.Text = "Copy a calendar to get started.";

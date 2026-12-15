@@ -125,6 +125,7 @@ internal sealed partial class ModernWindow : Window
     internal IReadOnlyList<SectionHeading> SectionHeadings => sectionHeadings;
     internal Choices CurrentChoicesForTest() => CurrentChoices();
     internal LanRoom? WaitingForTest => multiplayer.WaitingForTest;
+    internal void ServersForTest(params LanEntry[] entries) => multiplayer.ServersForTest(entries);
     internal void OpenCatalogForTest(OpenCatalog catalog) => openPages!.ShowCatalog(catalog);
     internal LauncherWindow WindowPreferences => windowPrefs;
     internal IEnumerable<string> PageKeys => pages.Select(p => p.Key);
@@ -200,8 +201,9 @@ internal sealed partial class ModernWindow : Window
             launchVr.Text = text + " in VR";
             EnableActions();
         };
-        Page("Multiplayer", "Drive", "Multiplayer", 1300).Add(multiplayer.Content);
-        RegisterOpenSections(multiplayer.Content);
+        Page("Multiplayer", "Drive", "Multiplayer", 1650).Add(multiplayer.Content);
+        multiplayer.AttachFooter(multiplayerFooter);
+        foreach (var panel in multiplayer.SettingsPanels) RegisterOpenSections(panel);
         BuildTimesPage();
         BuildStatisticsPage();
         BuildCarsPage();
@@ -372,6 +374,8 @@ internal sealed partial class ModernWindow : Window
         return row;
     }
 
+    private readonly StackPanel multiplayerFooter = new() { VerticalAlignment=VerticalAlignment.Center };
+
     private FrameworkElement BuildFooter()
     {
         var footer = new Grid { Margin = new Thickness(20, 10, 20, 14) };
@@ -380,14 +384,14 @@ internal sealed partial class ModernWindow : Window
         notice.Margin = new Thickness(0, 0, 0, 8);
         notice.MaxHeight = 92;
         footer.Children.Add(notice);
-        var actions = new DockPanel { LastChildFill = false };
+        var actions = new DockPanel();
+        var tools = new WrapPanel();
         Grid.SetRow(actions, 1);
         foreach (var button in new[] { save, restore, openLogs })
         {
             button.Margin = new Thickness(0, 0, 8, 0);
             button.VerticalAlignment = VerticalAlignment.Center;
-            DockPanel.SetDock(button, Dock.Left);
-            actions.Children.Add(button);
+            tools.Children.Add(button);
         }
         launchVr.SetResourceReference(StyleProperty, "LaunchPrimary");
         launchDesktop.SetResourceReference(StyleProperty, "Launch");
@@ -398,6 +402,9 @@ internal sealed partial class ModernWindow : Window
             DockPanel.SetDock(button, Dock.Right);
             actions.Children.Add(button);
         }
+        DockPanel.SetDock(multiplayerFooter,Dock.Right);
+        actions.Children.Add(multiplayerFooter);
+        actions.Children.Add(tools);
         footer.Children.Add(actions);
         return footer;
     }
@@ -406,7 +413,7 @@ internal sealed partial class ModernWindow : Window
     private PageStack Page(string key, string group, string title, double maxWidth = 1080)
     {
         var stack = new PageStack { MaxWidth = maxWidth, HorizontalAlignment = HorizontalAlignment.Left }.Named(key + "Content");
-        stack.Add(Shapes.Title(new TextBlock { Text = title }));
+        if (key != "Multiplayer") stack.Add(Shapes.Title(new TextBlock { Text = title }));
         var scroll = new ScrollViewer
         {
             Content = stack, Padding = new Thickness(30, 18, 30, 24), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -444,6 +451,7 @@ internal sealed partial class ModernWindow : Window
         lastPageOfGroup[page.Group] = page.Key;
         if (currentPage == page.Key) return;
         currentPage = page.Key;
+        Ui.Shown(multiplayerFooter,currentPage == "Multiplayer");
         pageHost.Content = page.Element;
         if (page.Key == "Multiplayer") multiplayer.ShowMultiplayer();
         else
@@ -957,6 +965,7 @@ internal sealed partial class ModernWindow : Window
         UpdateDriveBest();
         FillBrowsers();
         state.Text = $"rFactor {Installations.BuildName(game)}  ·  {loaded.DriveSummary}";
+        if (!OpenSelected) multiplayer.CatalogChanged();
         Ui.Tip(state, game);
         RefreshModList();
         EnableActions();
@@ -1161,6 +1170,7 @@ internal sealed partial class ModernWindow : Window
             AddAppearance((PageStack)openPages.Pages["Advanced"].Content);
             openPages.Saving += SaveOpenMedia;
             openPages.CatalogChanged += () => { if (OpenSelected) FillBrowsers(); };
+            openPages.CatalogChanged += () => { if (OpenSelected) multiplayer.CatalogChanged(); };
             openPages.Captured += ForgetPicture;
             openPages.Navigate += ShowPage;
             openPages.ReturnToOriginal += () => engine.SelectedIndex = 0;
@@ -1212,6 +1222,7 @@ internal sealed partial class ModernWindow : Window
         var running = supervisor is not null || findingPreviews || previewBatch is not null;
         var canLaunch = currentPage != "Multiplayer" || multiplayer.CanLaunch;
         multiplayer.Content.IsEnabled = !running && !(OpenSelected && openPages?.Busy == true);
+        multiplayerFooter.IsEnabled = multiplayer.Content.IsEnabled;
         engine.IsEnabled = !running;
         if (OpenSelected && openPages is { } open)
         {

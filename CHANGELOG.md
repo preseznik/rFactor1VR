@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.32 (Experimental)
+
+**Multiplayer**
+
+- Multiplayer opens on **Join**. Use one **Refresh** button for Internet servers, LAN servers or both. Select a server to see its track, access requirements and available cars.
+- Set up races in **Host** with a live preview of the event, driver slots and ports to forward. You can browse the server list while your lobby stays open.
+- Original rFactor now loads cars as drivers join, so late arrivals should no longer stay on screen as grey TEMP cars. Your previous loading preference returns when the session ends.
+- Shared events now include the series’ safety car when available. This helps both PCs show the same car in the pits even with zero AI opponents. For an older download, have the host reopen the lobby with sharing enabled and choose **Check and repair event content** on the guest PC.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.31 (Experimental)
 
 **Internet multiplayer**

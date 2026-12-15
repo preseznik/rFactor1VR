@@ -1,6 +1,7 @@
 namespace RFactor1VR.Modern;
 
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -13,8 +14,7 @@ internal sealed partial class MultiplayerPage
     private readonly ComboBox engineFilter = Ui.Combo("ServerEngine"), modeFilter = Ui.Combo("ServerMode"),
         accessFilter = Ui.Combo("ServerAccess"), weatherFilter = Ui.Combo("ServerWeather");
     private readonly Tick compatible = Ui.Check("InstalledContent", "Installed on selected engine");
-    private LanEntry[] publicList = [];
-    private bool internet;
+    private LanEntry[] publicList = [], localList = [];
     private InternetRooms? publisher;
     private CancellationTokenSource? browsing, joining;
     private LanRoom? pendingRoom, publicRoom;
@@ -35,54 +35,260 @@ internal sealed partial class MultiplayerPage
         finally { SwitchingEngine = false; }
     }
 
-    private void BuildBrowser(TextButton browse)
+    private enum Source { Both, Internet, LAN }
+    private Source source;
+    private readonly TextBlock found = Ui.Hint("").Named("ServerCount");
+    private readonly TextBlock browserError = Ui.Hint("");
+    private readonly TextBlock emptyList = Ui.Hint("Choose Refresh to find servers.");
+    private LanLobby? discovery;
+    private long nextLan;
+    private bool searched;
+
+    private void BuildBrowser()
     {
+        // Keep the sortable list's existing selection and keyboard handling.
         var columns = ((GridView)lanRooms.View).Columns;
         var widths = columns.Select(c => c.Width).ToArray();
-        double[] compactWidths = [128,105,72,76,108,70,78,78,66,70];
-        var compact = false;
-        lanRooms.SizeChanged += (_, e) => {
-            var narrow = e.NewSize.Width < widths.Sum() + 20;
-            if (narrow == compact) return;
-            compact = narrow;
-            for (int i = 0; i < columns.Count; i++)
-                columns[i].Width = compact ? compactWidths[i] : widths[i];
+        lanRooms.Loaded += (_,_) => {
+            foreach (var i in new[]{0,1,2,3,5})
+            {
+                if (columns[i].CellTemplate != null || lanRooms.TryFindResource("ServerCell"+i) is not DataTemplate cell) continue;
+                columns[i].DisplayMemberBinding = null;
+                columns[i].CellTemplate = cell;
+            }
         };
-        ((GridViewColumnHeader)columns[5].Header).ToolTip = "Human drivers / capacity. Before a LAN launch this shows ready drivers. A dash means the count is unavailable.";
-        ((GridViewColumnHeader)columns[^2].Header).ToolTip = RegionTip;
+        lanRooms.SizeChanged += (_, e) => {
+            var available = Math.Max(660,e.NewSize.Width - 20);
+            var fixedWidth = widths.Skip(4).Sum();
+            for (int i=0;i<4;i++) columns[i].Width = Math.Floor((available-fixedWidth)*widths[i]/widths.Take(4).Sum());
+        };
+        ((GridViewColumnHeader)columns[4].Header).ToolTip = "Human drivers / capacity. A waiting lobby shows ready drivers.";
         ((GridViewColumnHeader)columns[^1].Header).ToolTip = EdgeTip + "\n" + LanTip;
-        var online = Ui.Button("Refresh Internet", "SearchInternet");
-        online.Click += async (_, _) => await RefreshInternet();
-        joinPanel.Add(Ui.Row(online, browse));
-        var filters = Ui.Row(engineFilter, modeFilter, accessFilter, weatherFilter);
+        var toolbar = Ui.Row();
+        foreach (var filter in Enum.GetValues<Source>())
+        {
+            var choice = new RadioButton { Content=Ui.Text(filter.ToString()),GroupName="MultiplayerSource",
+                IsChecked=filter==source }.Named("Source"+filter);
+            choice.SetResourceReference(FrameworkElement.StyleProperty,"Segment");
+            choice.Checked += (_,_) => {
+                source = filter;
+                if (source == Source.LAN) { browsing?.Cancel(); browsing=null; }
+                if (source == Source.Internet) { discovery?.Dispose(); discovery=null; }
+                LobbyAction(RefreshRows);
+            };
+            toolbar.Children.Add(choice);
+        }
+        var refresh = Ui.Button("Refresh","RefreshServers");
+        refresh.Click += (_,_) => RefreshBrowser();
+        refresh.Margin = new Thickness(5,0,10,5);
+        toolbar.Children.Add(refresh);
+        var prompt = Ui.Hint("Server, series or track");
+        prompt.Margin = new Thickness(10,0,0,0);
+        prompt.IsHitTestVisible = false;
+        prompt.VerticalAlignment = VerticalAlignment.Center;
+        var box = new Grid { Margin=new Thickness(0,0,10,5) };
+        box.Children.Add(search);
+        box.Children.Add(prompt);
+        search.ToolTip = prompt.Text;
+        toolbar.Children.Add(box);
+        var sort = Ui.Combo("ServerSort");
+        sort.ItemsSource = new[] { "Sort by…", "Series", "Weather", "Access", "Region" };
+        sort.SelectedIndex = 0;
+        sort.MinWidth = 115;
+        var filters = Ui.Row(modeFilter,accessFilter,weatherFilter,sort,compatible);
+        sort.SelectionChanged += (_,_) => {
+            if (sort.SelectedIndex <= 0) return;
+            lanRooms.SortBy(sort.SelectedIndex+6,false);
+            sort.SelectedIndex=0;
+        };
         void Filter(ComboBox box, params string[] choices)
         {
             box.ItemsSource = choices;
             box.SelectedIndex = 0;
-            box.MinWidth = 128;
-            box.Margin = new Thickness(0,0,8,4);
-            box.SelectionChanged += (_, _) => LobbyAction(RefreshRows);
+            box.MinWidth = 120;
+            box.Margin = new Thickness(0,0,8,5);
+            box.SelectionChanged += (_,_) => LobbyAction(RefreshRows);
         }
         Filter(engineFilter, "Both engines", "32-bit", "64-bit");
         Filter(modeFilter, "All events", "Weekend", "Track day", "Co-op");
         Filter(accessFilter, "Any access", "Open", "Password");
         Filter(weatherFilter, "All weather", "Sunny", "Overcast", "Rain", "Monsoon", "Variable");
-        search.TextChanged += (_, _) => LobbyAction(RefreshRows);
+        search.TextChanged += (_, _) => { Ui.Shown(prompt,search.Text.Length == 0); LobbyAction(RefreshRows); };
         compatible.CheckedChanged += (_, _) => LobbyAction(RefreshRows);
-        Field(joinPanel, "Room, series or track", Ui.Row(search, compatible));
-        Field(joinPanel, "Filters", filters);
+        toolbar.Children.Add(engineFilter);
+        var toggle = Ui.Button("Filters","MoreServerFilters");
+        toggle.Click += (_,_) => Ui.Shown(filters,!Ui.IsShown(filters));
+        toolbar.Children.Add(toggle);
+        toolbar.SizeChanged += (_,e) => {
+            double fixedWidth = toolbar.Children.OfType<FrameworkElement>().Where(c=>c!=box).Sum(c=>c.DesiredSize.Width);
+            search.Width = Math.Max(165,Math.Floor(e.NewSize.Width-fixedWidth-box.Margin.Right-1));
+        };
+        var reset = Link("Reset","ResetServerFilters");
+        reset.Click += (_,_) => {
+            search.Clear();
+            engineFilter.SelectedIndex = modeFilter.SelectedIndex = accessFilter.SelectedIndex = weatherFilter.SelectedIndex = 0;
+            compatible.Checked=false;
+        };
+        filters.Children.Add(reset);
+        joinPanel.Add(toolbar);
+        joinPanel.Add(filters);
+        Ui.Shown(filters,false);
+        joinPanel.Add(browserError);
+        Ui.Shown(browserError,false);
+        var results = new Grid();
+        results.Children.Add(lanRooms);
+        emptyList.VerticalAlignment=VerticalAlignment.Center;
+        emptyList.HorizontalAlignment=HorizontalAlignment.Center;
+        emptyList.IsHitTestVisible=false;
+        results.Children.Add(emptyList);
+        lanRooms.SelectionChanged += (_,_) => Ui.Shown(emptyList,lanRooms.Items.Count==0);
+        joinPanel.Add(results);
+        var direct = Link("Direct IP…","DirectConnect");
+        var saved = Link("Favourites…","ShowFavourites");
+        var links = new DockPanel { Margin=new Thickness(0,8,0,6) };
+        foreach (var link in new[] {saved,direct})
+        {
+            DockPanel.SetDock(link,Dock.Right);
+            links.Children.Add(link);
+            link.Click += (_,_) => {
+                if (BrowsingWhileHosting || chatting != null || downloading != null)
+                {
+                    roomInfo.Text = downloading != null ? "Wait for the download to finish." : "Close or leave the lobby first.";
+                    return;
+                }
+                Ui.Shown(directPanel,true);
+                lanRooms.SelectedIndex=-1;
+                UpdatePreview();
+                ActionChanged?.Invoke(MultiplayerAction);
+                if (link==saved) favourites.Focus(); else roomAddress.Focus();
+                directPanel.BringIntoView();
+            };
+        }
+        found.VerticalAlignment = VerticalAlignment.Center;
+        links.Children.Add(found);
+        joinPanel.Add(links);
+        joinPanel.Add(directPanel);
+        var close = Link("Back to servers","CloseDirect");
+        close.Click += (_,_) => {
+            roomAddress.Clear();
+            roomPassword.Clear();
+            Ui.Shown(picker,false);
+            Ui.Shown(directPanel,false);
+            UpdatePreview();
+        };
+        directPanel.Add(close);
+        directPanel.Add(Ui.Hint("Engine"));
+        Ui.Shown(directPanel,false);
+    }
+
+    // Display local names where available, keeping the advertised IDs for
+    // compatibility checks, searching and copied server information.
+    private (string Series, string Track) ServerLabels(LanRoom room)
+    {
+        string series = room.Series+".rfm";
+        if (room.Vulkan && openPages?.LobbySeries(series) is { } group)
+            return (group.ToString(),group.Tracks.FirstOrDefault(t=>LanRoom.ContentId(t.Id)==room.Track)?.ToString() ?? room.Track);
+        if (!room.Vulkan && catalog()?.FindMod(series) is { } mod)
+        {
+            var track = mod.Tracks.FirstOrDefault(t=>LanRoom.ContentId(t.ScnPath)==room.Track);
+            return (mod.Name,track == null ? room.Track : ModCatalog.FirstNonEmpty(track.TrackName,track.EventName,room.Track));
+        }
+        return (room.Series,room.Track);
     }
 
     private ListRow ServerRow(LanEntry item)
     {
         var r = item.Room;
+        var labels = ServerLabels(r);
         int? ping = item.Internet ? r.EdgePing : item.Ping;
-        var row = ListRow.Of(item,(r.Name,null),(r.Version,null),(!r.Started ? "Lobby" : item.Native ? r.Weekend : r.Mode,null),(r.Series,null),(r.Track,null),
-            (r.Slots,r.Occupied),(item.Native ? "—" : roomWeather.Items[r.Weather].ToString()!,null),(r.Locked ? "Password" : "Open",null),
-            (item.Internet ? r.Region ?? "—" : "LAN",null),(ping.HasValue ? $"{ping} ms" : "—",ping));
+        string origin = item.Internet ? "Internet" + (r.Region == null ? "" : " · "+r.Region) : "LAN";
+        var state = !r.Started ? "Lobby" : r.Connected==r.Seats ? "Full" : "Open";
+        var row = ListRow.Of(item,(r.Name,null),(labels.Track,null),(r.Vulkan ? "64-bit" : "32-bit",r.Version),
+            (item.Native ? r.Weekend : r.Mode,null),(r.Slots,r.Occupied),(state,null),(ping.HasValue ? $"{ping} ms" : "—",ping),
+            (labels.Series,null),(item.Native ? "—" : roomWeather.Items[r.Weather].ToString()!,null),(r.Locked ? "Password" : "Open",null),
+            (origin+(r.Locked ? " · Password" : ""),origin),(r.Vulkan ? "Vulkan" : "Direct3D 9",null));
         row.Tip = (item.Internet ? $"{EdgeTip}\n{RegionTip}" : $"{LanTip}\n{item.Address}") +
             $"\n{r.Name} · {r.Version} · {r.Drivers}\n{r.Series} · {r.Track} · {r.Weekend}";
         return row;
+    }
+
+    private void StopBrowsing()
+    {
+        browsing?.Cancel();
+        browsing = null;
+        discovery?.Dispose();
+        discovery = null;
+        publicList = localList = [];
+        searched = false;
+        Ui.Shown(browserError,false);
+        found.Text = "";
+        emptyList.Text = "Choose Refresh to find servers.";
+        Ui.Shown(emptyList,true);
+        updatingRooms = true;
+        lanRooms.Fill([]);
+        updatingRooms = false;
+    }
+
+    private void SearchLan()
+    {
+        try
+        {
+            discovery ??= new LanLobby();
+            discovery.Search(readyForRoom && !inChat && chosenRoom is {Internet:false} ? chosenRoom : null);
+            nextLan = Environment.TickCount64 + 2000;
+        }
+        catch (SocketException e)
+        {
+            discovery?.Dispose();
+            discovery = null;
+            BrowserWarning("LAN unavailable. "+e.Message);
+        }
+    }
+
+    private void BrowserWarning(string message)
+    {
+        browserError.Text = message;
+        Ui.Shown(browserError,true);
+    }
+
+    private void RefreshBrowser()
+    {
+        searched=true;
+        Ui.Shown(browserError,false);
+        if (source!=Source.Internet)
+        {
+            SearchLan();
+            lobbyTimer.Start();
+        }
+        if (source!=Source.LAN) _=RefreshInternet();
+        else LobbyAction(RefreshRows);
+    }
+
+    private void PollBrowser()
+    {
+        if (discovery != null)
+        {
+            try { discovery.Poll(); }
+            catch (SocketException e) { discovery.Dispose(); discovery=null; BrowserWarning("LAN unavailable. "+e.Message); }
+            if (discovery != null && Environment.TickCount64 >= nextLan)
+            {
+                localList = discovery.Entries.ToArray();
+                SearchLan();
+                RefreshRows();
+            }
+        }
+        if (!inChat && chosenRoom is { Internet:true, Room.Started:false } && Environment.TickCount64>=nextSearch && browsing==null)
+        {
+            nextSearch = Environment.TickCount64 + 10000;
+            _ = RefreshInternet(waiting:true);
+        }
+    }
+
+    internal void ServersForTest(params LanEntry[] entries)
+    {
+        localList = entries.Where(e=>!e.Internet).ToArray();
+        publicList = entries.Where(e=>e.Internet).ToArray();
+        RefreshRows();
     }
 
     private bool Matches(LanEntry item)
@@ -91,8 +297,13 @@ internal sealed partial class MultiplayerPage
         if (engineFilter.SelectedIndex > 0 && r.Vulkan != (engineFilter.SelectedIndex == 2) ||
             modeFilter.SelectedIndex > 0 && (item.Native || (string)modeFilter.SelectedItem != r.Mode) ||
             accessFilter.SelectedIndex > 0 && r.Locked != (accessFilter.SelectedIndex == 2) ||
-            weatherFilter.SelectedIndex > 0 && (item.Native || r.Weather != weatherFilter.SelectedIndex - 1) ||
-            !$"{r.Name} {r.Series} {r.Track}".Contains(search.Text.Trim(),StringComparison.OrdinalIgnoreCase)) return false;
+            weatherFilter.SelectedIndex > 0 && (item.Native || r.Weather != weatherFilter.SelectedIndex - 1)) return false;
+        var query = search.Text.Trim();
+        if (query.Length > 0 && !$"{r.Name} {r.Series} {r.Track}".Contains(query,StringComparison.OrdinalIgnoreCase))
+        {
+            var labels = ServerLabels(r);
+            if (!$"{labels.Series} {labels.Track}".Contains(query,StringComparison.OrdinalIgnoreCase)) return false;
+        }
         if (!compatible.Checked) return true;
         if (r.Vulkan != OpenSelected) return false;
         try { CheckRoom(item); return true; }
@@ -103,9 +314,8 @@ internal sealed partial class MultiplayerPage
     {
         if (!waiting)
         {
-            EndLobby();
-            internet = true;
-            roomInfo.Text = "Reading Internet servers…";
+            browsing?.Cancel();
+            found.Text = "Reading Internet servers…";
         }
         using var request = new CancellationTokenSource();
         browsing = request;
@@ -118,7 +328,11 @@ internal sealed partial class MultiplayerPage
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or OperationCanceledException)
         {
-            if (!request.IsCancellationRequested) roomInfo.Text = "Internet list unavailable. LAN and direct IP still work. " + e.Message;
+            if (!request.IsCancellationRequested)
+            {
+                LobbyAction(RefreshRows);
+                BrowserWarning("Internet list unavailable. LAN and Direct IP still work. " + e.Message);
+            }
         }
         finally { if (browsing == request) browsing = null; }
     }
@@ -146,7 +360,7 @@ internal sealed partial class MultiplayerPage
                     if (token.IsCancellationRequested) return;
                     Trace("Server query timed out twice");
                     string hint = target.LanId != null ?
-                        "On the same network, try Refresh LAN or enter the host’s LAN IP and game port." :
+                        "On the same network, choose LAN and Refresh or enter the host’s LAN IP and game port." :
                         "Ask the host to allow and forward both UDP ports.";
                     if (MessageBox.Show($"No reply to the server query on UDP {target.Port - 100}. The game also needs UDP {target.Port}.\n\n{hint}\n\nTry joining anyway?",
                         "Server reachability",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No) != MessageBoxResult.Yes)

@@ -630,6 +630,7 @@ internal sealed partial class MainForm : LauncherForm
         AttachChampionshipResults(); // rounds raced while the launcher was closed
         UpdateDriveBest();
         state.Text = $"rFactor {Installations.BuildName(game)}  ·  {loaded.DriveSummary}";
+        if (!OpenSelected) multiplayer.CatalogChanged();
         tips.SetToolTip(state, game);
         RefreshModList();
         EnableActions();
@@ -826,6 +827,7 @@ internal sealed partial class MainForm : LauncherForm
                 if (updated != current) LauncherSettings.Save(updated);
             };
             openPages.Changed += EnableActions;
+            openPages.CatalogChanged += () => { if (OpenSelected) multiplayer.CatalogChanged(); };
         }
         else if (useOpen) openPages!.UseInstallation(SelectedInstall());
         originalTabs ??= Tabs.TabPages.Cast<TabPage>().ToArray();

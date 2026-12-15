@@ -67,7 +67,7 @@ internal sealed partial class MultiplayerPage
     {
         var restricted = entry?.Room.CarFilter != null;
         Ui.Shown(assignment,restricted);
-        Ui.Shown(joinWithCar,OpenSelected && !restricted);
+        Ui.Shown(joinWithCar,!hosting && OpenSelected && !restricted);
         if (entry?.Room is not { CarFilter: { } classes } room) { joinCar.ItemsSource = null; return; }
         var selected = (joinCar.SelectedItem as OpenItem)?.Id;
         var preferred = OpenSelected ? Selection.Car : catalog()?.FindCar(Selection.Car ?? "")?.Path;
@@ -101,11 +101,19 @@ internal sealed partial class MultiplayerPage
         var reset = Ui.Button("Clear extras","ClearClasses");
         var edit = Ui.Row(extraClass, add, reset);
         extraClass.Width = 255;
-        Field(carPanel,"Allowed cars",mixed);
+        var view = Link("View allowed cars","ViewAllowedCars");
+        view.Click += (_,_) => {
+            Ui.Shown(allowed,!Ui.IsShown(allowed));
+            view.Text = Ui.IsShown(allowed) ? "Hide allowed cars" : "View allowed cars";
+        };
+        classInfo.VerticalAlignment = VerticalAlignment.Center;
+        var classes = Ui.Row(mixed,classInfo,view);
+        classes.SizeChanged += (_,e) => classInfo.MaxWidth = Math.Max(170,e.NewSize.Width - 310);
+        carPanel.Add(classes);
         carPanel.Add(edit);
         Ui.Shown(edit,false);
-        carPanel.Add(classInfo);
         carPanel.Add(allowed);
+        Ui.Shown(allowed,false);
         mixed.CheckedChanged += (_,_) => { Ui.Shown(edit,mixed.Checked); ShowCars(); };
         add.Click += (_,_) => {
             if (extraClass.SelectedItem is Option option)
@@ -123,7 +131,7 @@ internal sealed partial class MultiplayerPage
     private IEnumerable<OpenItem> GridCars(string series)
     {
         if (openPages is { } open)
-            return (open.LobbySeries(series)?.Cars ?? []).Where(c => !RfFilter.Words(c.Classes).Overlaps(["AI_ONLY","PaceCar"]));
+            return (open.LobbySeries(series)?.Cars ?? []).Where(c => RfFilter.Drivable(c.Classes));
         return (catalog()?.FindMod(series)?.Cars ?? []).Where(c => c.Drivable)
             .Select(c => new OpenItem(c.Path,c.Description,Team:c.Team,Classes:c.Classes));
     }
@@ -180,7 +188,8 @@ internal sealed partial class MultiplayerPage
                 new[] { OpenSelected ? Path.GetFileNameWithoutExtension(c.Id) : null, c.ToString(), c.Team }
                     .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase)))
             .Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        classInfo.Text = $"{filter[1..].Replace("|",", ")}  ·  {names.Length} cars. Drivers choose a vehicle within the permitted classes.";
+        classInfo.Text = $"{filter[1..].Replace("|",", ")}  ·  {names.Length} cars";
+        classInfo.ToolTip = "Drivers choose a vehicle within the permitted classes.";
         allowed.Text = string.Join(Environment.NewLine,names);
     }
 }

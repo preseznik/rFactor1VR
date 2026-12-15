@@ -4,7 +4,7 @@ internal static partial class EventPack
 {
     // Reconstruct the scope from the RFM on both ends. Never export the stock
     // UI, a different series' menus or a whole car folder for a showroom prop.
-    private sealed record SeriesFolders(string? Menu, string? Vehicles, string? Drivers)
+    private sealed record SeriesFolders(string? Menu, string? Vehicles, string? Drivers, string? SafetyCar)
     {
         private readonly HashSet<string> clips = new(StringComparer.OrdinalIgnoreCase);
 
@@ -14,7 +14,8 @@ internal static partial class EventPack
             if (!Allowed(relative,series)) throw new IOException("Invalid event series.");
             var file = Path.Combine(root,relative);
             if (SafeFiles.CrossesReparsePoint(file,root)) throw new IOException("Cannot share a linked series.");
-            var config = RfText.Block(RfText.Parse(RfText.ReadText(mounts?.Resolve(file) ?? file,1024*1024)),"ConfigOverrides") ?? [];
+            var rfm = RfText.Parse(RfText.ReadText(mounts?.Resolve(file) ?? file,1024*1024));
+            var config = RfText.Block(rfm,"ConfigOverrides") ?? [];
             string? Folder(string key, string parent)
             {
                 if (RfText.Get(config,key) is not {Length:>0} value) return null;
@@ -27,8 +28,12 @@ internal static partial class EventPack
                     throw new IOException($"Only custom {key} folders under {parent} can be shared.");
                 return name;
             }
+            var safety = RfText.Get(rfm,"SafetyCar");
+            if (!string.IsNullOrEmpty(safety) && (ModArchiveInstaller.CheckRelativePath(safety,out var problem) is not { } path ||
+                problem != null || !path.EndsWith(".veh",StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("Invalid series safety car path.");
             var folders = new SeriesFolders(Folder("OptionsDir","UIData"),Folder("VehiclesDir",@"GameData\Vehicles"),
-                Folder("DriversDir",@"GameData\Talent"));
+                Folder("DriversDir",@"GameData\Talent"),safety?.Replace('/','\\'));
             if (folders.Vehicles != null)
             {
                 // Some showroom meshes play a same-name Bink texture (e.g. video_lcd.gmt).
@@ -46,6 +51,37 @@ internal static partial class EventPack
                     }
             }
             return folders;
+        }
+
+        // The RFM normally gives just a filename. Only search its own vehicle tree,
+        // including already staged Open-rFactor packages, never other mod archives.
+        internal bool IsSafetyCar(string relative)
+        {
+            if (string.IsNullOrEmpty(SafetyCar)) return false;
+            var folder = (Vehicles ?? @"GameData\Vehicles") + "\\";
+            return relative.StartsWith(folder,StringComparison.OrdinalIgnoreCase) && SafetyCar.Equals(
+                SafetyCar.Contains('\\') ? relative[folder.Length..] : Path.GetFileName(relative),StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal string? FindSafetyCar(string game, EventMounts? mounts, CancellationToken token)
+        {
+            if (string.IsNullOrEmpty(SafetyCar)) return null;
+            var root = Path.Combine(game,Vehicles ?? @"GameData\Vehicles");
+            if (SafeFiles.CrossesReparsePoint(root,game)) throw new IOException("Cannot share a linked vehicle folder.");
+            var options = new EnumerationOptions { RecurseSubdirectories=true, AttributesToSkip=FileAttributes.ReparsePoint };
+            var local = Directory.Exists(root) ? Directory.EnumerateFiles(root,"*.veh",options) : [];
+            string? found = null;
+            foreach (var file in local.Concat(mounts?.Vehicles ?? []))
+            {
+                token.ThrowIfCancellationRequested();
+                if (!IsSafetyCar(Path.GetRelativePath(game,file)) || file.Equals(found,StringComparison.OrdinalIgnoreCase)) continue;
+                if (SafeFiles.CrossesReparsePoint(file,game)) throw new IOException("Cannot share a linked safety car.");
+                var classes = RfText.Get(RfText.Parse(RfText.ReadText(mounts?.Resolve(file) ?? file,256*1024)),"Classes");
+                if (classes == null || !RfFilter.SafetyCar(RfFilter.Words(classes))) continue;
+                if (found != null) throw new IOException($"Multiple safety cars named {SafetyCar} in the series. Check the installed mods.");
+                found = file;
+            }
+            return found;
         }
 
         internal bool Allows(string path)

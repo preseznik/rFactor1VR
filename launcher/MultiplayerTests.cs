@@ -55,12 +55,20 @@ internal static class MultiplayerTests
         Directory.CreateDirectory(profile);
         var path = Path.Combine(profile,"Multiplayer.ini");
         var original = string.Concat(new[] { "Multiplayer Enum Type", "Spectator Mode", "Request Autodownloads", "Auto Join Chat Server",
-            "Buddy List Announce", "RaceCast Auto Login" }.Select(k => $"{k}=\"1\"\r\n"));
+            "Buddy List Announce", "RaceCast Auto Login", "Delay Vehicle Graphics" }.Select(k => $"{k}=\"1\"\r\n"));
         File.WriteAllText(path,original);
         var journal = new SessionJournal(SessionJournal.CurrentVersion, game, DateTime.UtcNow, false, "Driver", SessionJournal.Staging, 0, null, [], []);
         join.StageClassic(journal);
-        check(GameTextFile.Load(path).Get("Request Autodownloads") == "0" && SessionJournal.Load(game)!.Restore().Count == 0 &&
+        check(GameTextFile.Load(path).Get("Delay Vehicle Graphics") == "0" &&
+              GameTextFile.Load(path).Get("Request Autodownloads") == "0" && SessionJournal.Load(game)!.Restore().Count == 0 &&
               File.ReadAllText(path) == original, "Session recovery restores temporary LAN options");
+        SessionJournal.Delete(game);
+        journal.Keys.Clear();
+        host.StageClassic(journal);
+        check(GameTextFile.Load(path).Get("Delay Vehicle Graphics") == "0" &&
+              journal.Restore(endingMultiplayer:true).Count == 0 && File.ReadAllText(path) == original,
+              "Classic host loads late joiners immediately and restores graphics on exit");
+        journal.Keys.Clear();
         SessionJournal.Delete(game);
 
         var playerFile = Path.Combine(profile, "Driver.PLR");
@@ -290,8 +298,12 @@ internal static class MultiplayerTests
         const string mesh = @"GameData\Locations\Mills\Long\road 1.gmt";
         const string texture = @"GameData\Locations\Mills\Long\road.dds";
         const string spray = @"GameData\Locations\Mills\Shared\spray.tga";
-        var track = new TrackInfo(Add(circuit+".gdb",layout),Add(circuit+".scn",scene),Add(circuit+".aiw","grid"),
+        const string waypoints = "wp_pos=(0,0,0)\nwp_branchID=(0)\nwp_pos=(7,0,0)\nwp_branchID=( 0 )\n" +
+            "wp_pos=(99,0,99)\nwp_branchID=(1)\nwp_pos=(7,0,2)\nwp_branchID=(0)\nwp_pos=(0,0,2)\nwp_branchID=(0)";
+        var track = new TrackInfo(Add(circuit+".gdb",layout),Add(circuit+".scn",scene),Add(circuit+".aiw",waypoints),
             "Mills_Long","Mills","","","","",layouts,"");
+        check(Modern.MultiplayerPage.ReadMap(source,track.AiwPath!,null)?.Bounds is { Width:7, Height:2 },
+            "The server preview follows the circuit and ignores the pit lane");
         var mod = new ModInfo("Test.rfm",Add(@"rFm\Test.rfm","Mod Name = Test"),"Test","",null,"*","*",new Dictionary<string,string>(),
             [],[],vehicles,layouts,true,[car],[track]);
         var custom = mod with { Overrides = new Dictionary<string,string> { ["OptionsDir"] = @"UIData\Test Series\" } };
@@ -384,12 +396,24 @@ internal static class MultiplayerTests
             try { EventPack.Select(source,mod,track,[car]); check(false,"Invalid menu path refused"); }
             catch(IOException) { check(true,"A series cannot export unrelated folders"); }
         }
-        File.WriteAllText(mod.Path,config);
+        const string pace = model+@"Pace\PaceCar.veh", paceModel = model+@"Pace\Car.mas", paceSound = model+@"Pace\Car.sfx";
+        Add(pace,"Classes=\"Pace_Car\"");
+        Add(paceModel,"pace model");
+        Add(paceSound,@"VS_INSIDE_POWER_ENGINE_1=Safety\engine.wav");
+        Add(@"GameData\Sounds\Safety\engine.wav","sound");
+        Add(model+@"Pace\Another.veh","Classes=Pace_Car");
+        Add(@"GameData\Vehicles\Other\PaceCar.veh","Classes=PaceCar");
+        File.WriteAllText(mod.Path,"SafetyCar=..\\Other\\private.veh\n"+config);
+        try { EventPack.Select(source,mod,track,[car]); check(false,"Invalid safety car path refused"); }
+        catch(IOException) { check(true,"Safety car cannot escape the vehicle root"); }
+        File.WriteAllText(mod.Path,"SafetyCar=PACEcar.veh\n"+config);
         var extra = new[]{menu+"UI.OSC",menu+"menu.mas",menu+@"UISounds\click.wav",showroom,prop,
+            pace,paceModel,paceSound,@"GameData\Sounds\Safety\engine.wav",
             model+"MultiplayerVehicle.scn",model+"video_lcd.bik",@"GameData\Talent\Test\driver.rcd"};
         var expected = paths.Concat(extra).ToHashSet(StringComparer.OrdinalIgnoreCase);
         paths = EventPack.Select(source,mod,track,[car]);
-        check(expected.SetEquals(paths),"Only selected series assets and the referenced showroom archive are added");
+        check(expected.SetEquals(paths) && !RfFilter.Drivable("Pace_Car") && !RfFilter.Drivable("2005 PaceCar NO_AI"),
+            "Only the series safety car and its assets accompany the drivers, menus and showroom");
         string zip = Path.Combine(folder,"event.zip");
         EventPack.Write(source,"TEST",paths,zip,default);
         using var service = new EventTransfer(zip,0,"Race123",false,IPAddress.Loopback);
@@ -416,6 +440,14 @@ internal static class MultiplayerTests
             catch(IOException) { check(true,"Modified ZIP rejected before installation"); }
             try { EventPack.Review(plan,client,room with {CarFilter="|RC1"}); check(false,"Other class rejected"); }
             catch(IOException) { check(true,"Reject cars outside the advertised classes"); }
+            try { EventPack.Review(plan with { Files=plan.Files.Where(f=>!f.TargetPath.EndsWith("Kodi_60.veh",StringComparison.OrdinalIgnoreCase)).ToArray() },client,room);
+                  check(false,"Safety-only event refused"); }
+            catch(IOException) { check(true,"An approved safety car cannot substitute for a playable car"); }
+            var unexpected = model+@"Pace\Another.veh";
+            File.WriteAllText(Path.Combine(plan.StagingFolder,unexpected),"Classes=PaceCar");
+            try { EventPack.Review(plan with { Files=[..plan.Files,new ModArchiveFile(unexpected,unexpected,15)] },client,room);
+                  check(false,"Unexpected safety car refused"); }
+            catch(IOException) { check(true,"The guest only accepts the declared safety car"); }
             foreach (var outside in new[]{@"UIData\UI.OSC",@"UIData\Unrelated\UI.OSC",menu+"plugin.dll",model+"Other.scn",model+"intro.bik",circuit+"2.scn"})
             {
                 var injected = new ModArchiveFile(outside,outside,1);
@@ -445,6 +477,8 @@ internal static class MultiplayerTests
             try { EventPack.InstallOpen(plan,dataOnly,vulkan,default); check(false,"Existing ZIP preserved"); }
             catch(IOException) { check(true,"An existing Open-rFactor package is never overwritten"); }
             var name = Path.GetFileName(package);
+            check(Modern.MultiplayerPage.ReadMap(dataOnly,Path.Combine(dataOnly,circuit+".aiw"),name)?.Bounds is { Width:7, Height:2 },
+                "The server preview reads a mounted event ZIP without installing loose files");
             var series = OpenCatalog.Read(["V\t2\tBridge","S\tTest.rfm\tTest","A\t"+name+"\t",
                 $"C\t{prefix}Kodi_60.veh\tKodi\t\t\tTest.rfm\tKodi\tRC2 Rayzor\t\t{name}",
                 $"T\t{circuit}.gdb\tMills\t\t\tTest.rfm\t\t\t\t{name}","E\t1\t"]).Series.Single();

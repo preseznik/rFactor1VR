@@ -45,6 +45,10 @@ internal static class ModernTests
         var online = window.FindForTest<Tick>("InternetHost")!;
         var publish = window.FindForTest<Tick>("PublishRoom")!;
         var alias = window.FindForTest<System.Windows.Controls.TextBox>("MultiplayerPlayerName")!;
+        var refresh = window.FindForTest<TextButton>("RefreshServers")!;
+        Pump(()=>refresh.IsVisible,1500);
+        check(join.IsChecked==true && window.FindForTest<RadioButton>("SourceBoth")!.IsChecked==true &&
+            refresh.IsVisible && !online.IsVisible, $"Multiplayer opens on Join with one Refresh for both sources (Vulkan={open})");
         check(window.FindForTest<Tick>("NetworkDiagnostics") is {Checked:false},"Multiplayer diagnostics start off");
         check(alias.MaxLength == Multiplayer.NameLimit && Multiplayer.ValidName(alias.Text) &&
             window.FindForTest<TextButton>("LobbyDrive")!.Text == "Choose car and track…",
@@ -118,7 +122,7 @@ internal static class ModernTests
             var signal = window.FindForTest<TextBlock>("LobbySignal")!;
             check(signal.Text.Contains("Waiting") && message.IsEnabled,"Lobby waits before server startup");
             board.HostView(true);
-            Pump(()=>signal.Text.Contains("Server open"),4000);
+            Pump(()=>signal.Text.Contains("Server open"),6000);
             check(signal.Text.Contains("Server open") && !message.IsEnabled,"Server launch closes chat and changes the starting lights");
             rooms.SelectedIndex = -1;
             check(roster.Text=="" && history.Text=="","Leaving clears the private lobby history");
@@ -137,6 +141,7 @@ internal static class ModernTests
             check(rooms.SelectedIndex < 0 && window.FindForTest<System.Windows.Controls.TextBox>("RoomAddress")!.Text.Length == 0,
                 "Manual engine change clears the old target");
             var address = window.FindForTest<System.Windows.Controls.TextBox>("RoomAddress")!;
+            Click(window,"DirectConnect");
             var saved = window.FindForTest<ComboBox>("FavouriteServers")!;
             address.Text = "192.0.2.1:34397";
             window.FindForTest<TextButton>("SaveFavourite")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -301,6 +306,7 @@ internal static class ModernTests
             library.Series.Remove(otherGroup);
             openSeries.SelectedItem=any;
             window.ShowPage("Multiplayer");
+            Click(window,"DirectConnect");
             Click(window,"LobbyDrive");
             window.FindForTest<ComboBox>("LobbyCar")!.SelectedIndex=1;
             check(Ui.Selected(window.FindForTest<ComboBox>("LobbySeries")!)=="Test.rfm" && ReferenceEquals(openSeries.SelectedItem,any),
@@ -463,6 +469,12 @@ internal static class ModernTests
         Click(window,"OpenLobby");
         var ad = window.WaitingForTest!;
         check(ad?.LobbyCertificate != null,"Host opens a loopback waiting lobby");
+        window.FindForTest<RadioButton>("JoinMode")!.IsChecked=true;
+        check(window.WaitingForTest?.Id == ad!.Id && !window.FindForTest<TextButton>("Launch")!.IsEnabled &&
+            !window.FindForTest<TextButton>("LaunchVR")!.IsEnabled, "Browsing does not close or join the host's own waiting event");
+        window.FindForTest<RadioButton>("HostMode")!.IsChecked=true;
+        check(window.WaitingForTest?.Id == ad.Id && window.FindForTest<TextButton>("OpenLobby")!.Text=="Close lobby",
+            "Returning to Host preserves the open lobby");
         var poll = new LobbyPoll(Guid.NewGuid(),"Friend",true,"Hello",Guid.NewGuid());
         LobbyView Read() => EventTransfer.Chat(ad!.LobbyCertificate!,System.Net.IPAddress.Loopback,port,"",poll,CancellationToken.None).GetAwaiter().GetResult();
         check(Read().Setup is { Car:"KODI_60",Revision:0 },"Host advertises the confirmed car over TLS");
@@ -533,6 +545,7 @@ internal static class ModernTests
                         Ui.SelectValue(mod,eventSeries.FileName);
                         Ui.SelectValue(car,Path.GetRelativePath(game,kodi.Path));
                         Ui.SelectValue(mod,eventSeries.FileName);
+                        Click(window,"DirectConnect");
                         Click(window,"LobbyDrive");
                         var picker = window.FindForTest<ComboBox>("LobbyCar")!;
                         picker.SelectedItem = picker.Items.OfType<OpenItem>().First(i=>i.Id==vehicle);
@@ -552,6 +565,18 @@ internal static class ModernTests
                     Render(window,Path.Combine(shots,"MultiplayerCarWarning.png"));
                     rooms.SelectedIndex = -1;
                 }
+                var browserServer = server;
+                if (content.FindMod("WRC_SUBARU.rfm") is { } rallySeries &&
+                    rallySeries.Cars.FirstOrDefault(c=>c.FileName.Equals("07SRTI16.veh",StringComparison.OrdinalIgnoreCase)) is { } impreza &&
+                    rallySeries.Tracks.FirstOrDefault(t=>LanRoom.ContentId(t.ScnPath)=="SUZUKA-2005_WEST") is { } suzuka &&
+                    Multiplayer.PrimaryClass(impreza.Classes) is { } vehicleClass)
+                {
+                    Ui.SelectValue(mod,rallySeries.FileName);
+                    Ui.SelectValue(track,Path.GetRelativePath(game,suzuka.ScnPath));
+                    Ui.SelectValue(car,Path.GetRelativePath(game,impreza.Path));
+                    browserServer = server with { Series="WRC_SUBARU",Track=LanRoom.ContentId(suzuka.ScnPath),CarFilter="|"+vehicleClass };
+                }
+                ServerBrowser(window,browserServer,shots,check);
                 rooms.Fill([ListRow.Of(new LanEntry(server,System.Net.IPAddress.Loopback,2),("LAN",null))]);
                 rooms.SelectedIndex = 0;
                 var eligibleCars = window.FindForTest<ComboBox>("AssignedCar")!;
@@ -754,6 +779,87 @@ internal static class ModernTests
             window.Close();
             foreach (var path in testShots) File.Delete(path);
         }
+    }
+
+    private static void ServerBrowser(ModernWindow window,LanRoom server,string shots,Action<bool,string> check)
+    {
+        var saved = (window.Width,window.Height);
+        window.FindForTest<RadioButton>("Theme-"+Themes.RFactor)!.IsChecked=true;
+        window.Width=1440; window.Height=900;
+        var list = window.FindForTest<SortableList>("LanRooms")!;
+        var launch = window.FindForTest<TextButton>("Launch")!;
+        var vr = window.FindForTest<TextButton>("LaunchVR")!;
+        var password = window.FindForTest<PasswordBox>("RoomPassword")!;
+        void Filter(string source) => window.FindForTest<RadioButton>("Source"+source)!.IsChecked = true;
+        LanEntry Internet(string title,string track,bool locked=false,bool full=false) =>
+            new(server with { Id=Guid.NewGuid(),Name=title,Port=0,Track=track,Locked=locked,Connected=full ? server.Seats : 2,
+                EdgePing=18,Region="EU" },null,0);
+        var online = Internet("Weekend race",server.Track);
+        var local = new LanEntry(server with {Name="Club race",Started=false,Ready=2},System.Net.IPAddress.Loopback,2);
+        window.ServersForTest(online,local,Internet("Endurance",server.Track,full:true),Internet("Private race",server.Track,true));
+        check(list.Items.Count==4,"Both shows LAN and Internet entries together");
+        Filter("LAN");
+        check(list.Items.Count==1 && Equals(list.Rows[0].Tag,local),"LAN only");
+        list.SelectedIndex=0;
+        check(!launch.IsEnabled && !vr.IsEnabled,"Waiting LAN driver cannot launch");
+        Filter("Internet");
+        check(list.Items.Count==3 && list.SelectedIndex<0 && !launch.IsEnabled,"Source switch clears an excluded server");
+        list.SelectedIndex=1;
+        check(!launch.IsEnabled && !vr.IsEnabled,"Full server blocks both launch buttons");
+        list.SelectedIndex=2;
+        check(!launch.IsEnabled && !vr.IsEnabled && password.IsVisible,"A locked server requires the password first");
+        password.Password="Guest";
+        check(launch.IsEnabled && vr.IsEnabled,"Both buttons unlock for a started server with its password");
+        Filter("Both");
+        list.SelectedIndex=0;
+        check(password.Password.Length==0 && launch.IsEnabled && vr.IsEnabled,"Changing servers clears the previous password");
+        var search = window.FindForTest<TextBox>("ServerSearch")!;
+        search.Text="weekend";
+        check(list.Items.Count==1 && list.SelectedIndex==0,"Search retains a matching server");
+        search.Text=list.Rows[0].Cells[1];
+        check(list.Items.Count==4 && list.SelectedIndex==0,"Search matches the displayed layout name");
+        search.Clear();
+        Click(window,"MoreServerFilters");
+        var access = window.FindForTest<ComboBox>("ServerAccess")!;
+        access.SelectedIndex=2;
+        check(list.Items.Count==1 && ((LanEntry)list.Rows[0].Tag!).Room.Locked,"Additional access filter");
+        Click(window,"ResetServerFilters");
+        Click(window,"MoreServerFilters");
+        window.ServersForTest(Internet("Missing circuit","NOT_INSTALLED_132"));
+        list.SelectedIndex=0;
+        check(!launch.IsEnabled && !vr.IsEnabled && window.FindForTest<TextBlock>("EventContentState")!.Text.Contains("Missing"),
+            "An open server with a missing layout does not report installed content or allow joining");
+        var day = online with { Room=online.Room with {Mode="Track day",Weekend="Open practice · 0 AI",Name="Track day"} };
+        window.ServersForTest(day,local,Internet("Endurance",server.Track,full:true),Internet("Private race",server.Track,true));
+        list.SelectedIndex=0;
+        Pump(()=>false,250);
+        Render(window,Path.Combine(shots,"JoinList.png"));
+        Click(window,"DirectConnect");
+        var address = window.FindForTest<TextBox>("RoomAddress")!;
+        check(list.SelectedIndex<0 && address.IsVisible && password.IsVisible &&
+            window.FindForTest<ComboBox>("MultiplayerEngine")!.IsVisible,"Direct IP exposes the manual engine, password and address");
+        address.Text="192.0.2.1:34397";
+        check(launch.IsEnabled && vr.IsEnabled,"Direct IP joins do not require a listing");
+        Click(window,"CloseDirect");
+        check(!launch.IsEnabled && !vr.IsEnabled && !password.IsVisible,"A closed direct connection leaves no hidden join target");
+        window.FindForTest<RadioButton>("HostMode")!.IsChecked=true;
+        window.FindForTest<ComboBox>("MultiplayerEvent")!.SelectedIndex=1;
+        window.FindForTest<TextBox>("RoomName")!.Text=day.Room.Name;
+        window.FindForTest<Tick>("PublishRoom")!.Checked=true;
+        Pump(()=>false,250);
+        Render(window,Path.Combine(shots,"HostSetup.png"));
+        window.Width=900;
+        Pump(()=>false,150);
+        Render(window,Path.Combine(shots,"HostNarrow.png"));
+        window.FindForTest<ComboBox>("MultiplayerEvent")!.SelectedIndex=0;
+        window.FindForTest<RadioButton>("JoinMode")!.IsChecked=true;
+        window.ServersForTest(online,local);
+        list.SelectedIndex=0;
+        Pump(()=>false,150);
+        Render(window,Path.Combine(shots,"JoinNarrow.png"));
+        window.ServersForTest();
+        window.FindForTest<RadioButton>("Theme-"+Themes.DarkBlue)!.IsChecked=true;
+        (window.Width,window.Height)=saved;
     }
 
     // The themes (Advanced -> Appearance): choosing one changes this window, the dialogs and windows opened

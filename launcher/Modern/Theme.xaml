@@ -904,6 +904,52 @@
     <Setter Property="ToolTip" Value="{Binding Tip}"/>
   </Style>
 
+  <!-- Multiplayer browser. The second lines remain searchable and sortable. -->
+  <Style x:Key="ServerCaption" TargetType="TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+    <Setter Property="FontSize" Value="12.5"/>
+    <Setter Property="Margin" Value="0,3,0,2"/>
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+  </Style>
+  <DataTemplate x:Key="ServerCell0">
+    <StackPanel Margin="0,3,0,0">
+      <TextBlock Text="{Binding Cells[0]}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="{Binding Cells[10]}" Style="{StaticResource ServerCaption}"/>
+    </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="ServerCell1">
+    <StackPanel Margin="0,3,0,0">
+      <TextBlock Text="{Binding Cells[1]}" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="{Binding Cells[7]}" Style="{StaticResource ServerCaption}"/>
+    </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="ServerCell2">
+    <StackPanel Margin="0,3,0,0">
+      <TextBlock Text="{Binding Cells[2]}"/>
+      <TextBlock Text="{Binding Cells[11]}" Style="{StaticResource ServerCaption}"/>
+    </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="ServerCell3">
+    <StackPanel Margin="0,3,0,0">
+      <TextBlock Text="{Binding Cells[3]}" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="{Binding Cells[8]}" Style="{StaticResource ServerCaption}"/>
+    </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="ServerCell5">
+    <StackPanel Orientation="Horizontal">
+      <Ellipse x:Name="Status" Width="8" Height="8" Margin="0,0,8,0" Fill="{DynamicResource Good}"/>
+      <TextBlock Text="{Binding Cells[5]}"/>
+    </StackPanel>
+    <DataTemplate.Triggers>
+      <DataTrigger Binding="{Binding Cells[5]}" Value="Lobby">
+        <Setter TargetName="Status" Property="Fill" Value="{DynamicResource Bad}"/>
+      </DataTrigger>
+      <DataTrigger Binding="{Binding Cells[5]}" Value="Full">
+        <Setter TargetName="Status" Property="Fill" Value="{DynamicResource Muted}"/>
+      </DataTrigger>
+    </DataTemplate.Triggers>
+  </DataTemplate>
+
   <!-- Picture tiles (the car and track browsers). -->
   <Style x:Key="Tiles" TargetType="ListBox">
     <Setter Property="Background" Value="Transparent"/>

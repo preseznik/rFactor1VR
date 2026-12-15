@@ -9,7 +9,7 @@ using System.Windows;
 
 internal sealed partial class MultiplayerPage
 {
-    private readonly Tick share = Ui.Check("ShareEvent","Share this event’s series, cars and track with joining drivers");
+    private readonly Tick share = Ui.Check("ShareEvent","Share event files with guests");
     private readonly TextButton download = Ui.Button("Download event content…","DownloadEvent");
     private CancellationTokenSource? packing, downloading;
     private EventTransfer? transfer;
@@ -18,7 +18,7 @@ internal sealed partial class MultiplayerPage
     {
         share.ToolTip = "Build a ZIP when opening the lobby or hosting. Share only content you’re allowed to redistribute.";
         download.Click += async (_,_) => await DownloadEvent();
-        joinPanel.Add(Ui.Row(download));
+        sidePanel.Add(download);
         UpdateOffer(null);
     }
 
@@ -89,6 +89,7 @@ internal sealed partial class MultiplayerPage
         if (packing != null || InSession) return;
         using var request = new CancellationTokenSource();
         packing = request;
+        ActionChanged?.Invoke(MultiplayerAction);
         string? zip = null;
         try
         {
@@ -160,6 +161,7 @@ internal sealed partial class MultiplayerPage
         finally
         {
             packing = null;
+            ActionChanged?.Invoke(MultiplayerAction);
             if (zip != null) DeleteZip(zip);
         }
     }
@@ -185,6 +187,7 @@ internal sealed partial class MultiplayerPage
         if (waiting && (setup != joinedSetup || peer != lobbyPeer) || chosenRoom?.Room.Id != room.Id) return;
         using var request = new CancellationTokenSource();
         downloading = request;
+        ActionChanged?.Invoke(MultiplayerAction);
         var token = request.Token;
         lobbyDownload.IsEnabled = download.IsEnabled = false;
         var zip = Path.Combine(Path.GetTempPath(),$"event-{Guid.NewGuid():N}.zip");
@@ -245,6 +248,7 @@ internal sealed partial class MultiplayerPage
         finally
         {
             downloading = null;
+            ActionChanged?.Invoke(MultiplayerAction);
             lobbyDownload.IsEnabled = download.IsEnabled = true;
             DeleteZip(zip);
             if (plan != null) try { ModArchiveInstaller.DeleteStaging(plan); } catch (Exception e) when (ContentError(e)) { }

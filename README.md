@@ -480,11 +480,14 @@ chosen filter. Check `neural-helper.log` and `proxy.log` in that session's logs.
 ## Multiplayer
 
 Open **Drive → Multiplayer** in Modern or the **Multiplayer** tab in Classic.
-The engine selector here and on Quick drive stays in sync. Original rFactor and
-Open-rFactor run separate races. **Refresh LAN** and **Refresh Internet** show
-both engines by default. Select a server to switch engines automatically.
+**Join** opens first. Choose **Both**, **Internet** or **LAN**, then **Refresh**.
+Both engines appear by default. Original rFactor and Open-rFactor run separate
+races. Select a server to switch engines automatically and see its event details,
+available cars and a track outline when the layout data is available locally.
+**Filters** offers more ways to narrow the list. **Direct IP…** and **Favourites…**
+are below the list. The engine selection stays in sync with Quick drive.
 For 64-bit races the bundled engine supports stock Open-rFactor **0.8.1** on Windows.
-Use **Refresh LAN** for a local stock host or connect directly by IP and game port.
+Choose **LAN → Refresh** for a local stock host or connect directly by IP and game port.
 Stock drivers can also join a launcher host by IP. Open-rFactor 0.8.0 uses an older
 protocol. The launcher's private Internet list only shows servers listed through
 rFactor1VR. Stock drivers do not need the launcher to join a reachable address.
@@ -494,23 +497,24 @@ address choose the engine yourself.
 
 **Player name** is the name other drivers see when you host or join. Use 1–16
 letters (A–Z, a–z) or digits (0–9). The launcher remembers this name for both
-engines. Your profile, offline driver name and room name stay separate. Use the
+engines. Your profile, offline driver name and server name stay separate. Use the
 same player name for every round of a co-op championship.
 
-1. **Choose car and track…** on Multiplayer also updates **Quick drive** when you apply
-   your selection. For hosting, select an installed
+1. On the **Host** tab, **Choose car and track…** also updates **Quick drive** when you apply
+   your selection. Select an installed
    series, car and track. Temporary Quick drive series and Open-rFactor folder mods
    inside `Mods` are for offline driving.
-2. Choose **Host** on Multiplayer. Set the server name, driver slots, optional password,
+2. Set the server name, driver slots, optional password,
    event, AI, time, weather and race rules. Practice and qualifying can each be turned off.
    Turning both off leaves a two-minute warm-up so drivers can take their grid slots.
-3. Optionally choose **Open lobby** and stay on the page. Drivers select the event in
-   **Refresh LAN** or **Refresh Internet**, enter the server password if needed and
+3. Optionally choose **Open lobby**. The host can switch to **Join** to browse
+   without closing the lobby. Other drivers use **Join → Refresh**, select the
+   event, enter the server password if needed and
    click **Join lobby**. The five red lights mean the host is still preparing the race.
    The lobby shows connected players and the last 24 messages. Click **Ready** once
    you have the content. The ready count includes the host. Selecting a listing alone
    does not send your name or enter chat.
-   While waiting, the host can use **Choose car and track…** on Multiplayer to change
+   While waiting, the host can use **Change car and track…** in the lobby to change
    the series, car or layout. **Update lobby and Quick drive** confirms the change
    for both pages. **Cancel** leaves both alone. The lobby stays open, chat continues
    and drivers mark themselves ready again for the new event. Co-op follows its calendar.
@@ -543,7 +547,11 @@ compatibility checks.
 
 ### Cars and optional downloads
 
-The host's Quick drive car sets the default class. Check **Allowed cars** to see
+Original rFactor loads late joiners’ cars immediately during multiplayer sessions.
+This can cause a brief pause as the car loads. The launcher restores your previous
+vehicle loading preference after the session.
+
+The host's Quick drive car sets the default class. Click **View allowed cars** to see
 which vehicles the installed series assigns to that class. Turn on **Mixed classes**
 to add more. Co-op uses the round's car class. For a restricted listing the launcher
 selects your Quick drive car if eligible, otherwise the first available car in the
@@ -557,7 +565,7 @@ the 64-bit team picker when joining a listed event. Stock 0.8.1 clients can stil
 join by IP with the right content. Their native picker may show other classes.
 Choosing one of those cars causes the host to refuse entry.
 
-**Share this event’s series, cars and track** starts off.
+**Share event files with guests** starts off.
 On Host, enable sharing before opening a lobby or hosting directly. You can also
 enable **Offer the updated event for download** when changing a waiting event.
 The launcher asks before building a temporary ZIP for the selected series, layout
@@ -565,6 +573,12 @@ and eligible cars. The current event stays available while a replacement is prep
 The ZIP can include the series’ custom menus, driver data, showroom, multiplayer
 vehicle scene, their referenced archives and matching showroom video textures.
 It also includes engine and gearbox files referenced by car upgrades.
+If the series specifies a safety car and the launcher finds it in the series'
+vehicle folder, the ZIP includes it and its assets. A safety car parked in the
+pits does not count as an AI opponent and cannot be selected by a driver.
+For older downloads, reopen the lobby with sharing enabled on the updated host.
+Guests can use **Check and repair event content** in the lobby to fetch the
+new ZIP and review missing files before installing.
 Both the host and guest see a notice when the ZIP includes custom menus.
 The stock menus stay untouched.
 Share only files you have permission to redistribute.
@@ -603,7 +617,7 @@ still require the mod author's installer. The launcher leaves native auto-downlo
 
 ### Internet servers
 
-Choose **Drive → Multiplayer → Browse and join → Refresh Internet**. The first
+Choose **Drive → Multiplayer → Join → Internet → Refresh**. The first
 Internet request creates a signing key in your Windows user profile. The launcher
 automatically registers the public key and renews access in the background.
 You don't need an account or activation code. Both hosts and guests need the
@@ -617,7 +631,7 @@ it becomes joinable. Routine listing updates don't add to the count.
 
 Tick **Internet** next to **Host** or **List this host on the Internet** below
 the game port. Both control the same setting for the current session.
-Other players can see your engine, room name, event details, series, track,
+Other players can see your engine, server name, event details, series, track,
 password requirement, human driver count, approximate region and ping to
 Cloudflare. The list omits the host address and port. Entering a chat lobby, joining
 a race or requesting an offered download resolves the host address. When the host and guest
@@ -631,9 +645,9 @@ without an update. Keep the launcher open while hosting.
 
 The directory does not relay traffic or configure routers. Hosts need reachable
 game and query ports (UDP 34397 and UDP 34297 by default). On the same LAN,
-try Refresh LAN or use the host's local IP with the game port, even if the server
+try **LAN → Refresh** or use the host's local IP with the game port, even if the server
 is also listed online. If the host's network blocks incoming connections, a listed
-server can still be unreachable. Refresh the list before joining. Search by room,
+server can still be unreachable. Refresh the list before joining. Search by server,
 series or layout and filter by engine, event, weather, password or installed
 content. Click a column heading to sort.
 
@@ -645,13 +659,13 @@ on another network also queries that same host when the lights turn green and re
 whether the query got a reply. This is a driver report. It cannot guarantee that the
 game port is reachable or that a driver will pass the game's content checks.
 
-For troubleshooting, turn on **Multiplayer diagnostics** on both PCs before connecting.
+For troubleshooting, open **Diagnostics…** and turn on **Multiplayer diagnostics** on both PCs before connecting.
 It starts off. **Open log folder** opens the folder containing `multiplayer.log`.
 The log records UTC times, engine, classes, ports, query results and session events.
 It omits player names, IP addresses, passwords and chat. The game's own logs and
 race results can contain personal details. Review them before sharing.
 
-- **Slots** shows connected human drivers and capacity. For example, **1/12**
+- **Drivers** shows connected human drivers and capacity. For example, **1/12**
   means one driver and eleven free places. AI cars are excluded. Before a LAN
   host launches the game, this shows ready drivers. **—/12** means the server
   has twelve places and the current count is unavailable.
@@ -895,7 +909,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.31` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.32` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.
