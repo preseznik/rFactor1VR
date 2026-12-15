@@ -9,7 +9,10 @@ using System.Windows.Threading;
 internal sealed partial class MultiplayerPage
 {
     internal sealed record Drive(string? Profile, string? Series, string? Track, string CarName, string TrackName, RaceSettings? Rules, string? Car = null);
-    internal PageStack Content => multiplayerPanel;
+    internal ScrollViewer Content { get; } = new ScrollViewer {
+        Padding = new Thickness(30,18,30,24), Focusable = false,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+    }.Named("MultiplayerPage");
     internal bool InSession => multiplayerSession;
     internal LanRoom? WaitingForTest => lan?.Host;
     internal event Action<string>? ActionChanged;

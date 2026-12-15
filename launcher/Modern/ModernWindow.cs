@@ -201,7 +201,7 @@ internal sealed partial class ModernWindow : Window
             launchVr.Text = text + " in VR";
             EnableActions();
         };
-        Page("Multiplayer", "Drive", "Multiplayer", double.PositiveInfinity).Add(multiplayer.Content);
+        AddPage("Multiplayer", "Drive", "Multiplayer", multiplayer.Content);
         multiplayer.AttachFooter(multiplayerFooter);
         foreach (var panel in multiplayer.SettingsPanels) RegisterOpenSections(panel);
         BuildTimesPage();
@@ -413,7 +413,7 @@ internal sealed partial class ModernWindow : Window
     private PageStack Page(string key, string group, string title, double maxWidth = 1080)
     {
         var stack = new PageStack { MaxWidth = maxWidth, HorizontalAlignment = HorizontalAlignment.Left }.Named(key + "Content");
-        if (key != "Multiplayer") stack.Add(Shapes.Title(new TextBlock { Text = title }));
+        stack.Add(Shapes.Title(new TextBlock { Text = title }));
         var scroll = new ScrollViewer
         {
             Content = stack, Padding = new Thickness(30, 18, 30, 24), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,

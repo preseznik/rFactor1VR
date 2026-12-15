@@ -412,6 +412,13 @@ internal static class ModernTests
         var history = window.FindForTest<TextBox>("LobbyHistory")!;
         var players = window.FindForTest<TextBox>("LobbyPlayers")!;
         var input = window.FindForTest<TextBox>("LobbyMessage")!;
+        var lobby = window.FindForTest<Border>("LobbyCard")!;
+        var server = window.FindForTest<Border>("ServerPreviewCard")!;
+        var page = window.FindForTest<ScrollViewer>("MultiplayerPage")!;
+        double Bottom(FrameworkElement element) => element.TranslatePoint(new Point(0,element.ActualHeight),window).Y;
+        bool FillsPage() => Math.Abs(Bottom(lobby)-Bottom(server)) < 2 && Bottom(page)-Bottom(lobby) is >= 0 and < 44 &&
+            Bottom(lobby)-Bottom(input) is >= 0 and < 75 && Math.Abs(Bottom(history)-Bottom(players)) < 2 &&
+            Bottom(input)-Bottom(history) is >= 30 and < 60;
         input.Text = "Ready for practice?";
         // 4K at 150% display scaling, then a smaller desktop window.
         (window.Width,window.Height) = (2520,1360);
@@ -421,6 +428,11 @@ internal static class ModernTests
         check(history.TranslatePoint(new Point(),window).X > edge && players.TranslatePoint(new Point(),window).X > edge &&
             players.TranslatePoint(new Point(players.ActualWidth,0),window).X > window.ActualWidth-120 &&
             history.ActualHeight > 250, mode+" uses the right side for lobby chat and players on a wide display");
+        check(FillsPage(),mode+" extends chat, player list and server preview down to the footer");
+        var tall = history.ActualHeight;
+        window.Height = 900;
+        Pump(()=>false,150);
+        check(FillsPage() && tall-history.ActualHeight > 400,mode+" keeps both cards aligned after a height-only resize");
         (window.Width,window.Height) = (1440,900);
         Pump(()=>false,150);
         check(input.TranslatePoint(new Point(0,input.ActualHeight),window).Y < preview.TranslatePoint(new Point(),window).Y &&

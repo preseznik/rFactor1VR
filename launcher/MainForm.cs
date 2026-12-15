@@ -162,10 +162,8 @@ internal sealed partial class MainForm : LauncherForm
             launchVr.Text = text + " in VR";
             EnableActions();
         };
-        var lobby = new System.Windows.Controls.ScrollViewer {
-            Content = multiplayer.Content, Padding = new System.Windows.Thickness(22,16,22,18),
-            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto
-        };
+        var lobby = multiplayer.Content;
+        lobby.Padding = new System.Windows.Thickness(22,16,22,18);
         lobby.Resources.MergedDictionaries.Add(new Modern.Theme());
         lobby.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, "Surface");
         multiplayerTab.Controls.Add(new System.Windows.Forms.Integration.ElementHost { Dock = DockStyle.Fill, Child = lobby });

@@ -21,23 +21,45 @@ internal sealed partial class MultiplayerPage
         footer.Children.Add(HostActions);
     }
 
+    // In the stacked layout the page handles scrolling, including over these columns.
+    private sealed class ColumnScroll : ScrollViewer
+    {
+        internal ColumnScroll(UIElement content)
+        {
+            Content = content;
+            Focusable = false;
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        }
+
+        protected override void OnMouseWheel(System.Windows.Input.MouseWheelEventArgs e)
+        {
+            if (ScrollableHeight > 0) base.OnMouseWheel(e);
+        }
+    }
+
     private void BuildLobbyLayout()
     {
-        // Keep the same controls and keyboard focus when moving the lobby on resize.
+        var page = new DockPanel().Named("MultiplayerContent");
+        Content.Content = page;
+        DockPanel.SetDock(multiplayerPanel,Dock.Top);
+        page.Children.Add(multiplayerPanel);
         var body = new DockPanel();
+        page.Children.Add(body);
         DockPanel.SetDock(waitingPanel,Dock.Top);
-        waitingPanel.VerticalAlignment = VerticalAlignment.Top;
         body.Children.Add(waitingPanel);
-        body.Children.Add(new Columns(mainPanel,Ui.Card(sidePanel),985,.72,20));
+        var preview = Ui.Card(new ColumnScroll(sidePanel)).Named("ServerPreviewCard");
+        body.Children.Add(new Columns(new ColumnScroll(mainPanel),preview,985,.72,20) { FillHeight=true });
         body.SizeChanged += (_,e) => {
             if (!e.WidthChanged) return;
             var wide = e.NewSize.Width >= 1800;
+            // In wide windows the columns share the remaining viewport below the header.
+            Content.VerticalScrollBarVisibility = wide ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
             DockPanel.SetDock(waitingPanel,wide ? Dock.Right : Dock.Top);
             waitingPanel.Width = wide ? Math.Round(e.NewSize.Width * .30) : double.NaN;
             waitingPanel.Margin = new Thickness(wide ? 20 : 0,0,0,0);
-            history.Height = roster.Height = wide ? 360 : 105;
+            history.Height = roster.Height = wide ? double.NaN : 105;
         };
-        multiplayerPanel.Add(body);
     }
 
     private static RadioButton Tab(string name)

@@ -383,6 +383,7 @@ internal sealed class FieldRow : Panel
 // Two columns side by side in a wide window, one above the other below the breakpoint.
 internal sealed class Columns : Panel
 {
+    public bool FillHeight { get; init; }
     private readonly double breakpoint, ratio, gap;
     public Columns(UIElement first, UIElement second, double breakpoint = 900, double ratio = 0.5, double gap = 16)
     {
@@ -403,8 +404,9 @@ internal sealed class Columns : Panel
             return new Size(width, First.DesiredSize.Height + (First.DesiredSize.Height > 0 ? gap : 0) + Second.DesiredSize.Height);
         }
         var left = Math.Round((width - gap) * ratio);
-        First.Measure(new Size(left, double.PositiveInfinity));
-        Second.Measure(new Size(width - left - gap, double.PositiveInfinity));
+        var height = FillHeight ? available.Height : double.PositiveInfinity;
+        First.Measure(new Size(left, height));
+        Second.Measure(new Size(width - left - gap, height));
         return new Size(width, Math.Max(First.DesiredSize.Height, Second.DesiredSize.Height));
     }
 
@@ -418,7 +420,7 @@ internal sealed class Columns : Panel
             return final;
         }
         var left = Math.Round((final.Width - gap) * ratio);
-        var height = Math.Max(First.DesiredSize.Height, Second.DesiredSize.Height);
+        var height = FillHeight ? final.Height : Math.Max(First.DesiredSize.Height, Second.DesiredSize.Height);
         First.Arrange(new Rect(0, 0, left, height));
         Second.Arrange(new Rect(left + gap, 0, final.Width - left - gap, height));
         return final;

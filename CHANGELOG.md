@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.34 (Experimental)
+
+**Multiplayer**
+
+- In wide **Join** and **Host** windows, the lobby and server preview now extend down to the footer. Chat and the connected player list grow with the window, and the message box stays at the bottom of the chat.
+- You can scroll through server settings while keeping the lobby and preview in view. Smaller windows keep the stacked layout.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.33 (Experimental)
 
 **Multiplayer**

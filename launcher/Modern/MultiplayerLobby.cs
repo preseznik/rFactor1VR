@@ -9,8 +9,7 @@ using System.Windows.Shapes;
 
 internal sealed partial class MultiplayerPage
 {
-    private readonly PageStack waitingPanel = new();
-    private readonly PageStack chatPanel = new();
+    private readonly DockPanel waitingPanel = new(), chatPanel = new();
     private readonly TextBlock lightsText = Ui.TextLabel("").Named("LobbySignal"), chatInfo = Ui.Hint(""), networkInfo = Ui.Hint("");
     private readonly TextButton enter = Ui.Button("Join lobby","JoinLobby"), send = Ui.Button("Send","LobbySend");
     private readonly TextBox roster = ChatArea("LobbyPlayers"), history = ChatArea("LobbyHistory");
@@ -32,8 +31,15 @@ internal sealed partial class MultiplayerPage
 
     private void BuildWaitingPanel()
     {
+        var lobby = new DockPanel();
+        waitingPanel.Children.Add(Ui.Card(lobby).Named("LobbyCard"));
         var body = new PageStack();
-        waitingPanel.Add(Ui.Card(body));
+        var header = new ColumnScroll(body);
+        DockPanel.SetDock(header,Dock.Top);
+        lobby.Children.Add(header);
+        // Keep the message box reachable when the event editor is open in a short window.
+        lobby.SizeChanged += (_,e) => header.MaxHeight = DockPanel.GetDock(waitingPanel) == Dock.Right
+            ? Math.Max(90,e.NewSize.Height - 180) : double.PositiveInfinity;
         var row = Ui.Row();
         for (int i=0; i<5; ++i)
         {
@@ -56,23 +62,29 @@ internal sealed partial class MultiplayerPage
         Ui.Shown(eventInfo,false);
         Ui.Shown(lobbyDownload,false);
         lobbyDownload.Click += async (_,_) => await DownloadEvent(waiting:true);
-        var conversation = new PageStack();
-        conversation.Add(Ui.TextLabel("Lobby chat"));
-        conversation.Add(history);
-        var people = new PageStack();
-        people.Add(Ui.TextLabel("Connected players"));
-        people.Add(roster);
-        var panels = new Columns(conversation,people,500,.66,16);
-        body.Add(chatPanel);
-        chatPanel.Add(panels);
+        static DockPanel ChatColumn(string title,TextBox text)
+        {
+            var column = new DockPanel();
+            var label = Ui.TextLabel(title);
+            DockPanel.SetDock(label,Dock.Top);
+            column.Children.Add(label);
+            column.Children.Add(text);
+            return column;
+        }
+        DockPanel.SetDock(networkInfo,Dock.Bottom);
+        DockPanel.SetDock(chatInfo,Dock.Bottom);
+        lobby.Children.Add(networkInfo);
+        lobby.Children.Add(chatInfo);
+        lobby.Children.Add(chatPanel);
         var input = new DockPanel { Margin=new Thickness(0,6,0,0) };
         DockPanel.SetDock(send,Dock.Right);
         send.Margin = new Thickness(8,0,0,0);
         input.Children.Add(send);
         input.Children.Add(message);
-        chatPanel.Add(input);
-        body.Add(chatInfo);
-        body.Add(networkInfo);
+        DockPanel.SetDock(input,Dock.Bottom);
+        chatPanel.Children.Add(input);
+        chatPanel.Children.Add(new Columns(ChatColumn("Lobby chat",history),ChatColumn("Connected players",roster),500,.66,16)
+            { FillHeight=true });
         enter.Click += (_,_) => {
             if (chatting != null) { LeaveChat(); if (chosenRoom != null) DisplayLobby(chosenRoom); }
             else if (chosenRoom is { Room.Started:false, Room.LobbyCertificate:not null } entry) _ = JoinChat(entry);
