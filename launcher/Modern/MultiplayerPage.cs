@@ -61,8 +61,10 @@ internal sealed partial class MultiplayerPage
     private long nextSearch;
     private string? networkBuild;
     private string MultiplayerAction => hosting ? "Host" : "Join";
+    private bool HostReady => lan?.Host is { Started:false } && board != null && !Ui.IsShown(picker) &&
+        transfer != null && (!share.Checked || transfer.Offer != null);
     internal bool CanLaunch => !InSession && packing == null && downloading == null && Multiplayer.ValidName(playerName.Text) &&
-        (hosting || board == null && (chosenRoom is { } entry
+        (hosting ? HostReady : board == null && (chosenRoom is { } entry
             ? compatibleRoom && entry.Room.Started && entry.Room.Connected != entry.Room.Seats && (!entry.Room.Locked || roomPassword.Password.Length > 0) &&
               (entry.Room.CarFilter == null || joinCar.SelectedItem != null)
             : Ui.IsShown(directPanel) && !string.IsNullOrWhiteSpace(roomAddress.Text)));
@@ -145,7 +147,7 @@ internal sealed partial class MultiplayerPage
         multiplayerPanel.Add(carWarning);
         Ui.Shown(carWarning,false);
         multiplayerPanel.Add(roomInfo);
-        multiplayerPanel.Add(new Columns(mainPanel,Ui.Card(sidePanel),985,.72,20));
+        BuildLobbyLayout();
         mainPanel.Add(joinPanel);
         mainPanel.Add(hostPanel);
         mainPanel.Add(weekendPanel);
@@ -254,7 +256,7 @@ internal sealed partial class MultiplayerPage
         listRoom.Click += async (_, _) => {
             if (lan?.Host != null) { EndLobby(); ShowMultiplayer(); return; }
             if (Ui.IsShown(picker)) { pickInfo.Text = "Confirm or cancel the selection before opening the lobby."; return; }
-            await PrepareHost(openLobby:true);
+            await OpenLobby();
         };
         lobbyTimer.Tick += (_, _) => LobbyAction(PollLobby);
     }
@@ -264,14 +266,15 @@ internal sealed partial class MultiplayerPage
     private void DescribeLobby()
     {
         lobbyHint.Text = "Open lobby lists the event on your LAN" + (publish.Checked ? " and the Internet" : "") +
-            " before the game starts. Drivers can join the lobby, chat and mark themselves ready. Choose Host or Host in VR to start the server directly.";
+            (share.Checked ? " after preparing the event ZIP." : ".") +
+            " Drivers can chat and mark themselves ready before you choose Host or Host in VR.";
         portHint.ToolTip = ForwardingHint(gamePort.Value,share.Checked);
         UpdatePreview();
     }
 
     internal static string ForwardingHint(int port, bool downloads) =>
         $"For Internet hosting, forward UDP {port} (game) and UDP {port-100} (server queries) to this PC." +
-        (downloads ? $" Also forward TCP {port+1} for event downloads and lobby chat." : $" For lobby chat, forward TCP {port+1}. Direct hosting without downloads only needs UDP.") +
+        (downloads ? $" Also forward TCP {port+1} for event downloads and lobby chat." : $" For lobby chat, forward TCP {port+1}.") +
         "\nLAN play needs no port forwarding. Keep UDP 34498 (lobby discovery) on the LAN only.";
 
     private void PublishLobby(LanRoom host, int ready)
@@ -364,8 +367,9 @@ internal sealed partial class MultiplayerPage
             playerName.Text = savedName;
         }
         ShowSelection();
-        roomInfo.Text = hosting ? OpenSelected ? "Use matching builds and series. Folder mods inside Mods are offline only." :
-            "Open a lobby to let drivers prepare, or host immediately." : "Select a server to choose its engine automatically, or use Direct IP.";
+        roomInfo.Text = hosting ? "Choose Open lobby first, then Host or Host in VR." :
+            "Select a server to choose its engine automatically, or use Direct IP.";
+        if (hosting && OpenSelected) roomInfo.Text += " Use matching builds and series. Folder mods inside Mods are offline only.";
         if (OpenSelected && openPages!.Install.Engine.Equals(OpenRFactor.Bundled, StringComparison.OrdinalIgnoreCase))
             roomInfo.Text += hosting ? " Stock Open-rFactor 0.8.1 drivers can join by IP." :
                 " For stock Open-rFactor 0.8.1, choose LAN and Refresh or use Direct IP.";
@@ -540,8 +544,7 @@ internal sealed partial class MultiplayerPage
             var remote = board?.Remote switch {
                 true => "An outside lobby driver reported a server query reply. Game connections are checked separately.",
                 false => "An outside lobby driver reported no query reply. Check UDP forwarding.",
-                _ => board == null ? "Open a lobby before hosting for a query check from an outside driver." :
-                    "No outside lobby driver has reported a query result."
+                _ => "No outside lobby driver has reported a query result."
             };
             networkInfo.Text = local + (publicRoom == null ? "" : " " + remote);
         }
@@ -676,9 +679,9 @@ internal sealed partial class MultiplayerPage
     {
         if (packing != null || downloading != null || InSession || BrowsingWhileHosting) return;
         if (Ui.IsShown(picker)) { pickInfo.Text = "Confirm or cancel the selection first."; return; }
-        if (hosting && share.Checked && transfer?.Offer == null)
+        if (hosting && !CanLaunch)
         {
-            _ = PrepareHost(openLobby:false,vr);
+            roomInfo.Text = "Open the lobby and finish preparing the event before hosting.";
             return;
         }
         if (!hosting && chosenRoom is { } waiting && !waiting.Room.Started)
@@ -703,20 +706,17 @@ internal sealed partial class MultiplayerPage
         if (entry.Room.Locked && roomPassword.Password.Length == 0) throw new IOException("Enter the room password.");
     }
 
-    private void StartLobby(bool vr, string? endpoint, LanRoom? packed = null)
+    private void StartLobby(bool vr, string? endpoint)
     {
         LobbyAction(() => {
             var lobby = ReadLobby(endpoint);
             if (hosting)
             {
                 var current = Advertisement(lobby);
-                if (packed != null && (current with { Id = packed.Id }) != packed)
-                    throw new IOException("The event changed during packaging. Start hosting again.");
                 var ports = Multiplayer.UdpPorts();
                 if (ports.Contains(current.Port) || ports.Contains(current.Port - 100))
                     throw new IOException("The game or query port is in use. Choose another game port.");
-                pendingRoom = current;
-                if (lan?.Host is { } listed && (current with { Id = listed.Id, LobbyCertificate=listed.LobbyCertificate }) != listed)
+                if (lan?.Host is not { } listed || (current with { Id = listed.Id, LobbyCertificate=listed.LobbyCertificate }) != listed)
                     throw new IOException("The selection changed. Close the lobby and open it again.");
             }
             else if (chosenRoom is { } entry) CheckJoin(entry);
@@ -741,23 +741,7 @@ internal sealed partial class MultiplayerPage
             Ui.Shown(waitingPanel,true);
             Signal(false);
             FocusLobby();
-            // Host directly must also be discoverable without a separate Open lobby click.
-            if (lan == null && pendingRoom is { } room)
-            {
-                try
-                {
-                    if (room.Port != LanLobby.DiscoveryPort && room.Port - 100 != LanLobby.DiscoveryPort)
-                        lan = new LanLobby(room);
-                }
-                catch (SocketException) { } // Another launcher can already own the LAN discovery socket.
-                if (lan == null) lobbyHint.Text = "LAN discovery unavailable. Guests can still join by IP.";
-            }
-            if (publish.Checked)
-            {
-                publicRoom = lan?.Host ?? pendingRoom!;
-                Ui.Shown(publicStatus,true);
-                publicStatus.Text = "Waiting for server…";
-            }
+            if (publicRoom != null) publicStatus.Text = "Waiting for server…";
             nextSearch = 0;
             lobbyTimer.Start();
         }

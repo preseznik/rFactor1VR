@@ -63,6 +63,8 @@ internal static class ModernTests
         var classes = window.FindForTest<Tick>("MixedClasses")!;
         check(!share.Checked && !classes.Checked && window.FindForTest<TextButton>("OpenLobby")?.Text=="Open lobby",
             "Optional event ZIP sharing and additional vehicle classes start off");
+        check(!window.FindForTest<TextButton>("Launch")!.IsEnabled && !window.FindForTest<TextButton>("LaunchVR")!.IsEnabled &&
+            window.FindForTest<TextButton>("OpenLobby")!.IsEnabled, $"Both Host buttons wait for Open lobby (Vulkan={open})");
         online.Checked = true;
         check(publish.Checked, "Header Internet checkbox enables listing");
         publish.Checked = false;
@@ -403,6 +405,30 @@ internal static class ModernTests
     private static void Click(ModernWindow window,string name) =>
         window.FindForTest<TextButton>(name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
+    private static void ResizeLobby(ModernWindow window, string shots, string mode, Action<bool,string> check)
+    {
+        var saved = (window.Width,window.Height);
+        var preview = window.FindForTest<TextBlock>("ServerSignal")!;
+        var history = window.FindForTest<TextBox>("LobbyHistory")!;
+        var players = window.FindForTest<TextBox>("LobbyPlayers")!;
+        var input = window.FindForTest<TextBox>("LobbyMessage")!;
+        input.Text = "Ready for practice?";
+        // 4K at 150% display scaling, then a smaller desktop window.
+        (window.Width,window.Height) = (2520,1360);
+        Pump(()=>false,200);
+        Render(window,Path.Combine(shots,mode+"LobbyWide.png"));
+        var edge = preview.TranslatePoint(new Point(preview.ActualWidth,0),window).X;
+        check(history.TranslatePoint(new Point(),window).X > edge && players.TranslatePoint(new Point(),window).X > edge &&
+            players.TranslatePoint(new Point(players.ActualWidth,0),window).X > window.ActualWidth-120 &&
+            history.ActualHeight > 250, mode+" uses the right side for lobby chat and players on a wide display");
+        (window.Width,window.Height) = (1440,900);
+        Pump(()=>false,150);
+        check(input.TranslatePoint(new Point(0,input.ActualHeight),window).Y < preview.TranslatePoint(new Point(),window).Y &&
+            history.ActualHeight < 150 && input.Text=="Ready for practice?", mode+" stacks the lobby above the event and keeps the unsent message");
+        input.Clear();
+        (window.Width,window.Height) = saved;
+    }
+
     private static void ReceiveWaitingEvent(ModernWindow window, string shots, LanRoom server, Action<bool,string> check)
     {
         var board = new LobbyBoard("Host",8);
@@ -427,6 +453,8 @@ internal static class ModernTests
         Click(window,"LobbyReady");
         Pump(()=>board.Ready==1,4000);
         check(board.Ready==1,"Host receives readiness for the current event");
+        ResizeLobby(window,shots,"Join",check);
+        check(board.Ready==1 && ready.Text=="Cancel ready","Resizing keeps the guest ready");
         var zip = Path.Combine(shots,"fixture-event.zip");
         File.WriteAllText(zip,"fixture");
         service.Attach(zip,"");
@@ -461,26 +489,44 @@ internal static class ModernTests
         car.SelectedItem = car.Items.OfType<OpenItem>().First(i=>LanRoom.ContentId(i.Id)=="KODI_60");
         Click(window,"LobbyApply");
         check(window.CurrentPage=="Multiplayer" && Ui.Selected(quickCar)!.EndsWith("KODI_60.VEH"),"Picker applies directly to Quick drive");
+        var host = window.FindForTest<TextButton>("Launch")!;
+        var hostVr = window.FindForTest<TextButton>("LaunchVR")!;
+        var share = window.FindForTest<Tick>("ShareEvent")!;
+        var gamePort = window.FindForTest<NumberBox>("GamePort")!;
+        check(!host.IsEnabled && !hostVr.IsEnabled,"A valid event still needs an open lobby before hosting");
+        share.Checked = true;
+        gamePort.Value = LanLobby.DiscoveryPort;
+        Click(window,"OpenLobby");
+        check(window.WaitingForTest == null && !host.IsEnabled && !hostVr.IsEnabled &&
+            window.FindForTest<TextButton>("OpenLobby") is { IsEnabled:true, Text:"Open lobby" },
+            "Failed lobby preparation keeps both Host buttons disabled and allows retry");
+        share.Checked = false;
         var socket = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
         socket.Start();
         int port = ((System.Net.IPEndPoint)socket.LocalEndpoint).Port;
         socket.Stop();
-        window.FindForTest<NumberBox>("GamePort")!.Value = port-1;
+        gamePort.Value = port-1;
         Click(window,"OpenLobby");
         var ad = window.WaitingForTest!;
         check(ad?.LobbyCertificate != null,"Host opens a loopback waiting lobby");
+        check(host.IsEnabled && hostVr.IsEnabled,"Opening a lobby without sharing enables both Host buttons");
         window.FindForTest<RadioButton>("JoinMode")!.IsChecked=true;
         check(window.WaitingForTest?.Id == ad!.Id && !window.FindForTest<TextButton>("Launch")!.IsEnabled &&
             !window.FindForTest<TextButton>("LaunchVR")!.IsEnabled, "Browsing does not close or join the host's own waiting event");
         window.FindForTest<RadioButton>("HostMode")!.IsChecked=true;
-        check(window.WaitingForTest?.Id == ad.Id && window.FindForTest<TextButton>("OpenLobby")!.Text=="Close lobby",
+        check(window.WaitingForTest?.Id == ad.Id && window.FindForTest<TextButton>("OpenLobby")!.Text=="Close lobby" &&
+            host.IsEnabled && hostVr.IsEnabled,
             "Returning to Host preserves the open lobby");
         var poll = new LobbyPoll(Guid.NewGuid(),"Friend",true,"Hello",Guid.NewGuid());
         LobbyView Read() => EventTransfer.Chat(ad!.LobbyCertificate!,System.Net.IPAddress.Loopback,port,"",poll,CancellationToken.None).GetAwaiter().GetResult();
         check(Read().Setup is { Car:"KODI_60",Revision:0 },"Host advertises the confirmed car over TLS");
+        ResizeLobby(window,shots,"Host",check);
+        check(window.WaitingForTest?.Id==ad.Id && host.IsEnabled && hostVr.IsEnabled,"Resizing preserves the open lobby and both Host actions");
         Click(window,"LobbyEdit");
+        check(!host.IsEnabled && !hostVr.IsEnabled,"An unconfirmed event change blocks hosting");
         car.SelectedIndex=0;
         Click(window,"LobbyCancel");
+        check(host.IsEnabled && hostVr.IsEnabled,"Cancelling an edit restores hosting for the prepared event");
         check(Read().Setup?.Revision==0 && Ui.Selected(quickCar)!.EndsWith("KODI_60.VEH"),"Cancel keeps the current lobby and offline selection");
         Click(window,"LobbyEdit");
         car.SelectedItem = car.Items.OfType<OpenItem>().First(c=>Multiplayer.PrimaryClass(c.Classes) is { } primary && primary!="RC2");
@@ -496,7 +542,9 @@ internal static class ModernTests
             Ui.Selected(quickCar)==nextCar.Id && Ui.Selected(quickTrack)==nextTrack.Id &&
             update.Messages[0].Contains("Hello") && update.Players.Length==2 && !update.Players[1].Contains("Ready"),
             "Changing an open event preserves the connection, lobby ID and chat while resetting readiness");
+        check(host.IsEnabled && hostVr.IsEnabled,"Confirming the updated event restores hosting");
         Click(window,"OpenLobby");
+        check(!host.IsEnabled && !hostVr.IsEnabled,"Closing the lobby requires opening it again before hosting");
         window.FindForTest<RadioButton>("JoinMode")!.IsChecked=true;
         Ui.SelectValue(quickSeries,before.Item1!);
         Ui.SelectValue(quickCar,before.Item2!);

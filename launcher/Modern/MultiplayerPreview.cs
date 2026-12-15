@@ -122,8 +122,9 @@ internal sealed partial class MultiplayerPage
                 (roomPassword.Password.Length > 0 ? "   ·   Password required" : "   ·   Open access");
             var time = roomClock.Value;
             previewFields.Text = "Engine\nSeries\nEvent\nConditions\nGrid\nDownloads";
+            var downloads = !share.Checked ? "Off" : transfer?.Offer != null ? "Available" : "On lobby open";
             previewValues.Text = $"{EngineLabel(OpenSelected)}\n{seriesName}\n{mode.SelectedItem}\n"+
-                $"{time/60:00}:{time%60:00} · {roomWeather.SelectedItem}\n{seats.Value} slots · {roomRace.Opponents.Value} AI\n{(share.Checked ? "Available" : "Off")}";
+                $"{time/60:00}:{time%60:00} · {roomWeather.SelectedItem}\n{seats.Value} slots · {roomRace.Opponents.Value} AI\n{downloads}";
             int port = gamePort.Value;
             portHint.Text = publish.Checked ? $"Forward these ports to this PC\nGame   ·   UDP {port}\nServer queries   ·   UDP {port-100}\n"+
                 (share.Checked ? "Lobby and downloads" : "Lobby chat only") + $"   ·   TCP {port+1}" :

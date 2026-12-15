@@ -21,6 +21,25 @@ internal sealed partial class MultiplayerPage
         footer.Children.Add(HostActions);
     }
 
+    private void BuildLobbyLayout()
+    {
+        // Keep the same controls and keyboard focus when moving the lobby on resize.
+        var body = new DockPanel();
+        DockPanel.SetDock(waitingPanel,Dock.Top);
+        waitingPanel.VerticalAlignment = VerticalAlignment.Top;
+        body.Children.Add(waitingPanel);
+        body.Children.Add(new Columns(mainPanel,Ui.Card(sidePanel),985,.72,20));
+        body.SizeChanged += (_,e) => {
+            if (!e.WidthChanged) return;
+            var wide = e.NewSize.Width >= 1800;
+            DockPanel.SetDock(waitingPanel,wide ? Dock.Right : Dock.Top);
+            waitingPanel.Width = wide ? Math.Round(e.NewSize.Width * .30) : double.NaN;
+            waitingPanel.Margin = new Thickness(wide ? 20 : 0,0,0,0);
+            history.Height = roster.Height = wide ? 360 : 105;
+        };
+        multiplayerPanel.Add(body);
+    }
+
     private static RadioButton Tab(string name)
     {
         var tab = new RadioButton { GroupName="MultiplayerMode", Content=Ui.Text(name),

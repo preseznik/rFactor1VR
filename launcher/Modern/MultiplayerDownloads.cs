@@ -16,7 +16,7 @@ internal sealed partial class MultiplayerPage
 
     private void BuildDownloads()
     {
-        share.ToolTip = "Build a ZIP when opening the lobby or hosting. Share only content you’re allowed to redistribute.";
+        share.ToolTip = "Build the event ZIP when opening the lobby. Share only content you’re allowed to redistribute.";
         download.Click += async (_,_) => await DownloadEvent();
         sidePanel.Add(download);
         UpdateOffer(null);
@@ -84,11 +84,13 @@ internal sealed partial class MultiplayerPage
         catch { DeleteZip(zip); throw; }
     }
 
-    private async Task PrepareHost(bool openLobby, bool vr = false)
+    private async Task OpenLobby()
     {
-        if (packing != null || InSession) return;
+        if (!hosting || packing != null || InSession || board != null) return;
         using var request = new CancellationTokenSource();
         packing = request;
+        listRoom.IsEnabled = false;
+        listRoom.Text = "Preparing…";
         ActionChanged?.Invoke(MultiplayerAction);
         string? zip = null;
         try
@@ -96,7 +98,7 @@ internal sealed partial class MultiplayerPage
             var lobby = ReadLobby();
             var ad = Advertisement(lobby);
             var drive = Selection;
-            if (openLobby && (lobby.Port == LanLobby.DiscoveryPort || lobby.Port - 100 == LanLobby.DiscoveryPort))
+            if (lobby.Port == LanLobby.DiscoveryPort || lobby.Port - 100 == LanLobby.DiscoveryPort)
                 throw new IOException("The game or query port conflicts with LAN discovery. Choose another game port.");
             if (share.Checked)
             {
@@ -105,7 +107,7 @@ internal sealed partial class MultiplayerPage
                 if (zip == null) { roomInfo.Text = "Sharing cancelled."; return; }
                 request.Token.ThrowIfCancellationRequested();
             }
-            var waiting = openLobby ? new LobbyBoard(lobby.PlayerName,lobby.Players) : null;
+            var waiting = new LobbyBoard(lobby.PlayerName,lobby.Players);
             var password = roomPassword.Password;
             var online = publish.Checked;
             var bind = MainForm.SelfTesting ? IPAddress.Loopback : null;
@@ -123,15 +125,9 @@ internal sealed partial class MultiplayerPage
                 catch { service.Dispose(); throw; }
             }
             transfer = service;
-            if (!openLobby)
-            {
-                StartLobby(vr,null,ad);
-                if (!InSession) { service.Dispose(); transfer = null; }
-                return;
-            }
             board = waiting;
             var setup = EventDetails(ad,lobby.Round?.Car ?? drive.Car!,service.Offer);
-            board!.SetEvent(setup);
+            board.SetEvent(setup);
             ad = ad with { LobbyCertificate=service.Pin };
             lan = new LanLobby(ad,MainForm.SelfTesting ? 0 : LanLobby.DiscoveryPort) { Board=board };
             Ui.Shown(waitingPanel,true);
@@ -141,7 +137,6 @@ internal sealed partial class MultiplayerPage
             Trace($"Lobby open {ad.Version} internet={online} chat TCP={ad.Port+1} classes={ad.CarFilter}");
             engine.IsEnabled = internetHost.IsEnabled = playerName.IsEnabled = false;
             lobbyTimer.Start();
-            listRoom.Text = "Close lobby";
             hostPanel.IsEnabled = weekendPanel.IsEnabled = roomPassword.IsEnabled = false;
             if (online)
             {
@@ -161,6 +156,9 @@ internal sealed partial class MultiplayerPage
         finally
         {
             packing = null;
+            listRoom.IsEnabled = true;
+            listRoom.Text = board == null ? "Open lobby" : "Close lobby";
+            UpdatePreview();
             ActionChanged?.Invoke(MultiplayerAction);
             if (zip != null) DeleteZip(zip);
         }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.33 (Experimental)
+
+**Multiplayer**
+
+- Choose **Open lobby** before starting a server. If **Share event files with guests** is on, the launcher prepares the event ZIP before enabling **Host** and **Host in VR**. Sharing stays optional.
+- When you change the car or track in an open lobby, hosting waits until you confirm the update and any shared files are ready. Cancel to keep the current event.
+- **Join** and **Host** now use the full window width. On wide screens, lobby chat and the player list move to the right of the server preview. In smaller windows, the lobby moves back above the event. Resizing keeps your connection, ready status and unsent message.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.32 (Experimental)
 
 **Multiplayer**

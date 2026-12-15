@@ -1,8 +1,9 @@
 # rFactor 1 VR Internet directory
 
 The launcher uses `GET /v1/rooms` to refresh the protected list on demand. A host
-opts in separately for each run. Opening a lobby advertises a waiting event
-with a ready count. Hosting directly skips that step. Once both game ports are
+opts in separately for each run. The host opens the lobby before starting the server.
+After preparing any shared files, the launcher advertises a waiting event
+with a ready count. Once both game ports are
 bound, the launcher advertises the same event as joinable. It sends a signed
 `PUT` once a minute, sooner on start or count changes (at most once per ten
 seconds for counts), and a `DELETE` when hosting ends.

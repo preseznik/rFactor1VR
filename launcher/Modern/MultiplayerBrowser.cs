@@ -17,7 +17,7 @@ internal sealed partial class MultiplayerPage
     private LanEntry[] publicList = [], localList = [];
     private InternetRooms? publisher;
     private CancellationTokenSource? browsing, joining;
-    private LanRoom? pendingRoom, publicRoom;
+    private LanRoom? publicRoom;
     private const string EdgeTip = "Internet ping measures the host’s round trip to Cloudflare. Your ping to the game server may be very different.";
     private const string LanTip = "LAN ping measures the round trip from your launcher to the host’s launcher.";
     private const string RegionTip = "Approximate host region based on the Internet connection. A VPN can change it.";

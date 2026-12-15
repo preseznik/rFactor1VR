@@ -201,7 +201,7 @@ internal sealed partial class ModernWindow : Window
             launchVr.Text = text + " in VR";
             EnableActions();
         };
-        Page("Multiplayer", "Drive", "Multiplayer", 1650).Add(multiplayer.Content);
+        Page("Multiplayer", "Drive", "Multiplayer", double.PositiveInfinity).Add(multiplayer.Content);
         multiplayer.AttachFooter(multiplayerFooter);
         foreach (var panel in multiplayer.SettingsPanels) RegisterOpenSections(panel);
         BuildTimesPage();

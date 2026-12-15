@@ -50,6 +50,7 @@ internal sealed partial class MultiplayerPage
                 container.Children.Add(picker);
             }
             Ui.Shown(picker,true);
+            ActionChanged?.Invoke(MultiplayerAction);
             picker.Dispatcher.InvokeAsync(() => {
                 if (Ui.IsShown(picker)) picker.BringIntoView();
             },System.Windows.Threading.DispatcherPriority.Loaded);
@@ -58,7 +59,10 @@ internal sealed partial class MultiplayerPage
         pickCar.SelectionChanged += (_,_) => { if (!fillingPicker) LobbyAction(PickCar); };
         pickTrack.SelectionChanged += (_,_) => DescribePick();
         applyEvent.Click += async (_,_) => await ApplyPick(setDrive);
-        cancel.Click += (_,_) => Ui.Shown(picker,false);
+        cancel.Click += (_,_) => {
+            Ui.Shown(picker,false);
+            ActionChanged?.Invoke(MultiplayerAction);
+        };
     }
 
     private void PickCar()
@@ -201,6 +205,7 @@ internal sealed partial class MultiplayerPage
             if (zip != null) DeleteZip(zip);
             packing = null;
             picker.IsEnabled = true;
+            ActionChanged?.Invoke(MultiplayerAction);
         }
     }
 }

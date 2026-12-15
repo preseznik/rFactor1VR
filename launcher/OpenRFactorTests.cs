@@ -472,8 +472,9 @@ internal static class OpenRFactorTests
         form.Tabs.SelectedTab = form.Tabs.TabPages["MultiplayerPage"];
         var lobby = (System.Windows.Forms.Integration.ElementHost)form.Tabs.SelectedTab!.Controls[0];
         Modern.Ui.Find<System.Windows.Controls.RadioButton>(lobby.Child, "HostMode")!.IsChecked = true;
-        check(form.Controls.Find("Launch", true).Single().Text == "Host" &&
-            form.Controls.Find("LaunchVR", true).Single().Text == "Host in VR", "Classic can host a multiplayer session from either launch button");
+        check(form.Controls.Find("Launch", true).Single() is { Text:"Host", Enabled:false } &&
+            form.Controls.Find("LaunchVR", true).Single() is { Text:"Host in VR", Enabled:false },
+            "Classic waits for Open lobby before hosting on desktop or in VR");
         form.Tabs.SelectedIndex = 0;
         session.SelectedIndex = 1;
         check(!form.Controls.Find("LaunchVR", true).Single().Enabled, "Practice waits for a catalog selection");

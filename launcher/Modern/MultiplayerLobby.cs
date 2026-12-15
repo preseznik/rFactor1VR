@@ -32,7 +32,6 @@ internal sealed partial class MultiplayerPage
 
     private void BuildWaitingPanel()
     {
-        multiplayerPanel.Add(waitingPanel);
         var body = new PageStack();
         waitingPanel.Add(Ui.Card(body));
         var row = Ui.Row();
@@ -63,7 +62,7 @@ internal sealed partial class MultiplayerPage
         var people = new PageStack();
         people.Add(Ui.TextLabel("Connected players"));
         people.Add(roster);
-        var panels = new Columns(conversation,people,620,.68,16);
+        var panels = new Columns(conversation,people,500,.66,16);
         body.Add(chatPanel);
         chatPanel.Add(panels);
         var input = new DockPanel { Margin=new Thickness(0,6,0,0) };

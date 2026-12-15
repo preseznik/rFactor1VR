@@ -507,7 +507,9 @@ same player name for every round of a co-op championship.
 2. Set the server name, driver slots, optional password,
    event, AI, time, weather and race rules. Practice and qualifying can each be turned off.
    Turning both off leaves a two-minute warm-up so drivers can take their grid slots.
-3. Optionally choose **Open lobby**. The host can switch to **Join** to browse
+3. Choose **Open lobby**. If **Share event files with guests** is on, confirm
+   the files and wait for the ZIP to finish. **Host** and **Host in VR** become
+   available once the lobby opens. The host can switch to **Join** to browse
    without closing the lobby. Other drivers use **Join → Refresh**, select the
    event, enter the server password if needed and
    click **Join lobby**. The five red lights mean the host is still preparing the race.
@@ -538,7 +540,7 @@ In multiplayer the Weather app shows the server clock and sky without letting
 drivers change them. Launcher listings use the host's event weather. Direct IP
 and native servers use the game's sky. Your offline sky settings stay saved.
 
-Hosting directly also advertises on the LAN. For a direct connection enter the host's
+The lobby and running server are advertised on the LAN. For a direct connection enter the host's
 IPv4 address and game port, for example `192.168.1.20:34397`. Saved favourites
 remember their engine and switch to it when selected. The launcher handles the query port
 (34297 by default, always 100 below the game port). LAN discovery uses UDP 34498
@@ -566,7 +568,7 @@ join by IP with the right content. Their native picker may show other classes.
 Choosing one of those cars causes the host to refuse entry.
 
 **Share event files with guests** starts off.
-On Host, enable sharing before opening a lobby or hosting directly. You can also
+On Host, enable sharing before opening the lobby. You can also
 enable **Offer the updated event for download** when changing a waiting event.
 The launcher asks before building a temporary ZIP for the selected series, layout
 and eligible cars. The current event stays available while a replacement is prepared.
@@ -909,7 +911,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.32` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.33` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.
