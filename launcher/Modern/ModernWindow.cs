@@ -1221,8 +1221,8 @@ internal sealed partial class ModernWindow : Window
         if (closing) return;
         var running = supervisor is not null || findingPreviews || previewBatch is not null;
         var canLaunch = currentPage != "Multiplayer" || multiplayer.CanLaunch;
-        multiplayer.Content.IsEnabled = !running && !(OpenSelected && openPages?.Busy == true);
-        multiplayerFooter.IsEnabled = multiplayer.Content.IsEnabled;
+        multiplayer.Content.IsEnabled = multiplayer.InSession || !running && !(OpenSelected && openPages?.Busy == true);
+        multiplayerFooter.IsEnabled = multiplayer.Content.IsEnabled && !multiplayer.InSession;
         engine.IsEnabled = !running;
         if (OpenSelected && openPages is { } open)
         {

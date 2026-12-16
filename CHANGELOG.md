@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.35 (Experimental)
+
+**Multiplayer**
+
+- Chat stays available during the race. If the game fails or stops, the host can retry in the same lobby with the same password and shared event files.
+- Chat announces event changes and counts down five seconds before ready drivers join. Update both launchers for automatic joining. Tick **Auto-join in VR** before **Ready** to join in VR. Use **Cancel ready** to sit out.
+- In original rFactor, **Ready** now confirms **Load Circuit** automatically when the selected car matches your lobby choice. You still choose when to click **Race**.
+- The server list refreshes automatically after the first search. **Join** becomes unavailable when a server returns to the lobby or disappears.
+
+**Rendering**
+
+- Fixed a D3D9On12 crash when loading cars such as Clio Cup 2024. You can keep your desktop rendering features enabled when hosting.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.34 (Experimental)
 
 **Multiplayer**

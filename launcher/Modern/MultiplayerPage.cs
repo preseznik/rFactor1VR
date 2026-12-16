@@ -62,11 +62,12 @@ internal sealed partial class MultiplayerPage
     private bool compatibleRoom;
     private bool hosting, readyForRoom, updatingRooms, multiplayerSession;
     private long nextSearch;
+    private int missedQueries;
     private string? networkBuild;
     private string MultiplayerAction => hosting ? "Host" : "Join";
     private bool HostReady => lan?.Host is { Started:false } && board != null && !Ui.IsShown(picker) &&
         transfer != null && (!share.Checked || transfer.Offer != null);
-    internal bool CanLaunch => !InSession && packing == null && downloading == null && Multiplayer.ValidName(playerName.Text) &&
+    internal bool CanLaunch => !InSession && joining == null && packing == null && downloading == null && Multiplayer.ValidName(playerName.Text) &&
         (hosting ? HostReady : board == null && (chosenRoom is { } entry
             ? compatibleRoom && entry.Room.Started && entry.Room.Connected != entry.Room.Seats && (!entry.Room.Locked || roomPassword.Password.Length > 0) &&
               (entry.Room.CarFilter == null || joinCar.SelectedItem != null)
@@ -158,9 +159,14 @@ internal sealed partial class MultiplayerPage
         BuildPreview();
         readyButton.Click += (_, _) => LobbyAction(() => {
             if (chosenRoom == null || downloading != null || discovery == null && !inChat) return;
-            CheckRoom(chosenRoom);
-            readyForRoom = !readyForRoom;
-            readyButton.Text = readyForRoom ? "Cancel ready" : "Ready";
+            if (readyForRoom) ResetReady();
+            else
+            {
+                CheckRoom(chosenRoom);
+                readyForRoom = true;
+                readyButton.Text = "Cancel ready";
+                readyVr.IsEnabled = false;
+            }
             if (!inChat) nextLan = 0;
         });
         BuildBrowser();
@@ -476,14 +482,14 @@ internal sealed partial class MultiplayerPage
         downloading?.Cancel();
         joining?.Cancel();
         joining = null;
-        if (chosenRoom?.Room.Id != entry?.Room.Id) { LeaveChat(); roomPassword.Clear(); }
+        if (chosenRoom?.Room.Id != entry?.Room.Id || !Equals(chosenRoom?.Source,entry?.Source) ||
+            chosenRoom?.Room.LobbyCertificate != entry?.Room.LobbyCertificate) { LeaveChat(); roomPassword.Clear(); }
         chosenRoom = entry;
         compatibleRoom = false;
         Ui.Shown(contentState,false);
         ActionChanged?.Invoke(MultiplayerAction);
         UpdateOffer(entry);
-        readyForRoom = false;
-        readyButton.Text = "Ready";
+        ResetReady();
         readyButton.IsEnabled = false;
         if (entry == null) { OfferCars(null); UpdatePreview(); return; }
         Ui.Shown(picker,false);
@@ -495,11 +501,6 @@ internal sealed partial class MultiplayerPage
         UpdatePreview();
         DisplayLobby(entry);
         if (!entry.Room.Started && !entry.Native) FocusLobby();
-        if (entry.Internet && !entry.Room.Started)
-        {
-            nextSearch = Environment.TickCount64 + 6000;
-            lobbyTimer.Start();
-        }
         readyButton.IsEnabled = ShowRoom(entry) == null && !entry.Internet && !entry.Native && !entry.Room.Started &&
             entry.Room.LobbyCertificate == null;
     }
@@ -521,25 +522,26 @@ internal sealed partial class MultiplayerPage
         return issue;
     }
 
-    private async Task UpdateHost(LanRoom host)
+    private async Task UpdateHost(LanRoom host, bool bound)
     {
-        int? connected = await RoomOccupancy.Read(host);
-        // The driver can end the session while the local query is in flight.
-        if (!multiplayerSession || (lan?.Host ?? publicRoom)?.Id != host.Id) return;
-        // A running game's LAN and Internet listings must also match on directories
-        // that only support game joins. The download offer carries its own pin.
-        host = host with { Connected = connected, Offer = host.Started ? transfer?.Offer : null,
-            LobbyCertificate = !host.Started && board != null ? transfer?.Pin : null };
-        string state = $"Bound={host.Started} local query={connected.HasValue} drivers={connected?.ToString() ?? "unknown"} outside query={board?.Remote?.ToString() ?? "unknown"}";
+        int? connected = bound ? await RoomOccupancy.Read(host with { Started=true }) : null;
+        // A retry reuses the room ID, but never the previous session's advertisement.
+        if (!InSession || !ReferenceEquals(lan?.Host,host) || board == null) return;
+        var answered = connected.HasValue || !RoomOccupancy.Supported(host);
+        missedQueries = answered || !bound ? 0 : missedQueries + 1;
+        var available = bound && (answered || host.Started && missedQueries < 2);
+        var view = board.Server(available,connected,Environment.TickCount64);
+        // The countdown starts on the first reply, not when we sent the query.
+        if (view.Countdown == LobbyBoard.CountdownSeconds) nextSearch = Environment.TickCount64 + 1000;
+        ShowChat(view);
+        host = host with { Started=view.Started, Connected=view.Connected, Offer=view.Started ? transfer?.Offer : null };
+        string state = $"Bound={bound} local query={connected.HasValue} drivers={connected?.ToString() ?? "unknown"} outside query={board.Remote?.ToString() ?? "unknown"}";
         if (state != lastNetwork) Trace(state);
         lastNetwork = state;
-        if (lan != null) lan.Host = host;
-        if (board != null && host.Started && !live)
-        {
-            board.HostView(true);
-            chatInfo.Text = "Server started. Chat has closed.";
-        }
-        Signal(host.Started);
+        lan!.Host = host;
+        Signal(host.Started,view.Countdown);
+        chatInfo.Text = host.Started ? "Server open. Chat stays connected." :
+            bound && !answered ? $"Waiting for a local reply on UDP {host.Port-100}." : "Starting the server…";
         if (host.Started)
         {
             var local = connected.HasValue ? $"Local server replied on UDP {host.Port-100}." :
@@ -554,25 +556,22 @@ internal sealed partial class MultiplayerPage
         if (publicRoom == null) return;
         publicRoom = host;
         if (host.Started) PublishLobby(host,0);
-        else if (publisher != null) PublishLobby(host,(lan?.Ready ?? 0) + 1);
+        else PublishLobby(host,lan.Ready + 1);
     }
 
     private void PollLobby()
     {
         lan?.Poll();
         if (!hosting && !InSession) PollBrowser();
-        if ((lan?.Host ?? publicRoom) is { } host)
+        if (lan?.Host is { } host)
         {
-            if (board != null && !host.Started)
-            {
-                ShowChat(board.HostView(false));
-            }
-            // VR startup and track loading can take a while. Announce only when both native ports are bound.
+            if (board != null) ShowChat(board.HostView());
+            // Both ports must be bound and supported builds must answer a local game query.
             if (multiplayerSession && Environment.TickCount64 >= nextSearch)
             {
-                nextSearch = Environment.TickCount64 + 1500;
+                nextSearch = Environment.TickCount64 + 1000;
                 var ports = Multiplayer.UdpPorts();
-                _ = UpdateHost(host with { Started = ports.Contains(host.Port) && ports.Contains(host.Port - 100) });
+                _ = UpdateHost(host,ports.Contains(host.Port) && ports.Contains(host.Port - 100));
             }
             else if (!multiplayerSession && publicRoom != null && Environment.TickCount64 >= nextSearch)
             {
@@ -599,7 +598,7 @@ internal sealed partial class MultiplayerPage
         var selected = BrowsingWhileHosting ? lanRooms.SelectedRow?.Tag as LanEntry : chosenRoom;
         bool Same(LanEntry e) => e.Room.Id == selected?.Room.Id && Equals(e.Source,selected.Source);
         // Keep the authenticated lobby pinned even while filters or the host's event change.
-        if (chatting != null && !live && selected != null)
+        if (chatting != null && selected != null)
             sourceRows = sourceRows.Where(e => !Same(e)).Prepend(selected);
         var entries = sourceRows.Where(e => chatting != null && Same(e) || Matches(e)).ToArray();
         var match = entries.FirstOrDefault(Same);
@@ -619,8 +618,9 @@ internal sealed partial class MultiplayerPage
             chosenRoom = match;
             if (transition)
             {
-                readyButton.IsEnabled = readyForRoom = false;
-                readyButton.Text = "Ready";
+                if (!match.Room.Started) joining?.Cancel();
+                ResetReady();
+                readyButton.IsEnabled = false;
                 DisplayLobby(match);
                 ActionChanged?.Invoke(MultiplayerAction);
             }
@@ -661,7 +661,7 @@ internal sealed partial class MultiplayerPage
         Ui.Shown(publicStatus,false);
         lan?.Dispose();
         lan = null;
-        multiplayerSession = false;
+        SetSession(false);
         roomPassword.Clear();
         roomAddress.Clear();
         publish.Checked = false;
@@ -674,11 +674,11 @@ internal sealed partial class MultiplayerPage
     private void LobbyAction(Action action)
     {
         try { action(); }
-        catch (SocketException e) { EndLobby(); roomInfo.Text = "LAN unavailable. " + e.Message; }
+        catch (SocketException e) { roomInfo.Text = "LAN unavailable. " + e.Message; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception) { roomInfo.Text = e.Message; }
     }
 
-    internal void LaunchMultiplayer(bool vr)
+    internal void LaunchMultiplayer(bool vr, bool automatic = false)
     {
         if (packing != null || downloading != null || InSession || BrowsingWhileHosting) return;
         if (Ui.IsShown(picker)) { pickInfo.Text = "Confirm or cancel the selection first."; return; }
@@ -695,10 +695,10 @@ internal sealed partial class MultiplayerPage
         }
         if (!hosting && chosenRoom is { Internet:true } entry)
         {
-            LobbyAction(() => { CheckJoin(entry); _ = JoinInternet(entry,vr); });
+            LobbyAction(() => { CheckJoin(entry); _ = JoinInternet(entry,vr,automatic); });
             return;
         }
-        StartLobby(vr,null);
+        StartLobby(vr,null,automatic);
     }
 
     private void CheckJoin(LanEntry entry)
@@ -706,10 +706,11 @@ internal sealed partial class MultiplayerPage
         if (!Multiplayer.ValidName(playerName.Text)) throw new IOException("Invalid player name. " + Multiplayer.NameHint);
         CheckRoom(entry);
         if (!entry.Room.Started) throw new IOException("Wait for the host to launch before joining.");
+        if (entry.Room.Connected == entry.Room.Seats) throw new IOException("This server is full.");
         if (entry.Room.Locked && roomPassword.Password.Length == 0) throw new IOException("Enter the room password.");
     }
 
-    private void StartLobby(bool vr, string? endpoint)
+    private void StartLobby(bool vr, string? endpoint, bool automatic)
     {
         LobbyAction(() => {
             var lobby = ReadLobby(endpoint);
@@ -731,24 +732,35 @@ internal sealed partial class MultiplayerPage
                 _ = PlayOpenLobby(vr, lobby);
                 return;
             }
+            if (automatic && !hosting && lobby.Assigned != null) lobby = lobby with { AutoLoadCircuit=true };
             if (startClassic(vr, lobby, roomPassword.Password)) LobbyLaunched();
         });
     }
 
+    private void SetSession(bool running)
+    {
+        multiplayerSession = running;
+        mainPanel.IsEnabled = sidePanel.IsEnabled = joinTab.IsEnabled = hostTab.IsEnabled = !running;
+        HostActions.IsEnabled = !running;
+        ActionChanged?.Invoke(MultiplayerAction);
+    }
+
     private void LobbyLaunched()
     {
-        multiplayerSession = true;
+        SetSession(true);
         playerName.IsEnabled = internetHost.IsEnabled = publish.IsEnabled = false;
         if (hosting)
         {
+            board!.Launching();
+            ShowChat(board.HostView());
             Ui.Shown(waitingPanel,true);
             Signal(false);
             FocusLobby();
-            if (publicRoom != null) publicStatus.Text = "Waiting for server…";
             nextSearch = 0;
             lobbyTimer.Start();
         }
-        roomPassword.Clear();
+        else if (chatting == null) roomPassword.Clear();
+        else Signal(live);
     }
 
     private async Task PlayOpenLobby(bool vr, Multiplayer lobby)

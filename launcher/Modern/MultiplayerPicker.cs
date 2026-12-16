@@ -187,7 +187,7 @@ internal sealed partial class MultiplayerPage
                 board!.SetEvent(EventDetails(next,vehicle.Id,prepared?.Offer));
                 lan!.UpdateEvent(next);
                 if (publicRoom != null) { publicRoom=next; PublishLobby(next,1); }
-                ShowChat(board.HostView(false));
+                ShowChat(board.HostView());
                 chatInfo.Text = "Event updated. Waiting for drivers to confirm readiness.";
                 Trace("Lobby event changed · sharing=" + sharing);
             }

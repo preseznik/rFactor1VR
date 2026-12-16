@@ -27,6 +27,7 @@ struct Config {
     unsigned depthFrames[8]{}, depthFrameCount{}; // RF1VR_DEPTH_PROBE=1: stereo frame numbers (RF1VR_DEPTH_FRAMES, default 30)
     unsigned stereoTest{};  // RF1VR_STEREO_TEST=1|2: Gates 4-5 harness (render the scene twice: same / separated eyes)
     unsigned autoDrive{};   // RF1VR_AUTO_DRIVE=N: N s after the first present, once at the track, press Race (dev tests)
+    wchar_t readyVehicle[MAX_PATH]{}; // RF1VR_READY_VEHICLE: a Ready guest's player-file vehicle path
     bool pointerCovered{};  // RF1VR_POINTER_COVERED=1: draw the mouse pointer over the game window even where another window covers it (dev tests)
     bool skipIntro{};       // RF1VR_SKIP_INTRO=1: no intro videos (Steam 1.255)
     bool showroomPreview{}; // RF1VR_SHOWROOM_PREVIEW=1: one back-buffer capture at the main menu

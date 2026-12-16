@@ -41,7 +41,7 @@ internal sealed partial class MultiplayerPage
     private readonly TextBlock browserError = Ui.Hint("");
     private readonly TextBlock emptyList = Ui.Hint("Choose Refresh to find servers.");
     private LanLobby? discovery;
-    private long nextLan;
+    private long nextLan, nextBrowse, followChangeUntil;
     private bool searched;
 
     private void BuildBrowser()
@@ -72,9 +72,10 @@ internal sealed partial class MultiplayerPage
             choice.SetResourceReference(FrameworkElement.StyleProperty,"Segment");
             choice.Checked += (_,_) => {
                 source = filter;
-                if (source == Source.LAN) { browsing?.Cancel(); browsing=null; }
+                if (source == Source.LAN && chatting == null) { browsing?.Cancel(); browsing=null; }
                 if (source == Source.Internet) { discovery?.Dispose(); discovery=null; }
                 LobbyAction(RefreshRows);
+                if (searched) RefreshBrowser();
             };
             toolbar.Children.Add(choice);
         }
@@ -241,6 +242,8 @@ internal sealed partial class MultiplayerPage
         {
             discovery?.Dispose();
             discovery = null;
+            localList = [];
+            RefreshRows();
             BrowserWarning("LAN unavailable. "+e.Message);
         }
     }
@@ -254,14 +257,19 @@ internal sealed partial class MultiplayerPage
     private void RefreshBrowser()
     {
         searched=true;
+        lobbyTimer.Start();
         Ui.Shown(browserError,false);
-        if (source!=Source.Internet)
-        {
-            SearchLan();
-            lobbyTimer.Start();
-        }
+        if (source!=Source.Internet) SearchLan();
         if (source!=Source.LAN) _=RefreshInternet();
         else LobbyAction(RefreshRows);
+    }
+
+    private void FollowListingChange()
+    {
+        // The TLS poll can beat the host's directory update. Recheck briefly
+        // without resolving an address or spending a second join request.
+        nextBrowse = 0;
+        followChangeUntil = Environment.TickCount64 + 6000;
     }
 
     private void PollBrowser()
@@ -269,7 +277,14 @@ internal sealed partial class MultiplayerPage
         if (discovery != null)
         {
             try { discovery.Poll(); }
-            catch (SocketException e) { discovery.Dispose(); discovery=null; BrowserWarning("LAN unavailable. "+e.Message); }
+            catch (SocketException e)
+            {
+                discovery.Dispose();
+                discovery=null;
+                localList = [];
+                RefreshRows();
+                BrowserWarning("LAN unavailable. "+e.Message);
+            }
             if (discovery != null && Environment.TickCount64 >= nextLan)
             {
                 localList = discovery.Entries.ToArray();
@@ -277,18 +292,15 @@ internal sealed partial class MultiplayerPage
                 RefreshRows();
             }
         }
-        if (!inChat && chosenRoom is { Internet:true, Room.Started:false } && Environment.TickCount64>=nextSearch && browsing==null)
-        {
-            nextSearch = Environment.TickCount64 + 10000;
+        if (searched && (source != Source.LAN || inChat && chosenRoom is { Internet:true }) &&
+            Environment.TickCount64 >= nextBrowse && browsing == null)
             _ = RefreshInternet(waiting:true);
-        }
     }
 
     internal void ServersForTest(params LanEntry[] entries)
     {
         localList = entries.Where(e=>!e.Internet).ToArray();
-        publicList = entries.Where(e=>e.Internet).ToArray();
-        RefreshRows();
+        UpdateInternet(entries.Where(e=>e.Internet).ToArray());
     }
 
     private bool Matches(LanEntry item)
@@ -323,25 +335,55 @@ internal sealed partial class MultiplayerPage
         {
             var entries = await InternetRooms.Browse(request.Token);
             if (request.IsCancellationRequested) return;
-            publicList = entries;
-            LobbyAction(RefreshRows);
+            LobbyAction(() => UpdateInternet(entries));
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or OperationCanceledException)
         {
             if (!request.IsCancellationRequested)
             {
-                LobbyAction(RefreshRows);
+                LobbyAction(() => UpdateInternet([]));
                 BrowserWarning("Internet list unavailable. LAN and Direct IP still work. " + e.Message);
             }
         }
-        finally { if (browsing == request) browsing = null; }
+        finally
+        {
+            if (browsing == request)
+            {
+                browsing = null;
+                var now = Environment.TickCount64;
+                nextBrowse = now + (now < followChangeUntil ? 2000 : 10000);
+            }
+        }
     }
 
-    private async Task JoinInternet(LanEntry entry, bool vr)
+    private void UpdateInternet(LanEntry[] entries)
+    {
+        publicList = entries;
+        if (inChat && chosenRoom is { Internet:true, Room.Started:true } guest && ListedServer(guest) == null)
+        {
+            GuestServer(false);
+            Signal(false);
+        }
+        else RefreshRows();
+    }
+
+    private LanRoom? ListedServer(LanEntry entry) => publicList.FirstOrDefault(e => e.Room.Id == entry.Room.Id &&
+        e.Room.Started && e.Room.Engine == entry.Room.Engine && e.Room.Series == entry.Room.Series &&
+        e.Room.Track == entry.Room.Track && e.Room.CarFilter == entry.Room.CarFilter &&
+        (e.Room.LobbyCertificate == null || e.Room.LobbyCertificate == entry.Room.LobbyCertificate))?.Room;
+
+    private void InvalidateInternet(LanEntry entry)
+    {
+        UpdateInternet(publicList.Where(e => e.Room.Id != entry.Room.Id).ToArray());
+        _ = RefreshInternet();
+    }
+
+    private async Task JoinInternet(LanEntry entry, bool vr, bool automatic)
     {
         if (joining != null) return;
         using var request = new CancellationTokenSource();
         joining = request;
+        ActionChanged?.Invoke(MultiplayerAction);
         roomInfo.Text = "Connecting to the selected room…";
         try
         {
@@ -349,7 +391,7 @@ internal sealed partial class MultiplayerPage
             var local = await LanLobby.FindHost(entry.Room,target,request.Token);
             var endpoint = local?.Address ?? target.Endpoint;
             Trace(local != null ? "Internet join via LAN" : "Internet join via public address");
-            if (!entry.Room.Vulkan || entry.Room.Engine.StartsWith("Vulkan/24/",StringComparison.Ordinal))
+            if (RoomOccupancy.Supported(entry.Room))
             {
                 var server = entry.Room with { Port=target.Port };
                 var address = local?.Source ?? System.Net.IPAddress.Parse(target.Address);
@@ -362,25 +404,35 @@ internal sealed partial class MultiplayerPage
                     string hint = target.LanId != null ?
                         "On the same network, choose LAN and Refresh or enter the host’s LAN IP and game port." :
                         "Ask the host to allow and forward both UDP ports.";
-                    if (MessageBox.Show($"No reply to the server query on UDP {target.Port - 100}. The game also needs UDP {target.Port}.\n\n{hint}\n\nTry joining anyway?",
+                    if (automatic || MessageBox.Show($"No reply to the server query on UDP {target.Port - 100}. The game also needs UDP {target.Port}.\n\n{hint}\n\nTry joining anyway?",
                         "Server reachability",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No) != MessageBoxResult.Yes)
                     {
+                        if (request.IsCancellationRequested) return;
+                        InvalidateInternet(entry);
                         roomInfo.Text = hint;
                         return;
                     }
                 }
                 else Trace("Server query replied");
             }
-            if (!request.IsCancellationRequested && chosenRoom == entry && !hosting && !InSession && downloading == null)
-                StartLobby(vr,endpoint);
+            if (!request.IsCancellationRequested && chosenRoom is { Internet:true, Room.Started:true } current &&
+                current.Room.Id == entry.Room.Id && ListedServer(entry) is { } listed && listed.Connected != listed.Seats &&
+                !hosting && !InSession && downloading == null)
+                StartLobby(vr,endpoint,automatic);
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or OperationCanceledException)
         {
             if (!request.IsCancellationRequested)
+            {
+                InvalidateInternet(entry);
                 roomInfo.Text = e is HttpRequestException { StatusCode:System.Net.HttpStatusCode.NotFound }
-                    ? "This room has closed. Refresh the Internet list."
+                    ? "This server has stopped. Refreshing the list…"
                     : "Could not connect to this room. " + e.Message;
+            }
         }
-        finally { if (joining == request) joining = null; }
+        finally
+        {
+            if (joining == request) { joining = null; ActionChanged?.Invoke(MultiplayerAction); }
+        }
     }
 }

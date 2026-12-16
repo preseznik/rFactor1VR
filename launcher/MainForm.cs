@@ -882,7 +882,7 @@ internal sealed partial class MainForm : LauncherForm
         if (WindowClosing) return;
         var running = supervisor is not null || findingPreviews || previewBatch is not null;
         var canLaunch = Tabs.SelectedTab != multiplayerTab || multiplayer.CanLaunch;
-        multiplayer.Content.IsEnabled = !running && !(OpenSelected && openPages?.Busy == true);
+        multiplayer.Content.IsEnabled = multiplayer.InSession || !running && !(OpenSelected && openPages?.Busy == true);
         engine.Enabled = !running;
         if (OpenSelected && openPages is { } open)
         {

@@ -77,20 +77,21 @@ internal sealed class InternetRooms
             try {
                 await Send(HttpMethod.Put,room,stop.Token);
                 sent = true;
-                if (!stop.IsCancellationRequested) status(room.Started ?
+                if (!stop.IsCancellationRequested && latest!.Started == room.Started) status(room.Started ?
                     "Server listed on the Internet." :
-                    "Lobby listed on the Internet. Start the server when everyone is ready.");
+                    "Lobby listed on the Internet.");
             }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException) {
-                if (!stop.IsCancellationRequested) status("Internet listing failed. Retrying in one minute. " + e.Message);
+                if (!stop.IsCancellationRequested) status("Internet listing failed. Retrying in ten seconds. " + e.Message);
             }
-            // Signal a start promptly. Coalesce count changes and keep the one-minute heartbeat.
+            // A stopped server or a new event must replace the old listing promptly.
             try {
                 for (int i = 1; i <= 60; i++)
                 {
                     await Task.Delay(TimeSpan.FromSeconds(1),stop.Token);
-                    if (latest!.Started != room.Started ||
-                        sent && i >= 10 && (latest.Connected != room.Connected || latest.Ready != room.Ready)) break;
+                    if (latest!.Started != room.Started || latest.Series != room.Series || latest.Track != room.Track ||
+                        latest.CarFilter != room.CarFilter ||
+                        i >= 10 && (!sent || latest.Connected != room.Connected || latest.Ready != room.Ready)) break;
                 }
             }
             catch (OperationCanceledException) { break; }

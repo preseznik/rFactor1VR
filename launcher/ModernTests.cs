@@ -1,6 +1,8 @@
 namespace RFactor1VR;
 
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -123,9 +125,11 @@ internal static class ModernTests
             Render(window,Path.Combine(shots,"Lobby.png"));
             var signal = window.FindForTest<TextBlock>("LobbySignal")!;
             check(signal.Text.Contains("Waiting") && message.IsEnabled,"Lobby waits before server startup");
-            board.HostView(true);
+            board.Server(true,1,0);
+            board.Server(true,1,5000);
             Pump(()=>signal.Text.Contains("Server open"),6000);
-            check(signal.Text.Contains("Server open") && !message.IsEnabled,"Server launch closes chat and changes the starting lights");
+            check(signal.Text.Contains("Server open") && message.IsEnabled && history.Text.Contains("Ready for practice!"),
+                "Server launch keeps chat available and changes the starting lights");
             rooms.SelectedIndex = -1;
             check(roster.Text=="" && history.Text=="","Leaving clears the private lobby history");
             selector.SelectedIndex=1;
@@ -480,9 +484,15 @@ internal static class ModernTests
         Pump(()=>ready.IsEnabled && !Ui.IsShown(download),4000);
         check(ready.IsEnabled && !Ui.IsShown(download) && board.Ready==0,"Returning to installed content drops the old offer and requires fresh readiness");
         check(!join.IsEnabled && !joinVr.IsEnabled,"Being ready does not start the server");
-        board.HostView(true);
+        board.Server(true,1,0);
+        board.Server(true,1,5000);
         Pump(()=>join.IsEnabled && joinVr.IsEnabled,4000);
         check(join.IsEnabled && joinVr.IsEnabled,"A started LAN lobby enables both game launch buttons");
+        board.Server(false,null,6000,ended:true);
+        Pump(()=>!join.IsEnabled && !joinVr.IsEnabled,4000);
+        check(!join.IsEnabled && !joinVr.IsEnabled && ready.IsEnabled &&
+            window.FindForTest<TextButton>("JoinLobby")!.Text=="Leave lobby",
+            "A stopped game removes both Join actions without dropping the guest");
         rooms.SelectedIndex = -1;
     }
 
@@ -561,6 +571,95 @@ internal static class ModernTests
         Ui.SelectValue(quickSeries,before.Item1!);
         Ui.SelectValue(quickCar,before.Item2!);
         Ui.SelectValue(quickTrack,before.Item3!);
+    }
+
+    // Two launcher pages, their real TLS lobby and a local game-query responder.
+    // Capture launch requests instead of starting either game.
+    private static void RetryLobby(string game, DriveContent content, Modern.MultiplayerPage.Drive drive, Action<bool,string> check)
+    {
+        List<(bool Vr,Multiplayer Game,string Password)> launches = [];
+        Modern.MultiplayerPage Page(string name)
+        {
+            var page = new Modern.MultiplayerPage(() => null,() => drive,() => content,
+                (vr,room,password) => { launches.Add((vr,room,password)); return true; },
+                (_,_,_) => { },_ => { },() => game,() => { });
+            page.ShowMultiplayer();
+            Ui.Find<TextBox>(page.Content,"MultiplayerPlayerName")!.Text = name;
+            return page;
+        }
+        var host = Page("Host");
+        var guest = Page("Guest");
+        void Press(Modern.MultiplayerPage page,string name) =>
+            Ui.Find<TextButton>(page.Content,name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        using var stop = new CancellationTokenSource();
+        try
+        {
+            Ui.Find<RadioButton>(host.Content,"HostMode")!.IsChecked = true;
+            using var socket = new TcpListener(IPAddress.Loopback,0);
+            socket.Start();
+            int port = ((IPEndPoint)socket.LocalEndpoint).Port-1;
+            socket.Stop();
+            Ui.Find<NumberBox>(host.Content,"GamePort")!.Value = port;
+            Ui.Find<PasswordBox>(host.Content,"RoomPassword")!.Password = "Pass";
+            Press(host,"OpenLobby");
+            var ad = host.WaitingForTest!;
+            guest.ServersForTest(new LanEntry(ad,IPAddress.Loopback,2));
+            Ui.Find<SortableList>(guest.Content,"LanRooms")!.SelectedIndex = 0;
+            Ui.Find<PasswordBox>(guest.Content,"RoomPassword")!.Password = "Pass";
+            var ready = Ui.Find<TextButton>(guest.Content,"LobbyReady")!;
+            var feed = Ui.Find<TextBox>(guest.Content,"LobbyHistory")!;
+            Press(guest,"JoinLobby");
+            Pump(()=>ready.IsEnabled,4000);
+            host.LaunchMultiplayer(false);
+            host.FinishSession();
+            Pump(()=>feed.Text.Contains("cancelled"),4000);
+            check(launches.Count==1 && host.CanLaunch && host.WaitingForTest==ad && feed.Text.Contains("cancelled") &&
+                Ui.Find<TextButton>(guest.Content,"JoinLobby")!.Text=="Leave lobby",
+                "Failed host start keeps the same room, certificate, password and guest");
+
+            Ui.Find<Tick>(guest.Content,"LobbyReadyVR")!.Checked = true;
+            Press(guest,"LobbyReady");
+            host.LaunchMultiplayer(false);
+            using var gamePort = new UdpClient(new IPEndPoint(IPAddress.Loopback,port));
+            using var query = new UdpClient(new IPEndPoint(IPAddress.Loopback,port-100));
+            var status = new byte[623];
+            "rFactor\0"u8.CopyTo(status);
+            BitConverter.GetBytes((ushort)port).CopyTo(status,21);
+            BitConverter.GetBytes((ushort)(port-100)).CopyTo(status,23);
+            status[207]=1;
+            status[208]=(byte)ad.Seats;
+            var replies = Task.Run(async () => {
+                try
+                {
+                    while (true)
+                    {
+                        var request = await query.ReceiveAsync(stop.Token);
+                        await query.SendAsync(status,request.RemoteEndPoint,stop.Token);
+                    }
+                }
+                catch (OperationCanceledException) { }
+            });
+            Pump(()=>feed.Text.Contains("join in"),4500);
+            check(feed.Text.Contains("join in") && !guest.CanLaunch && launches.Count==2,
+                "A responsive server starts the chat countdown with Join still disabled");
+            Pump(()=>guest.InSession,8000);
+            var input = Ui.Find<TextBox>(host.Content,"LobbyMessage")!;
+            input.Text = "Welcome back";
+            Press(host,"LobbySend");
+            Pump(()=>feed.Text.Contains("Welcome back"),4000);
+            check(guest.InSession && launches is [_,{Password:"Pass",Game.AutoLoadCircuit:false},
+                {Vr:true,Game.Host:false,Game.AutoLoadCircuit:true,Password:"Pass"}] &&
+                input.IsEnabled && feed.Text.Contains("Welcome back") && Ui.Find<TextBox>(guest.Content,"LobbyMessage")!.IsEnabled,
+                "Ready auto-joins once in the chosen mode and both pages retain live chat");
+            stop.Cancel();
+            replies.GetAwaiter().GetResult();
+            host.FinishSession();
+            guest.FinishSession();
+            Pump(()=>!guest.CanLaunch,4000);
+            check(!guest.CanLaunch && host.CanLaunch && host.WaitingForTest==ad && launches.Count==3 &&
+                feed.Text.Contains("stopped") && ready.Text=="Ready","Ending a hosted race disarms auto-join and restores the lobby");
+        }
+        finally { stop.Cancel(); host.EndLobby(); guest.EndLobby(); }
     }
 
     private static void WithInstall(string shots, string game, Action<bool, string> check)
@@ -651,9 +750,16 @@ internal static class ModernTests
                 check(plan.QuickRfm == null && plan.Selection["Vehicle File"].EndsWith("KODI_60.VEH") &&
                     plan.Selection["Game Description"]==eventSeries.FileName && plan.CareerVehicle==plan.Selection["Vehicle File"],
                     "32-bit guest stages the server series and assigned car even without a Quick drive selection");
+                var readyPlan = LaunchPlan.Network(lobby with { AutoLoadCircuit=true },game,"Player",false,content,
+                    DriveContent.QuickDrive,null,null,new(),[],new());
+                check(plan.ProxyEnvironment?.ContainsKey("RF1VR_READY_VEHICLE")==false &&
+                    readyPlan.ProxyEnvironment?.GetValueOrDefault("RF1VR_READY_VEHICLE")==plan.Selection["Vehicle File"],
+                    "Only a Ready auto-join requests Load Circuit for the locally assigned vehicle");
                 rooms.SelectedIndex = -1;
                 ReceiveWaitingEvent(window,shots,server,check);
                 ChangeWaitingEvent(window,shots,server,check);
+                RetryLobby(game,content,new("Player",eventSeries.FileName,Path.GetRelativePath(game,eventTrack.ScnPath),
+                    kodi.Description,eventTrack.TrackName,null,Path.GetRelativePath(game,kodi.Path)),check);
                 window.ShowPage("Drive");
             }
             check(window.FindForTest<ListView>("ModList")?.Items.Count == content.ModRows.Count(), "the Mods page lists the install's mods");
@@ -873,6 +979,12 @@ internal static class ModernTests
         Filter("Both");
         list.SelectedIndex=0;
         check(password.Password.Length==0 && launch.IsEnabled && vr.IsEnabled,"Changing servers clears the previous password");
+        window.ServersForTest(online with { Room=online.Room with { Started=false,Ready=1,Connected=null } });
+        check(list.SelectedIndex==0 && !launch.IsEnabled && !vr.IsEnabled,"An Internet server returning to the lobby revokes both Join actions");
+        window.ServersForTest();
+        check(list.SelectedIndex<0 && !launch.IsEnabled && !vr.IsEnabled,"An expired Internet listing leaves no stale Join action");
+        window.ServersForTest(online,local,Internet("Endurance",server.Track,full:true),Internet("Private race",server.Track,true));
+        list.SelectedIndex=0;
         var search = window.FindForTest<TextBox>("ServerSearch")!;
         search.Text="weekend";
         check(list.Items.Count==1 && list.SelectedIndex==0,"Search retains a matching server");

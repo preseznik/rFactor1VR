@@ -111,21 +111,26 @@ extern "C" IDirect3D9* WINAPI ProxyDirect3DCreate9(UINT sdkVersion) {
     std::call_once(once, OnGameCodeReady);
     IDirect3D9* d3d = nullptr;
     if(config.on12) {
-        // D3D9On12 (Gate 2). With RF1VR_VR it runs on the D3D12 device and queue of the VR module
-        // (Gate 3), so the game's surfaces can be unwrapped as D3D12 resources on that device.
-        D3D9ON12_ARGS args{};
-        args.Enable9On12 = TRUE;
+        D3D9ON12_ARGS args[2]{};
+        args[0].Enable9On12 = args[1].Enable9On12 = TRUE;
         IUnknown* device12 = nullptr;
         IUnknown* queue12 = nullptr;
-        if(config.vr && vr::Prepare(&device12, &queue12)) {
-            args.pD3D12Device = device12;
-            args.ppD3D12Queues[0] = queue12;
-            args.NumQueues = 1;
-        }
         const auto create = reinterpret_cast<PFN_Direct3DCreate9On12>(GetProcAddress(RealModule(), "Direct3DCreate9On12"));
-        if(create) d3d = create(sdkVersion, &args, 1);
-        Log("Direct3DCreate9On12(sdk %u, %s device) -> %p", sdkVersion, device12 ? "VR" : "own", static_cast<void*>(d3d));
-        if(device12) device12->Release(); // D3D9On12 and the VR module keep their own references
+        if(config.vr ? vr::Prepare(&device12, &queue12) : create && PrepareDesktop(RealModule(), &device12, &queue12)) {
+            args[0].pD3D12Device = device12;
+            args[0].ppD3D12Queues[0] = queue12;
+            args[0].NumQueues = 1;
+        }
+        // Keep the normal D3D9On12 override for other desktop adapters.
+        const bool desktop = device12 && !config.vr;
+        if(create) d3d = create(sdkVersion, args, desktop ? 2 : 1);
+        const char* mode = !device12 ? "own" : config.vr ? "VR" : "desktop";
+        if(!d3d && desktop) {
+            mode = "own";
+            d3d = create(sdkVersion, &args[1], 1);
+        }
+        Log("Direct3DCreate9On12(sdk %u, %s device) -> %p", sdkVersion, mode, static_cast<void*>(d3d));
+        if(device12) device12->Release();
         if(queue12) queue12->Release();
         if(!d3d) Log("D3D9On12 unavailable; falling back to the normal D3D9 runtime");
     }

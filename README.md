@@ -481,6 +481,9 @@ chosen filter. Check `neural-helper.log` and `proxy.log` in that session's logs.
 
 Open **Drive → Multiplayer** in Modern or the **Multiplayer** tab in Classic.
 **Join** opens first. Choose **Both**, **Internet** or **LAN**, then **Refresh**.
+While you browse, the list checks LAN servers every two seconds and Internet
+servers about every ten seconds. It checks again when a lobby starts or stops
+and after a failed Internet join. A waiting lobby has no active **Join** button.
 Both engines appear by default. Original rFactor and Open-rFactor run separate
 races. Select a server to switch engines automatically and see its event details,
 available cars and a track outline when the layout data is available locally.
@@ -513,18 +516,31 @@ same player name for every round of a co-op championship.
    without closing the lobby. Other drivers use **Join → Refresh**, select the
    event, enter the server password if needed and
    click **Join lobby**. The five red lights mean the host is still preparing the race.
-   The lobby shows connected players and the last 24 messages. Click **Ready** once
-   you have the content. The ready count includes the host. Selecting a listing alone
-   does not send your name or enter chat.
+   The lobby shows connected players and the last 24 messages. Selecting a listing
+   alone does not send your name or enter chat. Check **Your car** and install any
+   missing content. Choose **Ready** to join automatically on desktop or tick
+   **Auto-join in VR** first. **Cancel ready** lets you sit out. The ready count
+   includes the host. Ready does not reserve a place.
    While waiting, the host can use **Change car and track…** in the lobby to change
    the series, car or layout. **Update lobby and Quick drive** confirms the change
    for both pages. **Cancel** leaves both alone. The lobby stays open, chat continues
    and drivers mark themselves ready again for the new event. Co-op follows its calendar.
-4. The host clicks **Host** or **Host in VR**. Once the server opens,
-   the lights turn green and **Join** and **Join in VR** become available. Check
-   **Your car** before joining. **Ready** alone does not start the server.
+4. The host clicks **Host** or **Host in VR**. Chat announces event changes,
+   the start and a five-second countdown once the launcher detects the game server.
+   When the lights turn green, ready drivers join once the server is available.
+   Everyone else can use **Join** or **Join in VR**. Automatic joining requires
+   the updated launcher on both PCs.
    On original rFactor, guests can join even while the host is still choosing a car.
+   If you chose **Ready** and the selected car matches **Your car**, the game
+   confirms **Load Circuit** for you. At the track monitor, click **Race** when
+   you're ready to drive.
    Direct IP and older listings without class details use the native car picker.
+5. Keep the launcher open. You can still chat while the game runs. If the game
+   fails or the host exits it, the lobby returns to waiting with the same drivers,
+   password and shared files. The host can try again without rebuilding the ZIP.
+   Choose **Ready** again if you already joined. **Close lobby** or leaving
+   Multiplayer ends the lobby. A completed co-op round closes its lobby when the
+   calendar advances.
 
 Quick drive and **Choose car and track…** automatically select a car’s own series
 when there’s a clear match for the car and current layout. For example, picking
@@ -557,8 +573,9 @@ The host's Quick drive car sets the default class. Click **View allowed cars** t
 which vehicles the installed series assigns to that class. Turn on **Mixed classes**
 to add more. Co-op uses the round's car class. For a restricted listing the launcher
 selects your Quick drive car if eligible, otherwise the first available car in the
-allowed classes. You can change it within that list. Original rFactor may still ask
-you to confirm **Load Circuit**. For vehicles such as the Kodi, the launcher applies
+allowed classes. You can change it within that list. Confirm **Load Circuit**
+yourself on manual joins, if the car differs, or if a custom menu lacks the
+standard button. For vehicles such as the Kodi, the launcher applies
 the mod's matching upgrade package for the session and restores the offline career
 afterwards. Changing upgrades manually can take the vehicle out of class.
 On a launcher-hosted Open-rFactor
@@ -640,9 +657,9 @@ a race or requesting an offered download resolves the host address. When the hos
 share a public IP, the launcher tries to match that server on the LAN first.
 Leave listing off if you only want to share your address with invited friends.
 
-The launcher renews the listing once a minute and reports changes in the
-driver count at most once every ten seconds.
-It requests removal on exit. A listing stops appearing after three minutes
+The launcher renews the listing once a minute, reports driver counts at most
+once every ten seconds and updates the listing promptly when the game starts
+or stops. It requests removal when you close the lobby. A listing expires after three minutes
 without an update. Keep the launcher open while hosting.
 
 The directory does not relay traffic or configure routers. Hosts need reachable
@@ -655,7 +672,7 @@ content. Click a column heading to sort.
 
 For Internet lobby chat or event downloads, also forward TCP 34398 (game port plus one).
 Chat goes directly to the host over TLS. The host checks the server password for locked
-lobbies. The launcher keeps chat in memory and closes it when the game server opens.
+lobbies. The launcher keeps chat in memory for the lifetime of the lobby.
 The host automatically checks the local query port. An Internet lobby participant
 on another network also queries that same host when the lights turn green and reports
 whether the query got a reply. This is a driver report. It cannot guarantee that the
@@ -911,7 +928,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.34` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.35` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

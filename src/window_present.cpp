@@ -6,6 +6,7 @@
 namespace rf1vr {
 namespace {
 using Microsoft::WRL::ComPtr;
+ComPtr<ID3D12CommandQueue> desktopQueue;
 
 // On some desktop drivers windowed D3D9On12 Present succeeds but the window
 // stays white. Send the completed frame to a flip-model swap chain on the
@@ -40,8 +41,7 @@ struct WindowPresent {
         Check(device->CreateTexture(d.Width,d.Height,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,
                                     D3DPOOL_DEFAULT,&image,nullptr),"resolve texture");
         Check(image->GetSurfaceLevel(0,&surface),"resolve surface");
-        D3D12_COMMAND_QUEUE_DESC q{};
-        Check(gpu->CreateCommandQueue(&q,IID_PPV_ARGS(&queue)),"queue");
+        Check(RenderQueue(gpu.Get(), &queue),"queue");
         Check(gpu->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)),"fence");
 
         ComPtr<IDXGIFactory2> factory;
@@ -103,6 +103,39 @@ struct WindowPresent {
 WindowPresent output;
 } // namespace
 
+// Order the game's MSAA resolves, depth pass and window copy on one graphics
+// queue. Separate queues can reuse the same surface while a resolve is in flight.
+bool PrepareDesktop(HMODULE d3d9, IUnknown** device, IUnknown** queue) noexcept {
+    const auto& cfg = GetConfig();
+    if(!cfg.videoWidth || !GetHost().supported || cfg.showroomPreview) return false;
+    // The launcher stores a D3D9 display index. Several displays can map to
+    // one DXGI adapter, so match the actual adapter ID before creating a queue.
+    using Create9Ex = HRESULT(WINAPI*)(UINT, IDirect3D9Ex**);
+    auto create = reinterpret_cast<Create9Ex>(GetProcAddress(d3d9,"Direct3DCreate9Ex"));
+    ComPtr<IDirect3D9Ex> api;
+    LUID luid{};
+    ComPtr<IDXGIFactory4> factory;
+    ComPtr<IDXGIAdapter1> adapter;
+    ComPtr<ID3D12Device> gpu;
+    D3D12_COMMAND_QUEUE_DESC desc{};
+    if(!create || FAILED(create(D3D_SDK_VERSION,&api)) || FAILED(api->GetAdapterLUID(cfg.videoAdapter,&luid)) ||
+       FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
+       FAILED(factory->EnumAdapterByLuid(luid,IID_PPV_ARGS(&adapter))) ||
+       FAILED(D3D12CreateDevice(adapter.Get(),D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&gpu))) ||
+       FAILED(gpu->CreateCommandQueue(&desc,IID_PPV_ARGS(&desktopQueue)))) return false;
+    *device = gpu.Detach();
+    desktopQueue.CopyTo(queue);
+    return true;
+}
+
+HRESULT RenderQueue(ID3D12Device* device, ID3D12CommandQueue** queue) noexcept {
+    ComPtr<ID3D12Device> owner;
+    if(desktopQueue && SUCCEEDED(desktopQueue->GetDevice(IID_PPV_ARGS(&owner))) && owner.Get() == device)
+        return desktopQueue.CopyTo(queue);
+    D3D12_COMMAND_QUEUE_DESC desc{};
+    return device->CreateCommandQueue(&desc,IID_PPV_ARGS(queue));
+}
+
 void ResetWindowPresent() noexcept {
     if(output.fence && output.serial && output.fence->GetCompletedValue()<output.serial)
         output.fence->SetEventOnCompletion(output.serial,nullptr);
@@ -115,6 +148,9 @@ bool PresentWindow(IDirect3DDevice9* device) noexcept {
         output.Draw(device);
         return true;
     } catch(const WindowPresent::Error& e) {
+        ComPtr<ID3D12Device> gpu;
+        if(e.hr==DXGI_ERROR_DEVICE_REMOVED && output.queue && SUCCEEDED(output.queue->GetDevice(IID_PPV_ARGS(&gpu))))
+            Log("video: D3D12 device removed, reason %08lx",gpu->GetDeviceRemovedReason());
         Log("video: DXGI window %s failed (%08lx), reverting to Direct3D 9",e.step,e.hr);
         ResetWindowPresent();
         output.failed=true;

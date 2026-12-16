@@ -65,6 +65,10 @@ internal static class LaunchPlan
         if (lobby != null)
         {
             environment["RF1VR_RACE_SKY"] = "1";
+            // Only a Ready guest may confirm the exact car staged in the player file.
+            if (lobby is { Host:false, AutoLoadCircuit:true, Assigned:not null } &&
+                plan.Selection.TryGetValue("Vehicle File",out var readyCar))
+                environment["RF1VR_READY_VEHICLE"] = readyCar;
             video = vr ? video with { VrDepth = lobby.RaceSky(video.VrDepth ?? new()) }
                        : video with { DesktopDepth = lobby.RaceSky(video.DesktopDepth ?? new()) };
         }

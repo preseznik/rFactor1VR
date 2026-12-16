@@ -118,8 +118,42 @@ internal sealed partial class MultiplayerPage
     {
         var completed = playing;
         playing = null;
-        EndLobby();
+        SetSession(false);
+        if (lan?.Host is { } host && board != null)
+        {
+            // The game and its dedicated server belong to one attempt. The room,
+            // password, TLS listener and prepared ZIP belong to the lobby.
+            missedQueries = 0;
+            ShowChat(board.Server(false,null,Environment.TickCount64,ended:true));
+            var waiting = host with { Started=false, Connected=null, Offer=null };
+            lan.Host = waiting;
+            if (publicRoom != null)
+            {
+                publicRoom = waiting;
+                PublishLobby(waiting,lan.Ready+1);
+            }
+            Signal(false);
+            chatInfo.Text = "Lobby open. Choose Host to try again or Close lobby to stop sharing.";
+            ActionChanged?.Invoke(MultiplayerAction);
+            if (completed != null) LobbyAction(() => {
+                var previous = (seasons.SelectedItem as Championship)?.NextRound;
+                var result = completed.Finish();
+                LoadSeasons();
+                // A scored round's ZIP and layout cannot be reused for the next round.
+                if ((seasons.SelectedItem as Championship)?.NextRound != previous) EndLobby();
+                roomInfo.Text = result;
+            });
+            return;
+        }
+
+        if (chatting == null)
+        {
+            playerName.IsEnabled = publish.IsEnabled = true;
+            SelectRoom(null);
+            roomAddress.Clear();
+        }
+        else Signal(live);
         roomInfo.Text = "Session ended.";
-        if (completed != null) LobbyAction(() => { roomInfo.Text = completed.Finish(); LoadSeasons(); });
+        if (searched) RefreshBrowser();
     }
 }

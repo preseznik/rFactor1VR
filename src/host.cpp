@@ -261,6 +261,7 @@ Config LoadConfig() {
     EnvText(L"RF1VR_SEAT_FOR", c.seatFor);
     EnvText(L"RF1VR_HUD_FOR", c.hudFor);
     c.autoDrive = EnvNumber(L"RF1VR_AUTO_DRIVE", 0);
+    EnvText(L"RF1VR_READY_VEHICLE", c.readyVehicle);
     c.pointerCovered = EnvFlag(L"RF1VR_POINTER_COVERED");
     c.skipIntro = EnvFlag(L"RF1VR_SKIP_INTRO");
     c.startMode = EnvNumber(L"RF1VR_START", 0);

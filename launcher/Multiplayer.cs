@@ -10,7 +10,8 @@ namespace RFactor1VR;
 // The password travels separately in the child process environment. Never serialize it in the request or favourites.
 internal sealed record Multiplayer(string Address, int Port, string Room, int Players, int Practice, int Qualify,
     int Weather, int Scale, RaceSettings Rules, bool JoinWithCar = false, bool TrackDay = false, CoopRound? Round = null,
-    string PlayerName = "Player", string? CarFilter = null, NetworkCar? Assigned = null, bool Diagnostics = false)
+    string PlayerName = "Player", string? CarFilter = null, NetworkCar? Assigned = null, bool Diagnostics = false,
+    bool AutoLoadCircuit = false)
 {
     internal const int NameLimit = 16;
     internal const string NameHint = "Use 1–16 letters (A–Z, a–z) or digits (0–9).";

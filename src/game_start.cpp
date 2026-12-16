@@ -63,6 +63,34 @@ constexpr Game kGame[build::Count] = {
 const Game* game{};
 const build::Globals* globals{};
 
+// APP_BUTTON_TEAMDRIVER on CLIENT TEAM SELECT. The button's update (slot 44)
+// checks eligibility. Its own click (slot 39) requests the multiplayer grid
+// only for a connected client (role 3). The host uses a different branch.
+struct ClientMenu {
+    build::Site update, click, role, disabled, selection;
+    uintptr_t network, vehicle;
+};
+constexpr ClientMenu kClientMenu[build::Count] = {
+    {
+        {0x4EA1C0, "83 3D 80 68 87 00 05 56 8B F1 0F 85 82 00 00 00 B9 20 6F B0 00 E8 E6 22 05 00"},
+        {0x4EA260, "64 A1 00 00 00 00 6A FF 68 56 8D 69 00 50"},
+        {0x53C4C0, "56 8B F1 8B 46 04 83 B8 E0 62 01 00 05"},
+        {0x5127AF, "88 5F 70 85 F6"}, {0x4EA205, "A1 F4 34 87 00 85 C0"},
+        0xB06F20, 0x8734F4,
+    },
+    {
+        {0x4C25D0, "83 3D A8 43 71 00 05 56 8B F1 0F 85 98 00 00 00 B9 D8 83 A7 00 E8 F6 1F 04 00"},
+        {0x4C2680, "A1 A8 43 71 00 83 EC 74 83 C0 FF 83 F8 04 56 8B"},
+        {0x5045E0, "56 8B F1 8B 46 04 83 B8 E0 62 01 00 05"},
+        {0x4E096E, "88 59 70 74 17"}, {0x4C262B, "A1 1C 10 71 00 85 C0"},
+        0xA783D8, 0x71101C,
+    },
+};
+const ClientMenu* client{};
+using MenuFn = int(__fastcall*)(void*, void*);
+MenuFn realTeamUpdate{};
+ULONGLONG joinDeadline{}, selectSince{};
+
 using IdleTickFn = void(__fastcall*)(void*, void*);
 using PageNameFn = const char*(__fastcall*)(void*, void*);
 using RaceStartFn = int(__fastcall*)(void*, void*);
@@ -73,11 +101,45 @@ volatile Stage stage = Stage::Off;
 ULONGLONG menuSince = 0, startedAt = 0, readySince = 0, postedAt = 0;
 int posts = 0;
 
-bool OnMainMenu() {
+bool OnPage(const char* expected) {
     void* manager = *reinterpret_cast<void* const*>(game->pages);
     if(!manager || *reinterpret_cast<const int*>(globals->gameState) != 2) return false;
     const char* name = reinterpret_cast<PageNameFn>(game->pageName.at)(manager, nullptr);
-    return name && _stricmp(name, "MAIN MENU") == 0;
+    return name && _stricmp(name, expected) == 0;
+}
+
+int __fastcall HookTeamUpdate(void* self, void* edx) {
+    const int result = realTeamUpdate(self, edx);
+    if(!joinDeadline) return result;
+    const auto now = GetTickCount64();
+    if(now >= joinDeadline) {
+        joinDeadline = 0;
+        Log("Ready join: timed out waiting for Load Circuit");
+        return result;
+    }
+    // Let the game finish populating the picker. Never confirm a disabled
+    // button, another page, or a request that is already transitioning.
+    const auto button = static_cast<const BYTE*>(self);
+    if(*reinterpret_cast<const int*>(game->gameModeSetting) != 5 || !OnPage("CLIENT TEAM SELECT") ||
+       button[0x70] || !button[0x71] || *reinterpret_cast<const BYTE*>(game->dropRequests) ||
+       *reinterpret_cast<const int*>(game->request) != 5) {
+        selectSince = 0;
+        return result;
+    }
+    if(!selectSince) selectSince = now;
+    if(now - selectSince < 750) return result;
+    joinDeadline = 0; // Consume before calling the game, including on re-entry or a rejected join.
+    const char* car = *reinterpret_cast<const char* const*>(client->vehicle);
+    wchar_t selected[MAX_PATH]{};
+    if(!car || !MultiByteToWideChar(CP_ACP, 0, car, -1, selected, MAX_PATH) ||
+       _wcsicmp(selected, GetConfig().readyVehicle) ||
+       reinterpret_cast<MenuFn>(client->role.at)(reinterpret_cast<void*>(client->network), nullptr) != 3) {
+        Log("Ready join: client or vehicle changed, leaving Load Circuit to the player");
+        return result;
+    }
+    Log("Ready join: confirming Load Circuit for the selected vehicle");
+    reinterpret_cast<MenuFn>(client->click.at)(self, nullptr);
+    return result;
 }
 
 // The menu tick: once the main menu has been up for two seconds, start from here as the
@@ -85,7 +147,7 @@ bool OnMainMenu() {
 void __fastcall HookIdleTick(void* self, void* edx) {
     realIdleTick(self, edx);
     if(stage != Stage::MainMenu) return;
-    if(!OnMainMenu()) { menuSince = 0; return; }
+    if(!OnPage("MAIN MENU")) { menuSince = 0; return; }
     const ULONGLONG now = GetTickCount64();
     if(!menuSince) { menuSince = now; Log("start on track: main menu up"); LogFlush(); return; }
     if(now - menuSince < 2000) return;
@@ -107,7 +169,18 @@ void InstallGameStart() noexcept {
     const Config& config = GetConfig();
     game = ForBuild(kGame);
     globals = ForBuild(build::kGlobals);
-    if(!game || (!config.skipIntro && !config.startMode)) return;
+    if(!game) return;
+    if(config.readyVehicle[0] && !config.startMode && !config.showroomPreview) {
+        client = ForBuild(kClientMenu);
+        const build::Site sites[] = {game->pageName, client->update, client->click, client->role, client->disabled, client->selection};
+        if(globals->gameState && build::MatchesAll("Ready join", sites)) {
+            const auto target = reinterpret_cast<void*>(client->update.at);
+            auto status = MH_CreateHook(target, reinterpret_cast<void*>(&HookTeamUpdate), reinterpret_cast<void**>(&realTeamUpdate));
+            if(status == MH_OK) status = MH_EnableHook(target);
+            if(status == MH_OK) joinDeadline = GetTickCount64() + 120000;
+            Log("Ready join: Load Circuit %s", status == MH_OK ? "armed" : MH_StatusToString(status));
+        }
+    }
     if(config.skipIntro) {
         const build::Site movie[] = {game->movieTest, game->movieClear};
         if(build::MatchesAll("skip intro", movie)) {
@@ -185,7 +258,7 @@ bool ShowroomPreviewReady() noexcept {
     static ULONGLONG since = 0;
     static bool requested = false;
     if(!supported || requested) return false;
-    if(!OnMainMenu()) { since = 0; return false; }
+    if(!OnPage("MAIN MENU")) { since = 0; return false; }
     const auto now = GetTickCount64();
     if(!since) since = now;
     if(now - since < 1500) return false;

@@ -15,6 +15,7 @@
 #include <d3d9on12.h>
 #include <intrin.h>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdarg>
 #include <iterator>
@@ -30,7 +31,7 @@ extern const unsigned rf1vr_slot_d3d9_CreateDevice, rf1vr_slot_dev_Reset, rf1vr_
     rf1vr_slot_dev_SetVertexShader, rf1vr_slot_dev_SetVertexShaderConstantF, rf1vr_slot_dev_SetPixelShader,
     rf1vr_slot_dev_DrawPrimitive, rf1vr_slot_dev_DrawIndexedPrimitive, rf1vr_slot_dev_DrawPrimitiveUP,
     rf1vr_slot_dev_DrawIndexedPrimitiveUP, rf1vr_slot_dev_SetClipPlane, rf1vr_slot_dev_SetTexture,
-    rf1vr_slot_dev_BeginStateBlock, rf1vr_slot_dev_EndStateBlock;
+    rf1vr_slot_dev_SetSamplerState, rf1vr_slot_dev_BeginStateBlock, rf1vr_slot_dev_EndStateBlock;
 }
 
 // D3D9 observer. It records device creation, frame timing and, for the frames named by
@@ -267,6 +268,7 @@ using DrawUPFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMITIVETYPE
 using DrawIndexedUPFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT);
 using SetClipPlaneFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, const float*);
 using SetTextureFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*);
+using SetSamplerStateFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, D3DSAMPLERSTATETYPE, DWORD);
 
 CreateDeviceFn realCreateDevice{};
 ResetFn realReset{};
@@ -301,6 +303,7 @@ DrawUPFn realDrawUP{};
 DrawIndexedUPFn realDrawIndexedUP{};
 SetClipPlaneFn realSetClipPlane{};
 SetTextureFn realSetTexture{};
+SetSamplerStateFn realSetSamplerState{};
 bool on12Requested = false;
 
 #define STACK static_cast<void* const*>(_AddressOfReturnAddress())
@@ -550,6 +553,22 @@ HRESULT STDMETHODCALLTYPE HookSetTexture(IDirect3DDevice9* device, DWORD stage, 
     return realSetTexture(device, stage, texture);
 }
 
+// Some car materials (Clio Cup 2024) request a mip bias of 100. D3D9 accepts
+// the float packed into a DWORD, but D3D9On12 forwards it to CreateSampler
+// where an out-of-range value removes the entire D3D12 device.
+HRESULT STDMETHODCALLTYPE HookSetSamplerState(IDirect3DDevice9* device, DWORD sampler, D3DSAMPLERSTATETYPE type, DWORD value) {
+    if(type == D3DSAMP_MIPMAPLODBIAS) {
+        const float bias = std::bit_cast<float>(value);
+        const float safe = std::isnan(bias) ? 0.f : std::clamp(bias, D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
+        if(safe != bias) {
+            static std::once_flag once;
+            std::call_once(once, [=] { Log("D3D9On12: clamped sampler %lu mip LOD bias %g to %g", sampler, bias, safe); });
+            value = std::bit_cast<DWORD>(safe);
+        }
+    }
+    return realSetSamplerState(device, sampler, type, value);
+}
+
 HRESULT STDMETHODCALLTYPE HookDraw(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
     ++frame.draws; frame.primitives += count; ++pendingDraws; pendingPrimitives += count;
     const DrawTimer timer;
@@ -618,6 +637,9 @@ void HookDevice(IDirect3DDevice9* device) {
     };
     unsigned hooked = 0;
     for(const Entry& e : entries) hooked += Hook(Slot<void*>(device, e.slot), e.detour, e.original, e.name);
+    if(GetCounters().on12Active)
+        Hook(Slot<void*>(device, rf1vr_slot_dev_SetSamplerState), reinterpret_cast<void*>(&HookSetSamplerState),
+             reinterpret_cast<void**>(&realSetSamplerState), "SetSamplerState");
     bool lightingReady = false;
     if(lighting::Requested()) {
         const bool begin = Hook(Slot<void*>(device, rf1vr_slot_dev_BeginStateBlock), reinterpret_cast<void*>(&HookBeginStateBlock),

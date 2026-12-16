@@ -10,13 +10,14 @@ namespace RFactor1VR;
 // A loading or unsupported server must not look like an empty race.
 internal static class RoomOccupancy
 {
+    internal static bool Supported(LanRoom room) => !room.Vulkan || room.Engine.StartsWith("Vulkan/24/",StringComparison.Ordinal);
+
     internal static async Task<int?> Read(LanRoom room, IPAddress? host = null, CancellationToken cancel = default)
     {
-        if (!room.Valid || !room.Started) return null;
+        if (!room.Valid || !room.Started || !Supported(room)) return null;
         byte[] query;
         if (room.Vulkan)
         {
-            if (!room.Engine.StartsWith("Vulkan/24/", StringComparison.Ordinal)) return null;
             query = OpenQuery();
         }
         else query = "rF_S\0"u8.ToArray();

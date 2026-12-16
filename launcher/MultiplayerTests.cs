@@ -213,13 +213,13 @@ internal static class MultiplayerTests
         try { await Send(poll,"bad"); check(false,"Wrong lobby password"); }
         catch (IOException) { check(board.Ready==0,"Wrong lobby password reveals no roster or chat"); }
         var first = await Send(poll);
-        check(first is { Started:false,Players.Length:2,Messages.Length:1 } && board.Ready==1 &&
+        check(first is { Started:false,Ready:2,Players.Length:2,Messages.Length:1 } && board.Ready==1 &&
             (await Send(poll)).Messages.Length==1, "Pinned lobby join, ready roster, red light and duplicate suppression");
         var blocked = await Send(poll with {Name="Other",Member=Guid.NewGuid()});
         check(blocked.Error!=null && blocked.Players.Length==0 && blocked.Messages.Length==0,"Lobby capacity enforced");
         check((await Send(poll with {Text="line\nbreak"})).Error!=null && (await Send(poll with {Text=new string('x',161)})).Error!=null,
             "Reject multiline and oversized chat");
-        board.HostView(false,"Hello");
+        board.HostView("Hello");
         var zip = Path.Combine(data,"chat-pack.zip");
         File.WriteAllText(zip,"event");
         service.Attach(zip,"Pass");
@@ -238,6 +238,7 @@ internal static class MultiplayerTests
         var update = await Send(poll);
         check(update is { Setup: { Revision:1,Car:"CAR2",Track:"LAYOUT2" }, Players.Length:2 } &&
             board.Ready==0 && update.Messages.Contains(view.Messages[0]) && update.Setup.Offer==next.Offer &&
+            update.Messages.Any(m=>m.Contains("LAYOUT2")) && update.Messages.Any(m=>m.Contains("CAR2")) &&
             !File.Exists(zip),"Event change keeps chat, ignores stale readiness and retires the old ZIP");
         var received = Path.Combine(data,"received-event.zip");
         try { await EventTransfer.Receive(old,IPAddress.Loopback,service.Port,"Pass",received+".old",CancellationToken.None); check(false,"Stale event ZIP rejected"); }
@@ -258,18 +259,44 @@ internal static class MultiplayerTests
         board.SetEvent(new(0,"SERIES","CAR2","LAYOUT2","|RC3",null));
         check((await Send(poll)).Setup is {Revision:2,Offer:null} && !File.Exists(second) && board.Ready==0,
             "Sharing can be withdrawn without closing the waiting lobby");
-        board.HostView(true);
-        var green = await Send(poll with {Text="too late",Message=Guid.NewGuid(),QueryReply=true});
-        check(green.Started && green.Messages.Length==4 && board.Remote==null,"Green light closes chat and loopback cannot confirm Internet access");
+        File.WriteAllText(zip,"retained pack");
+        service.Attach(zip,"Pass");
+        board.SetEvent(new(0,"SERIES","CAR2","LAYOUT2","|RC3",service.Offer));
+        var now = Environment.TickCount64;
+        board.Launching();
+        check(board.Server(false,null,now) is { Started:false, Countdown:null } &&
+            board.Server(true,1,now) is { Started:false, Countdown:5 } &&
+            board.Server(true,1,now+4000) is { Started:false, Countdown:1 } &&
+            board.Server(false,null,now+5000) is { Started:false, Countdown:null } &&
+            board.Server(true,1,now+6000).Countdown==5, "Losing the server cancels the countdown. A retry gets the full countdown");
+        board.Server(true,1,now+6900);
+        board.Server(true,1,now+8050);
+        var opened = board.Server(true,1,now+11000);
+        check(opened.Messages.TakeLast(6).SequenceEqual(new[] {5,4,3,2,1}
+            .Select(i => $"•   Ready drivers join in {i}…").Append("•   Server open. Ready drivers are joining.")),
+            "Early and delayed server replies preserve every countdown step exactly once");
+        await Task.Delay(1050); // Keep the normal chat rate limit between distinct messages.
+        poll = poll with {Text="Still here",Message=Guid.NewGuid()};
+        var green = await Send(poll with {QueryReply=true});
+        check(green is { Started:true, Countdown:0, Connected:1 } && green.Messages.Last().Contains("Still here") &&
+            board.HostView("Welcome").Started && (await Send(poll)).Messages.Last().Contains("Welcome") && board.Remote==null,
+            "Both sides can chat after green without changing the lights or claiming Internet reachability");
+        board.Server(false,null,now,ended:true);
+        var retry = await Send(poll);
+        check(!retry.Started && retry.Players.Length==2 && retry.Messages.Any(m=>m.Contains("Still here")) &&
+            retry.Messages.Last().Contains("stopped"),"Stopping the game keeps membership and chat open on the same TLS listener");
+        await EventTransfer.Receive(retry.Setup!.Offer!,IPAddress.Loopback,service.Port,"Pass",received+".retry",CancellationToken.None);
+        check(retry.Setup.Offer==green.Setup?.Offer && File.ReadAllText(received+".retry")=="retained pack",
+            "Guests can download the same password-protected event pack after a game stops");
         await Send(poll with {Leave=true});
         check(board.Ready==0,"Leave drops connected player");
         var remote = IPAddress.Parse("192.0.2.1");
-        var now = Environment.TickCount64;
-        board.HostView(false);
         board.Apply(poll,remote,now);
-        board.HostView(true);
+        board.Server(true,1,now);
+        board.Server(true,1,now+5000);
         board.Apply(poll with {QueryReply=true},remote,now);
-        check(board.Remote==true && board.Apply(poll,remote,now+13000).Error!=null,"Outside member reports a query and abandoned membership expires");
+        check(board.Remote==true && board.Apply(poll with {Member=Guid.NewGuid()},remote,now+13000).Error==null,
+            "Outside member reports a query and abandoned membership expires while the game is open");
     }
 
     private static async Task Transfer(string data, Action<bool,string> check)
@@ -639,6 +666,18 @@ internal static class MultiplayerTests
             try { await InternetRooms.Resolve(room.Id,CancellationToken.None,client); check(false,"Rejected "+ip); }
             catch (HttpRequestException) { check(true,"Rejected "+ip); }
         }
+        posted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = room with { Started=false, Ready=1, Connected=null, Offer=null, LobbyCertificate=new string('A',64) };
+        directory.Publish(waiting,_=>{});
+        await posted.Task.WaitAsync(TimeSpan.FromSeconds(4));
+        check(calls[^1].Method==HttpMethod.Put && calls[^1].Key==calls[0].Key &&
+            JsonSerializer.Deserialize<LanRoom>(calls[^1].Data!) == waiting,
+            "A stopped game downgrades its Internet listing immediately under the original room key");
+        posted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        directory.Publish(room,_=>{});
+        await posted.Task.WaitAsync(TimeSpan.FromSeconds(4));
+        check(calls[^1].Key==calls[0].Key && JsonSerializer.Deserialize<LanRoom>(calls[^1].Data!)==room,
+            "A retry can reopen the same Internet listing");
         await directory.Close();
         check(calls[^1].Method == HttpMethod.Delete && calls[^1].Key == calls[0].Key, "Withdrawal keeps ownership across token renewal");
     }

@@ -1,4 +1,5 @@
 #include "depth_effects.h"
+#include "video_mode.h"
 #include "cloud_atlas.h"
 #include "scene_hdr.h"
 #include "depth_scene.h"
@@ -148,12 +149,11 @@ struct Pipeline {
     void Open(IDirect3DDevice9* device) {
         Check(device->QueryInterface(IID_PPV_ARGS(&interop)),"D3D9On12 interop");
         Check(interop->GetD3D12Device(IID_PPV_ARGS(&dev)),"D3D12 device");
-        D3D12_COMMAND_QUEUE_DESC desc{};
-        Check(dev->CreateCommandQueue(&desc,IID_PPV_ARGS(&queue)),"queue");
+        Check(RenderQueue(dev.Get(), &queue),"queue");
         Check(dev->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)),"fence");
         for(auto& allocator : allocators)
-            Check(dev->CreateCommandAllocator(desc.Type,IID_PPV_ARGS(&allocator)),"allocator");
-        Check(dev->CreateCommandList(0,desc.Type,allocators[0].Get(),nullptr,IID_PPV_ARGS(&cmd)),"command list");
+            Check(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&allocator)),"allocator");
+        Check(dev->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocators[0].Get(),nullptr,IID_PPV_ARGS(&cmd)),"command list");
         Check(cmd->Close(),"initial close");
 
         D3D12_DESCRIPTOR_RANGE range[] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,6,0,0,0},
