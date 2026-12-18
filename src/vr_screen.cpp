@@ -1107,6 +1107,10 @@ bool Prepare(IUnknown** d3d12Device, IUnknown** d3d12Queue) noexcept {
     return true;
 }
 
+ID3D12CommandQueue* MirrorQueue(ID3D12Device* device) noexcept {
+    return s.prepared && s.d3d12.Get() == device ? s.queue.Get() : nullptr;
+}
+
 void OnPresent(IDirect3DDevice9* device) noexcept {
     if(!s.prepared || s.failed || s.exiting) return;
     PollEvents();

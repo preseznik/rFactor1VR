@@ -367,7 +367,7 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDirect3DDevice9* device, const RECT* a, c
         }
     LARGE_INTEGER before{}, after{};
     QueryPerformanceCounter(&before);
-    const bool presented = !a && !b && !w && !r && ManagedWindowedVideo() && !config.vr &&
+    const bool presented = !a && !b && !w && !r && ManagedWindowedVideo() && (!config.vr || config.mirror) &&
         !config.showroomPreview && GetCounters().on12Active && PresentWindow(device);
     const HRESULT hr = presented ? D3D_OK : realPresent(device, a, b, w, r);
     QueryPerformanceCounter(&after);

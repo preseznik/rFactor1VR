@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.36 (Experimental)
+
+- Fixed a white monitor window when mirroring VR in windowed mode. The monitor now shows the selected eye.
+- The launcher supplies the missing headlight texture for the Top Gear Suzuki Liana. This prevents the `MATH` and `LIANA_HFLARE` errors that left the grid full of TEMP cars. Existing installs work without reinstalling the mod.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.35 (Experimental)
 
 **Multiplayer**

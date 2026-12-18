@@ -7,7 +7,7 @@ namespace RFactor1VR;
 internal static class SafeFiles
 {
     // Writes to a sibling temporary file, flushes it to disk, then replaces the target in one rename.
-    public static void WriteAtomically(string path, ReadOnlySpan<byte> content)
+    public static void WriteAtomically(string path, ReadOnlySpan<byte> content, bool overwrite = true)
     {
         var folder = Path.GetDirectoryName(Path.GetFullPath(path)) ?? throw new IOException("No folder for " + path);
         Directory.CreateDirectory(folder);
@@ -19,7 +19,7 @@ internal static class SafeFiles
                 stream.Write(content);
                 stream.Flush(true);
             }
-            File.Move(temporary, path, true);
+            File.Move(temporary, path, overwrite);
         }
         finally
         {

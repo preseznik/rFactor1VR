@@ -22,7 +22,7 @@ internal sealed record ModArchiveLimits(int MaxEntries, long MaxTotalBytes)
 internal sealed record ModArchiveAnchor(string ArchiveFolder, string GameFolder, int FileCount);
 
 // Both paths are relative: StagedPath to the plan's staging folder, TargetPath to the game folder.
-internal sealed record ModArchiveFile(string StagedPath, string TargetPath, long Size);
+internal sealed record ModArchiveFile(string StagedPath, string TargetPath, long Size, bool OnlyIfMissing = false);
 
 internal sealed record ModArchiveIgnoredFile(string Path, string Reason);
 
@@ -145,7 +145,7 @@ internal static partial class ModArchiveInstaller
     // Unpacks the archive into a new folder under stagingRoot and works out what would be installed where.
     // Unsafe or unreadable archives throw (leaving nothing behind); archives that are merely not installable
     // return a plan whose Problem says why. Call DeleteStaging when the plan is no longer needed.
-    public static ModArchivePlan Inspect(string archivePath, string stagingRoot, ModArchiveLimits? limits = null)
+    public static ModArchivePlan Inspect(string archivePath, string stagingRoot, ModArchiveLimits? limits = null, string? gameFolder = null)
     {
         limits ??= ModArchiveLimits.Default;
         var archive = Path.GetFullPath(archivePath);
@@ -166,7 +166,9 @@ internal static partial class ModArchiveInstaller
             var state = new ExtractState(name, staging, limits);
             var format = Extract(archive, state);
             EnsureNoReparsePoints(staging, name);
-            return BuildPlan(archive, sha, format, state);
+            var plan = BuildPlan(archive, sha, format, state);
+            // Only regular mod installs specify a destination. Event packs must match their manifests exactly.
+            return gameFolder != null && plan.CanInstall ? LianaHeadlights.IncludeInMod(plan, gameFolder) : plan;
         }
         catch
         {
@@ -591,8 +593,10 @@ internal static partial class ModArchiveInstaller
     {
         var game = openData && OpenRFactor.ValidData(gameFolder) != null ? Path.GetFullPath(gameFolder) : CheckGameFolder(gameFolder);
         var result = new List<ModPreviewFile>(plan.Files.Count);
-        foreach (var (relative, staged, target, size) in ResolveTargets(plan, game))
+        foreach (var (relative, staged, target, file) in ResolveTargets(plan, game))
         {
+            if (file.OnlyIfMissing && File.Exists(target)) continue;
+            var size = new FileInfo(staged).Length;
             var change = !File.Exists(target) ? ModFileChange.New
                 : new FileInfo(target).Length != size ? ModFileChange.Replaced
                 : SafeFiles.Sha256(target) == SafeFiles.Sha256(staged) ? ModFileChange.Identical
@@ -637,7 +641,7 @@ internal static partial class ModArchiveInstaller
             var files = new List<ModReceiptFile>();
             var unchanged = new List<string>();
             var stagedFor = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (relative, staged, target, _) in targets)
+            foreach (var (relative, staged, target, file) in targets)
             {
                 var stagedHash = SafeFiles.Sha256(staged);
                 var size = new FileInfo(staged).Length;
@@ -647,6 +651,7 @@ internal static partial class ModArchiveInstaller
                     files.Add(new ModReceiptFile(relative, stagedHash, size, false, null, null));
                     continue;
                 }
+                if (file.OnlyIfMissing) continue;
                 var existingHash = SafeFiles.Sha256(target);
                 if (existingHash == stagedHash) { unchanged.Add(relative); continue; }
                 if (newFilesOnly) throw new IOException($"{relative} already exists and differs. No files installed.");
@@ -873,12 +878,12 @@ internal static partial class ModArchiveInstaller
     }
 
     // Re-validates a plan (a plain record anyone could build) and resolves its full paths.
-    private static List<(string Relative, string Staged, string Target, long Size)> ResolveTargets(ModArchivePlan plan, string game)
+    private static List<(string Relative, string Staged, string Target, ModArchiveFile File)> ResolveTargets(ModArchivePlan plan, string game)
     {
         var staging = Path.GetFullPath(plan.StagingFolder);
         if (!Directory.Exists(staging)) throw new ModArchiveException($"The unpacked files of {plan.ArchiveName} are gone; inspect the archive again.");
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var result = new List<(string, string, string, long)>(plan.Files.Count);
+        var result = new List<(string, string, string, ModArchiveFile)>(plan.Files.Count);
         foreach (var file in plan.Files)
         {
             var relative = CheckRelativePath(file.TargetPath, out var problem);
@@ -893,7 +898,7 @@ internal static partial class ModArchiveInstaller
             if (!SafeFiles.IsInside(target, game)) throw new ModArchiveException($"{relative} would land outside the rFactor folder, so it was refused.");
             if (SafeFiles.CrossesReparsePoint(target, game)) throw LinkInGame(relative);
             if (Directory.Exists(target)) throw new ModArchiveException($"The mod has a file {relative}, but the rFactor folder has a folder of that name.");
-            result.Add((relative, staged, target, new FileInfo(staged).Length));
+            result.Add((relative, staged, target, file));
         }
         return result;
     }

@@ -110,12 +110,13 @@ internal static class Program
         {
             if (Installations.Problem(game) is { } problem) { Console.Error.WriteLine(problem); return 1; }
             if (Installations.IsRunning(game)) { Console.Error.WriteLine("Close rFactor before installing mods."); return 1; }
-            plan = ModArchiveInstaller.Inspect(Path.GetFullPath(archive), Path.Combine(Installations.DataFolder(game), "staging"));
+            plan = ModArchiveInstaller.Inspect(Path.GetFullPath(archive), Path.Combine(Installations.DataFolder(game), "staging"), gameFolder: game);
             if (!plan.CanInstall) { Console.Error.WriteLine(plan.Problem ?? "Nothing in that archive can be installed."); return 1; }
             var preview = ModArchiveInstaller.Preview(plan, game);
             Console.WriteLine($"{plan.ArchiveName}: {plan.Files.Count} files, {ModArchiveInstaller.FormatBytes(plan.TotalBytes)}; new {preview.NewCount}, identical {preview.IdenticalCount}, replaced {preview.ReplacedCount}.");
             foreach (var anchor in plan.Anchors) Console.WriteLine($"  {(anchor.ArchiveFolder.Length == 0 ? "(archive root)" : anchor.ArchiveFolder)} -> {anchor.GameFolder} ({anchor.FileCount} files)");
             foreach (var nested in plan.NestedArchives) Console.WriteLine("  contains another archive, not unpacked: " + nested);
+            foreach (var note in plan.Notes) Console.WriteLine($"  {note}");
             var receipt = ModArchiveInstaller.Install(plan, game, Path.Combine(Installations.DataFolder(game), "mods"));
             Console.WriteLine($"Installed {receipt.Files.Count} file(s); receipt {receipt.Id}.");
             return 0;

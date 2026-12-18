@@ -1,4 +1,5 @@
 #include "video_mode.h"
+#include "vr_screen.h"
 #include <d3d9on12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
@@ -41,7 +42,8 @@ struct WindowPresent {
         Check(device->CreateTexture(d.Width,d.Height,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,
                                     D3DPOOL_DEFAULT,&image,nullptr),"resolve texture");
         Check(image->GetSurfaceLevel(0,&surface),"resolve surface");
-        Check(RenderQueue(gpu.Get(), &queue),"queue");
+        if(GetConfig().vr) queue = vr::MirrorQueue(gpu.Get());
+        if(!queue) Check(RenderQueue(gpu.Get(), &queue),"queue");
         Check(gpu->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)),"fence");
 
         ComPtr<IDXGIFactory2> factory;
@@ -65,17 +67,21 @@ struct WindowPresent {
         Check(gpu->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,buffers[0].commands.Get(),nullptr,
                                      IID_PPV_ARGS(&list)),"commands");
         Check(list->Close(),"initial close");
-        Log("video: desktop D3D9On12 window via DXGI %ux%u",d.Width,d.Height);
+        Log("video: %s D3D9On12 window via DXGI %ux%u",GetConfig().vr ? "VR mirror" : "desktop",d.Width,d.Height);
     }
 
     void Draw(IDirect3DDevice9* device) {
         ComPtr<IDirect3DSurface9> back;
         Check(device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back),"get frame");
         if(!swap) Start(device,back.Get());
-        Check(device->StretchRect(back.Get(),nullptr,surface.Get(),nullptr,D3DTEXF_NONE),"resolve");
+        const auto& config = GetConfig();
         auto& next=buffers[swap->GetCurrentBackBufferIndex()];
-        if(fence->GetCompletedValue()<next.done)
+        // OpenXR sets the pace. Skip a busy monitor frame instead of stalling the headset.
+        if(fence->GetCompletedValue()<next.done) {
+            if(config.vr) return;
             Check(fence->SetEventOnCompletion(next.done,nullptr),"reuse buffer");
+        }
+        Check(device->StretchRect(back.Get(),nullptr,surface.Get(),nullptr,D3DTEXF_NONE),"resolve");
         Check(next.commands->Reset(),"reset allocator");
         Check(list->Reset(next.commands.Get(),nullptr),"reset commands");
         ComPtr<ID3D12Resource> src;
@@ -97,7 +103,9 @@ struct WindowPresent {
         const HRESULT release=interop->ReturnUnderlyingResource(image.Get(),SUCCEEDED(hr)?1:0,&serial,signals);
         Check(hr,"copy");
         Check(release,"return frame");
-        Check(swap->Present(GetConfig().windowVsync ? 1 : 0,0),"present");
+        const HRESULT presented = config.vr ? swap->Present(0,DXGI_PRESENT_DO_NOT_WAIT)
+                                            : swap->Present(config.windowVsync ? 1 : 0,0);
+        if(!config.vr || presented != DXGI_ERROR_WAS_STILL_DRAWING) Check(presented,"present");
     }
 };
 WindowPresent output;

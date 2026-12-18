@@ -123,7 +123,7 @@ internal sealed partial class ModernWindow
         try
         {
             notice.Text = $"Unpacking {Path.GetFileName(archive)}…";
-            plan = await Task.Run(() => ModArchiveInstaller.Inspect(archive, staging));
+            plan = await Task.Run(() => ModArchiveInstaller.Inspect(archive, staging, gameFolder: game));
             if (!plan.CanInstall)
             {
                 notice.Text = plan.Problem ?? "Nothing in that archive can be installed.";

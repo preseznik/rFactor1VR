@@ -883,6 +883,10 @@ when rFactor closes and keeps changes you made in the game's Controls menu.
   Windows 11 and most Windows 10 PCs.
 - **Mods → Installed with rFactor 1 VR → Uninstall** removes exactly the files a mod added and puts
   back any file it replaced. Files changed since then are left alone.
+- For the **Top Gear Suzuki Liana**, the launcher adds a missing `MATH.dds` headlight texture
+  when you install the mod. Uninstalling the car removes that file too. If you already have the
+  car or copied it manually, the launcher supplies the texture for the session when you drive
+  the Liana. It keeps any existing texture.
 - Cars and tracks that no mod lists (loose content) can be driven with **None: any car on any
   track** in the Drive tab's Mod list. In a race you race cars of your car's class on the track you
   pick; the mod file rFactor 1 VR adds for this is removed again after the session.
@@ -928,7 +932,7 @@ rFactor 1 VR needs your own copy of rFactor. No game files, saves or mods are in
 launcher's 64-bit controller reader (`driving_input.dll`, DirectInput), the desktop neural helper
 and caller shim, and the launcher (.NET 10). `tools/bootstrap.ps1` fetches the pinned MinHook and OpenXR SDK sources.
 The Windows SDK's `fxc.exe` compiles the filter shaders into the renderer during the build.
-`tools/package.ps1 -Version 0.1.35` builds the launcher and both engines from committed source.
+`tools/package.ps1 -Version 0.1.36` builds the launcher and both engines from committed source.
 It writes the installer (Inno Setup 7), portable ZIP, corresponding Open-rFactor source ZIP and
 `SHA256SUMS.txt` to `artifacts/packages`. The [Open-rFactor build instructions](openrfactor/README.md)
 list the additional toolchain requirements.

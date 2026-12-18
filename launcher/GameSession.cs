@@ -596,6 +596,7 @@ internal static class GameSession
         foreach (var (key, value) in persistent.Concat(journaled))
             if (!player.Set(key, value)) note($"The player file has no {key}; not set.");
         SafeFiles.WriteAtomically(playerPath, player.ToBytes());
+        LianaHeadlights.Stage(journal, player.Get("Vehicle File"), note);
         note($"Player file: {string.Join(", ", persistent.Concat(journaled).Select(p => $"{p.Key}=\"{p.Value}\""))}.");
 
         // The mod's career file remembers the player's car too; the game creates it on first use.

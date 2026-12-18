@@ -24,6 +24,7 @@ internal static class ModArchiveTests
         LinksAndEncryption(context);
         Rar5Container(context);
         CollisionsInstallUninstall(context);
+        LianaTexture(context);
         InterruptedInstall(context);
         FailedInstallRollsBack(context);
         ModifiedAfterInstall(context);
@@ -417,6 +418,68 @@ internal static class ModArchiveTests
         c.Check(Snapshot(game) == before, "uninstall: game folder is byte-identical to before the install");
         c.Check(!Directory.Exists(receipt.Folder) && ModArchiveInstaller.List(c.Receipts, game).Count == 0, "uninstall: receipt and backups removed");
         ModArchiveInstaller.DeleteStaging(plan);
+    }
+
+    private static void LianaTexture(Context c)
+    {
+        const string texture = @"GameData\Vehicles\Liana\MATH.dds";
+        const string vehicle = @"GAMEDATA\VEHICLES\LIANA\TEAMS\TOPGEAR.VEH";
+        const string expected = "23FC269C1448C6A2FE60EFEA81442D88F8F05B38EAC5E47885A604AF98DA2DE8";
+        var game = MakeGame(Path.Combine(c.Data, "game-liana"));
+        var path = Path.Combine(game, texture);
+        string Archive(bool packed = false, bool loose = false)
+        {
+            var zip = c.Zip(("Mod/GameData/Vehicles/Liana/Teams/TopGear.veh", "veh"));
+            using var archive = ZipFile.Open(zip, ZipArchiveMode.Update);
+            if (loose) archive.CreateEntry("Mod/GameData/Vehicles/Liana/math.DDS");
+            using var mas = archive.CreateEntry("Mod/GameData/Vehicles/Liana/LIANA.MAS").Open();
+            mas.Write(ContentCheckTests.Mas("hlglo_ds.gmt", "HLGLO_PS.GMT", "LIANA_HFLARE_.TGA", packed ? "math.dds" : "other.dds"));
+            return zip;
+        }
+
+        var zip = Archive();
+        var original = Snapshot(game);
+        var plan = ModArchiveInstaller.Inspect(zip, c.Staging, gameFolder: game);
+        var preview = ModArchiveInstaller.Preview(plan, game);
+        c.Check(preview.NewCount == 3 && preview.Files.Any(f => f.TargetPath == texture) && !File.Exists(path),
+            "Liana preview includes the missing texture without writing to the game");
+        var receipt = ModArchiveInstaller.Install(plan, game, c.Receipts);
+        c.Check(receipt.Files.Any(f => f.Path == texture && !f.Replaced) && SafeFiles.Sha256(path) == expected,
+            "Liana installs the tested neutral DDS with the car");
+        c.Check(ModArchiveInstaller.Uninstall(receipt, game).Clean && Snapshot(game) == original,
+            "Liana uninstall removes the added texture with the mod");
+
+        Write(game, texture, "custom");
+        receipt = ModArchiveInstaller.Install(plan, game, c.Receipts);
+        c.Check(receipt.Files.All(f => f.Path != texture) && Read(game, texture) == "custom",
+            "Liana leaves a texture added after preview out of the receipt");
+        ModArchiveInstaller.DeleteStaging(plan);
+        plan = ModArchiveInstaller.Inspect(zip, c.Staging, gameFolder: game);
+        c.Check(plan.Files.Count == 2, "Liana reinstall preserves a separate texture fix");
+        ModArchiveInstaller.DeleteStaging(plan);
+        var journal = new SessionJournal(SessionJournal.CurrentVersion, game, DateTime.UtcNow, true, "Driver", SessionJournal.Staging, 0, null, [], []);
+        LianaHeadlights.Stage(journal, vehicle, _ => { });
+        c.Check(journal.Files.Count == 0 && Read(game, texture) == "custom", "Liana launch leaves a custom texture alone");
+        File.Delete(path);
+
+        foreach (var other in new[] { Archive(packed: true), Archive(loose: true), c.Zip(("GameData/Vehicles/Liana/Liana.mas", "unrelated")) })
+        {
+            plan = ModArchiveInstaller.Inspect(other, c.Staging, gameFolder: game);
+            c.Check(plan.CanInstall && !plan.Files.Any(f => f.OnlyIfMissing), "Liana skips fixed and unrelated archives");
+            ModArchiveInstaller.DeleteStaging(plan);
+        }
+        plan = ModArchiveInstaller.Inspect(zip, c.Staging, EventPack.Limits);
+        c.Check(plan.Files.Count == 2, "Liana event pack inspection returns only the original files");
+        ModArchiveInstaller.DeleteStaging(plan);
+
+        LianaHeadlights.Stage(journal, @"GameData\Vehicles\Other\Car.veh", _ => { });
+        c.Check(!File.Exists(path), "Another car leaves the Liana folder alone");
+        LianaHeadlights.Stage(journal, vehicle, _ => { });
+        c.Check(File.Exists(path) && SafeFiles.Sha256(path) == expected &&
+            SessionJournal.Load(game)?.Restore().Count == 0 && !File.Exists(path),
+            "Existing Liana installs get the same DDS for the session and recover on interruption");
+        SessionJournal.Delete(game);
+        ModArchiveInstaller.Uninstall(receipt, game);
     }
 
     private static (string Game, ModArchivePlan Plan) FiveFileMod(Context c, string folder)

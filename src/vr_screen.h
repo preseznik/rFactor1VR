@@ -1,6 +1,9 @@
 #pragma once
 #include "common.h"
 
+struct ID3D12CommandQueue;
+struct ID3D12Device;
+
 // OpenXR output for the game (Gate 3 virtual screen, Phase 1 stereo cockpit).
 //
 // The game renders through D3D9On12 on a D3D12 device this module creates on the OpenXR
@@ -21,6 +24,9 @@ namespace rf1vr::vr {
 // Before the D3D9 object exists: OpenXR instance, system, adapter, D3D12 device and queue,
 // D3D11 device and session. On success returns AddRef'd D3D12 device and queue for D3D9On12.
 bool Prepare(IUnknown** d3d12Device, IUnknown** d3d12Queue) noexcept;
+
+// Borrow the game's queue so the mirror copy follows the VR device's MSAA resolve.
+ID3D12CommandQueue* MirrorQueue(ID3D12Device* device) noexcept;
 
 // Game thread, inside the Present hook, before the real Present.
 void OnPresent(IDirect3DDevice9* device) noexcept;

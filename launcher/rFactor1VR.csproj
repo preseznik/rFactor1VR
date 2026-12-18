@@ -12,7 +12,7 @@
     <AssemblyName>rFactor1VR</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\logo.ico</ApplicationIcon>
-    <Version>0.1.35</Version>
+    <Version>0.1.36</Version>
     <ReleaseChannel Condition="'$(ReleaseChannel)' == ''">Experimental</ReleaseChannel>
     <BuildUtc Condition="'$(BuildUtc)' == ''">Development build</BuildUtc>
     <BuildRevision Condition="'$(BuildRevision)' == ''">local</BuildRevision>
@@ -41,6 +41,7 @@
     <AssemblyMetadata Include="BuildRevision" Value="$(BuildRevision)" />
     <EmbeddedResource Include="assets\logo-display.png" LogicalName="RFactor1VR.logo-display.png" />
     <EmbeddedResource Include="assets\logo.ico" LogicalName="RFactor1VR.logo.ico" />
+    <EmbeddedResource Include="assets\liana-math.dds" LogicalName="RFactor1VR.liana-math.dds" />
     <EmbeddedResource Include="ModSites.js" LogicalName="RFactor1VR.ModSites.js" />
     <!-- The d3d9.dll proxy (native build, tools/build.ps1), staged into the game folder per session. -->
     <Content Condition="Exists('$(NativeBin)\d3d9.dll')" Include="$(NativeBin)\d3d9.dll" Link="renderer\d3d9.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
