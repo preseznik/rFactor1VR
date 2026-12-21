@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.37 (Experimental)
+
+- **Get mods** replaces the unavailable Classic Motorsport Hub with **Mirafiori tracks** and **Mirafiori cars**. The tab now opens directly to the track list. OverTake and ModDB are still available.
+
+The optional 64-bit engine is based on [Open-rFactor](https://github.com/retromodding90/Open-rFactor) by retromodding90.
+
 ## 0.1.36 (Experimental)
 
 - Fixed a white monitor window when mirroring VR in windowed mode. The monitor now shows the selected eye.
