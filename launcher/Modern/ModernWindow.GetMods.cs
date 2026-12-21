@@ -17,10 +17,9 @@ internal sealed partial class ModernWindow
             file => OpenSelected ? Task.FromResult(openPages!.ConfirmPackage(file)) : InstallArchiveFile(file), text => notice.Text = text));
         var top = new StackPanel { Margin = new Thickness(30, 18, 18, 10) };
         top.Children.Add(Shapes.Title(new TextBlock { Text = "Get mods" }));
-        var hint = Ui.Hint("Car and track mods from the sites below, as they show them. On Classic Motorsport Hub, OverTake and ModDB, the list on the left gathers " +
-                           "the mods on the page with their details, and Install (there, or beside the mod on the page) downloads one and installs it into the install " +
-                           "chosen on Quick drive: you see what goes where first, as with Install from archive on the Mods page. " +
-                           "Only mod archives (.zip, .rar, .7z) are downloaded, into the launcher's Downloads folder; nothing in them is run.");
+        var hint = Ui.Hint("Browse cars and tracks on Mirafiori, OverTake and ModDB. The list on the left shows the mods on the current page. " +
+                           "Choose Install in the list or on the page to download a mod and preview the changes to the installation selected on Quick drive. " +
+                           "The launcher saves only mod archives (.zip, .rar, .7z) in its Downloads folder and never runs programs inside them.");
         hint.MaxWidth = 980;
         hint.HorizontalAlignment = HorizontalAlignment.Left;
         top.Children.Add(hint);

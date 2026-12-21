@@ -67,11 +67,12 @@
   // Each reader finds the mods on a page: downloads (an Install button beside the link) and, on lists of
   // mods, the mods' own pages (opened from the launcher's list).
   const readers = {
-    // Links straight to a .zip, .rar or .7z: Classic Motorsport Hub's repository and release pages, and
-    // archives linked on the other sites' pages.
+    // Direct archive links in Mirafiori's directories and on the other sites' pages.
     files: () => links(u => archive.test(u.pathname)).map(x => {
       const box = around(x.a);
       let about = words(box, x.a);
+      // Apache directory listings use a timestamp and a compact size such as "2009-02-01 08:27 8.6M".
+      about = about.replace(/^(\d{4}-\d{2}-\d{2}) \d{2}:\d{2} (\d+(?:\.\d+)?)([KMGT])$/, '$1 $2 $3B');
       const size = sizeIn(about), date = dateIn(box, about);
       const info = [];
       if (size) info.push(['Size', size]);

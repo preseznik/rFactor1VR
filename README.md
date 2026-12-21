@@ -869,8 +869,9 @@ when rFactor closes and keeps changes you made in the game's Controls menu.
   existing files would be replaced, before anything changes. Programs inside archives are never
   run. An archive without a `GameData` folder, such as a track's own folder or its files loose,
   is placed by the track's `.scn` or the car's `.gen` file, which name the folders they belong in.
-- **Content → Get mods** (the Classic interface: **Get mods…** on the Mods tab) shows Classic
-  Motorsport Hub, OverTake and ModDB in a browser inside the launcher. Their pages get an
+- **Content → Get mods** (**Get mods…** on the Classic interface's Mods tab) opens
+  [Mirafiori tracks](https://www.mirafiori.com/rfactor/tracks/) by default. You can also browse
+  [Mirafiori cars](https://www.mirafiori.com/rfactor/cars/), OverTake and ModDB. Their pages get an
   **Install** button beside each mod. It downloads the mod the site's own way and installs it into
   the install chosen on Quick drive, after the same preview as **Install from an archive**. The
   list on the left gathers the mods on the page, with a filter, their details on hover, and

@@ -23,23 +23,29 @@ internal static class GetModsTests
 {
     public static void Core(Action<bool, string> check)
     {
-        var hub = ModSites.Match(new Uri("https://classicmotorsporthub.org/repo/RFACTOR/CARS/A-F/"));
+        const string tracks = "https://www.mirafiori.com/rfactor/tracks/";
+        const string cars = "https://www.mirafiori.com/rfactor/cars/";
+        check(ModSites.Known[0].Home == tracks && ModSites.Match(new Uri(tracks)) is { Name: "Mirafiori tracks", Reader: "files" } &&
+              ModSites.Match(new Uri(cars + "?C=S;O=A")) is { Home: cars, Reader: "files" } &&
+              ModSites.Match(new Uri("https://www.mirafiori.com/rfactor/")) is null &&
+              ModSites.Match(new Uri("https://classicmotorsporthub.org/repo/RFACTOR/")) is null,
+            "Get mods opens Mirafiori tracks and recognises only the two archive directories on Mirafiori");
         var db = ModSites.Match(new Uri("https://www.moddb.com/games/rfactor/downloads/some-mod"));
-        check(hub?.Name == "Classic Motorsport Hub" && db?.Name == "ModDB" && ModSites.Match(new Uri("https://overtake.gg/downloads/cart-factor.52828/"))?.Reader == "overtake",
+        check(db?.Name == "ModDB" && ModSites.Match(new Uri("https://overtake.gg/downloads/cart-factor.52828/"))?.Reader == "overtake",
             "the known sites' pages are recognised, a subdomain (www.) too");
         check(ModSites.Match(new Uri("https://overtake.gg.example.com/")) is null && ModSites.Match(new Uri("https://notovertake.gg/")) is null &&
-              ModSites.Match(new Uri("file:///C:/Windows/")) is null && ModSites.Match(new Uri("ftp://classicmotorsporthub.org/")) is null && ModSites.Match(null) is null,
+              ModSites.Match(new Uri("file:///C:/Windows/")) is null && ModSites.Match(new Uri("ftp://www.mirafiori.com/rfactor/tracks/")) is null && ModSites.Match(null) is null,
             "look-alike hosts, files and other schemes are not");
 
         var now = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
-        var intent = ModSites.ReadMessage("https://classicmotorsporthub.org/repo/RFACTOR/TRACKS/", """{"type":"install","name":"Croft\u0007 Circuit.zip"}""", now);
-        check(intent is { Site: "Classic Motorsport Hub", Name: "Croft Circuit.zip" } && intent.Fresh(now.AddMinutes(2)) && !intent.Fresh(now.AddMinutes(4)) && !intent.Fresh(now.AddMinutes(-1)),
+        var intent = ModSites.ReadMessage(tracks, """{"type":"install","name":"Croft\u0007 Circuit.zip"}""", now);
+        check(intent is { Site: "Mirafiori tracks", Name: "Croft Circuit.zip" } && intent.Fresh(now.AddMinutes(2)) && !intent.Fresh(now.AddMinutes(4)) && !intent.Fresh(now.AddMinutes(-1)),
             $"a known site's Install message marks the next downloads for three minutes ({intent})");
         check(ModSites.ReadMessage("https://example.com/", """{"type":"install","name":"x.zip"}""", now) is null &&
-              ModSites.ReadMessage("https://classicmotorsporthub.org/", """{"type":"navigate","url":"file:///C:/"}""", now) is null &&
-              ModSites.ReadMessage("https://classicmotorsporthub.org/", "not json", now) is null &&
-              ModSites.ReadMessage("https://classicmotorsporthub.org/", "\"install\"", now) is null &&
-              ModSites.ReadMessage("https://classicmotorsporthub.org/", "{\"type\":\"install\",\"name\":\"" + new string('a', 5000) + "\"}", now) is null &&
+              ModSites.ReadMessage(cars, """{"type":"navigate","url":"file:///C:/"}""", now) is null &&
+              ModSites.ReadMessage(cars, "not json", now) is null &&
+              ModSites.ReadMessage(cars, "\"install\"", now) is null &&
+              ModSites.ReadMessage(cars, "{\"type\":\"install\",\"name\":\"" + new string('a', 5000) + "\"}", now) is null &&
               ModSites.ReadMessage("about:blank", """{"type":"install"}""", now) is null,
             "other sites' messages, other messages and broken ones are ignored");
 
@@ -97,7 +103,7 @@ internal static class GetModsTests
         var many = "{\"type\":\"found\",\"items\":[" + string.Join(",", Enumerable.Range(1, 600).Select(n => $"{{\"id\":\"{n}\",\"kind\":\"page\",\"name\":\"Mod {n}\",\"url\":\"https://www.moddb.com/{n}\"}}")) + "]}";
         check(ModSites.ReadFound("https://www.moddb.com/games/rfactor/downloads", many)?.Count == ModSites.MaxItems, "a page's list is cut at 500 mods");
         var script = ModSites.Script(["Say \"hi\".zip"]);
-        check(!script.Contains("/*CONFIG*/null") && script.Contains("\"host\":\"classicmotorsporthub.org\"") && script.Contains("Say \\u0022hi\\u0022.zip") &&
+        check(!script.Contains("/*CONFIG*/null") && script.Contains("\"host\":\"www.mirafiori.com\"") && script.Contains("Say \\u0022hi\\u0022.zip") &&
               ModSites.InstalledNames(null).Count == 0 && ModSites.InstalledMessage(["a.zip"]) == """{"type":"installed","names":["a.zip"]}""",
             "the page script gets the sites and the installed archives as data");
     }
@@ -175,8 +181,8 @@ internal static class GetModsTests
                 $"the list's Install downloads and installs that mod, and its row says how it went ({string.Join(", ", list.RowsForTest().Select(r => r.Status))}; " +
                 $"downloads {string.Join(", ", browser.DownloadsForTest().Select(d => d.Name + "=" + d.State))})");
             list.ClickForTest(0, button: false);
-            Pump(() => Run(browser, "document.querySelector('#files li').style.outline").Contains("solid"), 3000);
-            check(Run(browser, "document.querySelector('#files li').style.outline").Contains("solid"), "a click on a row shows that mod on the page");
+            Pump(() => Run(browser, "document.querySelector('#tracks tr').style.outline").Contains("solid"), 3000);
+            check(Run(browser, "document.querySelector('#tracks tr').style.outline").Contains("solid"), "a click on a row shows that mod on the page");
 
             // OverTake: a list of resources (a category) names each with its details, to open; the resource's page
             // has its Download button, which leads (here by a redirect) to the file.
@@ -236,7 +242,7 @@ internal static class GetModsTests
             Pump(() => browser.DownloadsForTest() is [{ Busy: false }, ..] && browser.DownloadsForTest()[0].Name == "thing.zip", 15000);
             var offered = browser.DownloadsForTest()[0];
             check(buttons == 0 && intentAfter is null && offered is { Name: "thing.zip", Installed: false, CanInstall: true } && installs.Count == 4 &&
-                  list.Items.Count == 0 && list.EmptyForTest.Contains("Classic Motorsport Hub"),
+                  list.Items.Count == 0 && list.EmptyForTest.Contains("Mirafiori"),
                 $"another site's page gets no buttons or list and cannot mark a download; its archive is downloaded and offered ({offered.State})");
             check(Wait(browser.InstallForTest(0)) && installs.Count == 5 && Path.GetFileName(installs[4]) == "thing.zip", "Install in the downloads strip installs it");
 
@@ -441,9 +447,12 @@ internal static class GetModsTests
             return path switch
             {
                 "/hub/" => Html("""
-                    <h1>repo / RFACTOR / CARS</h1>
+                    <h1>Index of /rfactor/tracks</h1>
+                    <table id="tracks">
+                      <tr><td><a href="files/Test%20Track%201.0.zip">Test Track 1.0.zip</a></td><td>2026-12-01 08:27</td><td>1K</td></tr>
+                      <tr><td><a href="setup.exe">setup.exe</a></td><td>2026-12-01 08:30</td><td>8.6M</td></tr>
+                    </table>
                     <ul id="files">
-                      <li><a href="/hub/files/Test%20Track%201.0.zip">Test Track 1.0.zip</a> <span>1 KB</span> <span>2026-12-01</span></li>
                       <li><a href="/hub/readme.txt">readme.txt</a> <span>3 KB</span></li>
                     </ul>
                     <script>setTimeout(() => { const li = document.createElement('li'); li.innerHTML = '<a href="/hub/files/Late%20Car.rar">Late Car.rar</a> <span>2.5 MB</span>'; document.getElementById('files').appendChild(li); }, 300);</script>

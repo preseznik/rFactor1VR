@@ -40,8 +40,10 @@ internal static class ModSites
 {
     public static readonly ModSite[] Known =
     [
-        new("Classic Motorsport Hub", "https://classicmotorsporthub.org/repo/RFACTOR/", "classicmotorsporthub.org", "/", "files",
-            "A large archive of rFactor cars, tracks and add-ons, by letter, free to download."),
+        new("Mirafiori tracks", "https://www.mirafiori.com/rfactor/tracks/", "www.mirafiori.com", "/rfactor/tracks/", "files",
+            "Track archives for rFactor 1 on Mirafiori."),
+        new("Mirafiori cars", "https://www.mirafiori.com/rfactor/cars/", "www.mirafiori.com", "/rfactor/cars/", "files",
+            "Car mods, skins and updates for rFactor 1 on Mirafiori."),
         new("OverTake", "https://overtake.gg/tags/rf1/", "overtake.gg", "/", "overtake",
             "The OverTake (formerly RaceDepartment) community's rFactor 1 downloads; downloading needs a free account there."),
         new("ModDB", "https://www.moddb.com/games/rfactor/downloads", "moddb.com", "/", "moddb", "rFactor files on ModDB."),

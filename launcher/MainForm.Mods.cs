@@ -28,8 +28,8 @@ internal sealed partial class MainForm
         Section(page, "Install from an archive");
         page.Controls.Add(Hint("Downloaded car and track mods come as .rar, .zip or .7z files. The archive is unpacked into a temporary folder first; you see which files go where, and which existing files would be replaced, before anything changes. Programs inside archives are never run."));
         page.Controls.Add(Row(installArchive, getMods));
-        page.Controls.Add(Hint("Get mods… opens Classic Motorsport Hub, OverTake and ModDB in a browser of the launcher's own, with an Install button beside each mod: " +
-                               "it downloads the mod and installs it here, after the same preview."));
+        page.Controls.Add(Hint("Get mods… opens Mirafiori, OverTake and ModDB in the launcher's browser, with an Install button beside each mod. " +
+                               "It downloads the mod and installs it here after the same preview."));
 
         Section(page, "Installed with rFactor 1 VR");
         page.Controls.Add(receipts);

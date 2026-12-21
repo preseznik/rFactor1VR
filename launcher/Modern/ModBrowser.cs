@@ -61,7 +61,7 @@ internal sealed class ModBrowser : DockPanel
             System.Windows.Automation.AutomationProperties.SetName(button, label);
         }
         System.Windows.Automation.AutomationProperties.SetName(address, "Address");
-        address.Width = 420;
+        address.Width = 360;
         var bar = Ui.Row(back, forward, reload, address);
         foreach (var site in ModSites.Known)
         {
@@ -257,7 +257,7 @@ internal sealed class ModBrowser : DockPanel
         core.Reload();
     }
 
-    private const string NotASite = "Get mods lists the mods on Classic Motorsport Hub, OverTake and ModDB pages. A mod archive downloaded from this page still shows below, to install.";
+    private const string NotASite = "Get mods lists mods from Mirafiori's rFactor tracks and cars folders, OverTake and ModDB. You can still install archives downloaded from this page below.";
     private const string NothingFound = "No mods on this page. Open a folder of the repository, a mod's page or a list of mods.";
 
     private bool KnownPage => ModSites.Match(view?.Source) is not null;
